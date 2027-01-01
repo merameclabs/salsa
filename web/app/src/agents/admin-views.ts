@@ -1,4 +1,4 @@
-// Agents' access for admins' words and rules, with no DOM: a
+// The words and rules of the admin's agents' pages, with no DOM: a
 // pre-registration's client ID and redirect URIs, every person's agent of a hosted client, a
 // setting's value and range, and a section's heading; and which mail server is in use, said after a
 // save too.
@@ -7,20 +7,8 @@ import type { AdminClient, AdminClientGrant, AdminMail, SettingsKey, SettingsSec
 
 import { t } from '../messages/index.ts';
 
-/** A registered client's ID: as the server's rule for a name. */
-export const CLIENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
-
 /** The most redirect URIs a client has. */
 export const MAX_REDIRECT_URIS = 10;
-
-/** The redirect URIs typed, separated by spaces, commas or lines: each once, in order. */
-export function urisOf(text: string): string[] {
-  const out: string[] = [];
-  for (const uri of text.split(/[\s,]+/)) {
-    if (uri !== '' && !out.includes(uri)) out.push(uri);
-  }
-  return out;
-}
 
 /** A person's agent of a hosted client, as the table of people's agents lists it. */
 export interface GrantRow {

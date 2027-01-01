@@ -109,8 +109,8 @@ pub(crate) const LATE_GAP: Duration = Duration::from_millis(150);
 /// that doesn't keep up with the stream says so (`VideoLate`, SWP §6e), and each one counted
 /// widens the least time between the rung's access units ([`salsa_ipc::encode::pace`]), which
 /// `salsa encode` narrows back by itself as time passes without one. Each access unit is still
-/// the newest picture: the pictures between are never made, where before they were made, sent
-/// and decoded in order, each older than the last when it was shown.
+/// the newest picture: the pictures between are never made, where without the pace they are
+/// made, sent and decoded in order, each older than the last when it was shown.
 #[derive(Default)]
 pub(super) struct Late {
     /// The interval `salsa encode` was last told, and when.
@@ -247,9 +247,6 @@ impl Stills {
 }
 
 impl HubTask {
-    /// The rung `slot` is on, if any: a full primary over V (the opener of a person's desktop,
-    /// or the lease holder of an agent's rdp desktop) is on the native rung; every other V slot
-    /// on the watch rung.
     /// The codec this session's V is made in.
     pub(super) fn video_codec(&self) -> salsa_proto::video::VideoCodec {
         self.video.codec.unwrap_or(ENCODERS[0])
@@ -288,6 +285,9 @@ impl HubTask {
         self.agent.is_none() && self.video.codecs.is_none_or(|(_, broker)| broker.is_some())
     }
 
+    /// The rung `slot` is on, if any: a full primary over V (the opener of a person's desktop,
+    /// or the lease holder of an agent's rdp desktop) is on the native rung; every other V slot
+    /// on the watch rung.
     pub(super) fn rung_of(&self, slot: &Slot) -> Option<Rung> {
         if !self.desktop || !slot.v() {
             return None;
@@ -1317,8 +1317,8 @@ impl HubTask {
                         vec![(VIDEO, payload.clone())]
                     } else if layer > 0 && queued >= MIDDLE_BYTES {
                         // The middle layer's: only upper-layer access units refer to it, so its
-                        // picture goes on at the base layer's rate (the decoder takes the gap in
-                        // `frame_num`, which the SPS allows).
+                        // picture goes on at the base layer's rate (an H.264 decoder takes the gap
+                        // in `frame_num`, which the SPS allows).
                         if slot.dropped_middle == 0 {
                             tracing::info!(viewer = %id, queued, "a watcher misses the middle layer");
                         }

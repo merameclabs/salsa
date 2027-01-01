@@ -315,6 +315,18 @@ test('Connections keeps the folders shown past the first page through each act, 
     const readToEnd = () => frank.waitForResponse((r) => r.url().includes('/api/v1/admin/target-groups?') && r.url().includes('cursor='));
     await expect(rows).toHaveCount(50);
 
+    // A Show more whose read fails says so, and keeps the fifty and the button for another press.
+    const more = (u: URL) => u.pathname === '/api/v1/admin/target-groups' && u.searchParams.has('cursor');
+    await frank.route(more, (route) =>
+      route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Away', status: 503, code: 'store_away', detail: 'away' }) }),
+    );
+    await frank.getByTestId('app-admin-folders-more').click();
+    await expect(status).toHaveText('The server can’t reach its database right now. Try again in a moment.');
+    await expect(rows).toHaveCount(50);
+    await expect(frank.getByTestId('app-admin-folders-more')).toBeEnabled();
+    await expect(frank.getByTestId('app-admin-folders-more')).not.toHaveAttribute('aria-busy', 'true');
+    await frank.unroute(more);
+
     // Show more by the keyboard: the last five, the button gone, and the focus on the first added.
     await frank.getByTestId('app-admin-folders-more').focus();
     await frank.keyboard.press('Enter');

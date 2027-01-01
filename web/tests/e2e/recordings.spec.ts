@@ -14,9 +14,8 @@ import { authUrl } from './helpers.ts';
 // `fail_closed` with `freeze_after_s = 5`.
 //
 // In the app: the list is Recordings (`/app/recordings`), its item a row
-// of the table, and `?play=ID` is the recording's page (`/app/recordings/ID`), its player
-// `<salsa-player>` read through the app's hook (`playerHook`: the old page's `playerText()` and
-// `playerPosition()`). The player's words are the app's (Ready, Paused, Ended). A tampered
+// of the table, and a recording's page is `/app/recordings/ID`, its player `<salsa-player>` read
+// through the app's hook (`playerHook`). The player's words are the app's (Ready, Paused, Ended). A tampered
 // recording fails the recording's verification, which the page shows before any player; the
 // paused input is the session bar's notice, and the old status bar's policy notice the session's
 // `recording` notice (the hook's `notices()`), from which the old bar's words came.

@@ -8,7 +8,7 @@ use salsa_term::{Appearance, Policy, Terminal};
 const E: &str = "\x1b";
 const ST: &str = "\x1b\\";
 
-/// `checks/queries.sh`'s theme: fg, bg, cursor, then palette 0–15.
+/// `checks/03-terminal-fidelity/queries.sh`'s theme: fg, bg, cursor, then palette 0–15.
 const THEME: [u32; 19] = [
     0x112233, 0xF0E0D0, 0x445566, 0x000000, 0xAA0011, 0x0DBC79, 0xE5E510, 0x2472C8, 0xBC3FBC,
     0x11A8CD, 0xE5E5E5, 0x666666, 0xF14C4C, 0x23D18B, 0xF5F543, 0x3B8EEA, 0xD670D6, 0x29B8DB,
@@ -28,8 +28,8 @@ fn reply(t: &mut Terminal, sent: &str) -> String {
     String::from_utf8(t.take_responses()).unwrap()
 }
 
-/// `checks/queries.sh`'s table: (name, what the program sends, the reply). The XTVERSION reply
-/// is checked separately.
+/// `checks/03-terminal-fidelity/queries.sh`'s table: (name, what the program sends, the reply).
+/// The XTVERSION reply is checked separately.
 fn table() -> Vec<(&'static str, String, String)> {
     let s = |x: &str| x.to_owned();
     vec![
@@ -389,6 +389,12 @@ fn term_decrqcra_checksums() {
     );
     assert_eq!(checksum(&mut t, "3;1;2;1"), "0000");
     assert_eq!(checksum(&mut t, "9;9;9;9"), "0000");
+    // The largest a parameter gets, as the top and the left: past the screen, so empty.
+    assert_eq!(checksum(&mut t, "65535;1;65535;1"), "0000");
+    assert_eq!(checksum(&mut t, "1;65535;1;65535"), "0000");
+    t.feed(b"\x1b[2;4r\x1b[?6h").unwrap();
+    assert_eq!(checksum(&mut t, "65535;65535;65535;65535"), "0000");
+    t.feed(b"\x1b[?6l\x1b[r").unwrap();
     // Wide characters: the base codepoint, and the spacer counts as a space.
     t.feed("\x1b[2J\x1b[H中x".as_bytes()).unwrap();
     assert_eq!(

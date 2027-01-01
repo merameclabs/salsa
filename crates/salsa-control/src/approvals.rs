@@ -168,6 +168,17 @@ impl Store {
         pending_of(&self.conn, principal, now)
     }
 
+    /// When the first of `principal`'s approvals pending at `now` expires (`expires_ms`): `None`
+    /// with none pending.
+    pub fn approvals_first_expiry_of(&self, principal: &str, now: i64) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT min(expires_ms) FROM approvals WHERE principal = ?1 AND status = 'pending' \
+             AND expires_ms > ?2",
+            params![principal, now],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The approval `id`, whatever its status.
     pub fn approval(&self, id: &str) -> Result<Option<ApprovalRow>> {
         Ok(self
@@ -301,7 +312,7 @@ impl Store {
     }
 
     /// Forgets every approval of this connection's node (its start: the calls were in its memory,
-    /// and a restart forgets them, as one server's always did): their ids.
+    /// and a restart forgets them): their ids.
     pub fn approvals_forget_node(&mut self) -> Result<Vec<String>> {
         let node = self.node.clone().unwrap_or_default();
         let tx = self

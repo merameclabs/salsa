@@ -124,7 +124,8 @@ export interface Error {
       | "auth_failed"
       | "internal"
       | "store_away"
-      | "rate_limited";
+      | "rate_limited"
+      | "busy";
     readonly message: string;
     readonly retryable: boolean;
   };
@@ -277,8 +278,8 @@ export interface ShellRunRequest {
    */
   readonly max_output_tokens?: number | null;
   /**
-   * Why the job runs, for the server's log, where it is written with the job's id: at most 1000
-   * characters. Default: none.
+   * Why the job runs: written to the server's log with the job's id, and shown, as untrusted text,
+   * to whoever decides the job when the policy holds it. At most 1000 characters. Default: none.
    */
   readonly justification?: string | null;
   /**
@@ -1147,8 +1148,9 @@ export interface EmbedTicket {
   /**
    * The ticket: PASETO v4.public, single use, valid for 60 s, bound to `jwk`, with the claims
    * `aud`, `sub` (the principal's id: `sp-…`, or `dev` in `--dev`), `jti`, `iat`, `exp`, `act`
-   * (`open` with `target`, or `resume` with `sid` and `vid`), `cnf: {jwk}` and `embed: {user}`.
-   * Hand it to the page's ticket source unchanged; never log it.
+   * (`open` with `target`, `view` with `sid`, or `resume` with `sid` and `vid`), `cnf: {jwk}` and
+   * `embed: {user}` (with `control: true` when a view's page may take the session over). Hand it to
+   * the page's ticket source unchanged; never log it.
    */
   readonly ticket: string;
   /**
@@ -1200,8 +1202,8 @@ export interface Problem {
   readonly type: "about:blank";
   /**
    * The status's reason phrase (RFC 9110): `Bad Request`, `Unauthorized`, `Forbidden`, `Not Found`,
-   * `Precondition Failed`, `Content Too Large`, `Precondition Required`, `Too Many Requests`,
-   * `Internal Server Error` or `Service Unavailable`.
+   * `Conflict`, `Gone`, `Precondition Failed`, `Content Too Large`, `Precondition Required`, `Too
+   * Many Requests`, `Internal Server Error`, `Bad Gateway` or `Service Unavailable`.
    */
   readonly title: string;
   /** The response's HTTP status. */
@@ -1211,8 +1213,8 @@ export interface Problem {
   /**
    * What went wrong: one of the envelope's codes, or `busy` (503, retryable: too many launches in
    * progress), `precondition_required` (428: an edit without `If-Match` or `If-None-Match: *`),
-   * `stale` (412: an `If-Match` that isn't the current tag) `exists` (412: `If-None-Match: *` for a
-   * name that is taken), `recording_invalid` (409: a recording that fails verification)
+   * `stale` (412: an `If-Match` that isn't the current tag), `exists` (412: `If-None-Match: *` for
+   * a name that is taken), `recording_invalid` (409: a recording that fails verification),
    * `history_unavailable` (409: skipped lines that can't be read) or `step_up_required` (403: an
    * admin's risky change needs a recent passkey). See the document's description for each code's
    * status and meaning.
@@ -1447,8 +1449,9 @@ export interface Ticket {
   /**
    * The ticket: PASETO v4.public, single use, valid for 60 s, bound to `jwk`, with the claims
    * `aud`, `sub` (the caller's id: `u-…`, or `dev` in --dev), `jti`, `iat`, `exp`, `act` (`open`
-   * with `target`, `join` with `sid`, or `resume` with `sid` and `vid`) and `cnf: {jwk}`. Hand it
-   * to the page's ticket source unchanged; never log it.
+   * with `target`, `join` with `sid`, or `resume` with `sid` and `vid`), `cnf: {jwk}`, in login
+   * mode `login` (the sign-in that launched it), and `unlisted: true` for an admin's unlisted join.
+   * Hand it to the page's ticket source unchanged; never log it.
    */
   readonly ticket: string;
   /**
@@ -2852,7 +2855,7 @@ export interface AdminPrincipalNeeds {
 /** One thing a service principal needs. */
 export interface AdminPrincipalNeed {
   /**
-   * The principal itself, the target, a role that both have, or an LLM provider that one of its
+   * The principal itself, the target, a role that both have, or a model provider that one of its
    * roles may use, which only the tasks it gives Salsa's agents need. A target that isn't there has
    * no `role` line.
    */
@@ -3504,7 +3507,7 @@ export interface SshUserCa {
   readonly fingerprint: string;
 }
 
-/** What an admin sets of an LLM provider (Agents in the app), but its key. */
+/** What an admin sets of a model provider (Agents in the app), but its key. */
 export interface ProviderSettings {
   /**
    * The provider's API: `anthropic` (the Messages API), `openai` (the Responses API) or `gemini`
@@ -3581,7 +3584,7 @@ export interface ProviderWrite {
   readonly key?: string;
 }
 
-/** An LLM provider, as an admin sees it: never its key. */
+/** A model provider, as an admin sees it: never its key. */
 export interface AdminProvider {
   /** Its name: `^[a-z0-9][a-z0-9-]{0,62}$`, as a target's. */
   readonly name: string;
@@ -3606,7 +3609,7 @@ export interface AdminProviderList {
   readonly items: ReadonlyArray<AdminProvider>;
 }
 
-/** Whether an LLM provider answered (`admin_provider_test`). */
+/** Whether a model provider answered (`admin_provider_test`). */
 export interface ProviderTest {
   /** Whether it answered as an LLM's API does. */
   readonly ok: boolean;
@@ -3738,7 +3741,7 @@ export interface Run {
    * with neither words nor a tool call), `failed` (the text of its `ended` event says why: the
    * target didn't open, the provider answered an error that asking again can't mend (such as 401),
    * kept failing past `[limits] run_provider_wait_s`, or answered, with a 200, something that isn't
-   * a Messages answer, or the run reached its turns), `stopped`, `budget` (its tokens reached the
+   * its API's answer, or the run reached its turns), `stopped`, `budget` (its tokens reached the
    * budget) or `killed` (its agent was killed).
    */
   readonly state:
@@ -3815,8 +3818,8 @@ export interface Run {
    */
   readonly summary: string | null;
   /**
-   * Why a `failed` run failed, when Salsa knows: `provider`, its LLM provider refused its request
-   * or couldn't be reached (an admin mends that, under Agents, LLM providers; `summary` says what
+   * Why a `failed` run failed, when Salsa knows: `provider`, its model provider refused its request
+   * or couldn't be reached (an admin mends that, under Agents, Model providers; `summary` says what
    * the provider answered); `turns`, the model used its turns before it finished; `target`, a
    * target refused it: its session wouldn't open (whoever looks after the target mends that;
    * `summary` says what it answered); `model`, the model gave up: it declined, its answer was cut
@@ -3973,45 +3976,53 @@ export interface RunList {
 
 /**
  * One step of a run. `text` is its words, and `detail` its kind's own members: `started` (text: the
- * task) `{target, provider, model}`, and `skill` (`{name, version, inputs}`) for a run from a
- * skill; `skill` (text: its name and version, `NAME, version N`) `{name, version, inputs}`, when
- * the model picked one of your skills in a chat (`use_skill`, with its inputs filled from what you
- * said) and was told its instructions; `action` (what the agent did, in words, such as `click at
- * (683, 384), type “salsa”, press Return`; a held call is said once, not again when it runs after
- * your decision) `{tool}`, and `looks` (true) when it only looked: a file read, a look at the
- * screen, a scroll, or a command of programs known to change nothing that writes to no file
- * (Salsa's reading of the command, for a person's eye: not a guarantee); `session` `{handle,
- * desktop}`; `result` (what came back: `done`, an error's code and message, or a command's `exit N`
- * and output, as plain text with no terminal escape sequence) `{tool, ok}`, and `watch` for a
+ * task) `{target, targets, provider, model}` (`targets`: every target it may open, its first
+ * `target`), with `skill` (`{name, version, inputs}`) for a run from a skill, and `guide`
+ * (`{session, picture}`) for an Ask on your own desktop session: the session, and the picture you
+ * sent with the question (`{width, height, sha256}`) or null; `skill` (text: its name and version,
+ * `NAME, version N`) `{name, version, inputs}`, when the model picked one of your skills in a chat
+ * (`use_skill`, with its inputs filled from what you said) and was told its instructions; `action`
+ * (what the agent did, in words, such as `click at (683, 384), type “salsa”, press Return`; a held
+ * call is said once, not again when it runs after your decision) `{tool}`, with `target` in a run
+ * over several targets (the one it acts on), and `looks` (true) when it only looked: a file read, a
+ * look at the screen, a scroll, or a command of programs known to change nothing that writes to no
+ * file (Salsa's reading of the command, for a person's eye: not a guarantee); `session` `{handle,
+ * desktop, target, recording}`, a session it opened: its target, and its recording's id (`""` when
+ * it has none); `result` (what came back: `done`, an error's code and message, or a command's `exit
+ * N` and output, as plain text with no terminal escape sequence) `{tool, ok}`, and `watch` for a
  * terminal the agent opened for you to take over (its request for a person on an SSH host): the id
  * a watch of it joins, `HANDLE/JOB`, or `ended` with that id once its shell has ended (nothing is
  * left to watch or take over); `model` (what the model said: untrusted text) `{}`; `confirmation`
  * (what is held) `{approval, expires_at}`, a held call waiting for you, with `more` (what the
  * action's words don't say of it: a command's setup, a window, the model's safety checks: untrusted
  * text) when there is more, and `cut` (true) when that isn't all of it, for its length or since a
- * file's contents and an environment's values are left out: the person confirms it where Salsa
- * shows its `Approval`; `decided` `{approval, decision}`, `decision` `confirmed`, `declined` or
- * `expired` (nobody answered in time), then with `until` when the run stays put on it
- * (`Run.lapsed`), and `by_who` when someone else decided it (an approver): their name, for a run of
- * a person who signs in; `lease` (who acts on its session now, in words) `{state, request}`, at
- * each change of its session's lease (`agent_session_lease`): `state` `agent`, `paused` or
- * `person`, and `request` the agent's open request for a person (`{kind, reason}`, its reason
- * untrusted text) or null, with `expired` (true) when it ran out with nobody coming; `message`
- * (your words, as you sent them with `run_message`: the model hears them at its next turn) `{}`;
- * `asking` (the model answered in words with no tool call, and waits for your reply) `{}`;
+ * file's contents and an environment's values are left out: and `hold` (`approver`) when an
+ * approver decides it, not you: the person confirms it where Salsa shows its `Approval`; `decided`
+ * `{approval, decision}`, `decision` `confirmed`, `declined` or `expired` (nobody answered in
+ * time), then with `until` when the run stays put on it (`Run.lapsed`), and `by_who` when someone
+ * else decided it (an approver): their name, for a run of a person who signs in; `lease` (who acts
+ * on its session now, in words) `{state, request, handle, target}`, at each change of the lease of
+ * one of its sessions (`agent_session_lease`; `handle` and `target` say which): `state` `agent`,
+ * `paused` or `person`, and `request` the agent's open request for a person (`{kind, reason}`, its
+ * reason untrusted text) or null, with `expired` (true) when it ran out with nobody coming;
+ * `message` (your words, as you sent them with `run_message`: the model hears them at its next
+ * turn) `{}`, with `picture` (`{width, height, sha256}`) when you sent one of your screen to an
+ * Ask; `asking` (the model answered in words with no tool call, and waits for your reply) `{}`;
  * `sleeping` (what it waits for, in the model's words: untrusted text; in a run over several
- * targets, then ` on TARGET`) `{until, check_every, command, target}`, as its wait begins
- * (`command` a terminal's check; `target`, in a run over several targets, the one its check is on);
- * `woke` (why the wait ended, in words) `{why, checks, waited_s}`, `why` `came`, `over`, `woken`,
- * `message`, `unchanged` (a desktop's wait saw no change for 15 minutes, twice as long for each
- * such wait before it, at most a day: the model sees the whole screen and says whether to wait on),
- * `blind` (its checks failed three times or more, one after another, for three minutes, or longer
- * in the same way: Salsa doesn't know whether it came) or `refused` (policy holds or denies a
- * terminal's check command, so no check can run it); `resumed` `{held?}`, when the server started
- * again and the run went on from where it was, `held` `true` when an action waited for the person's
- * confirmation then: it never ran, its confirmation is gone, and the agent asks again if it still
- * needs it; `retrying` (what its provider answered, or why no answer came, and when Salsa asks it
- * again) `{status, tries, next_at, until}`, at each pause while the run is `retrying`: `status` the
+ * targets, then ` on TARGET`) `{until, check_every, command, press, region, target}`, as its wait
+ * begins (`command` a terminal's check; on a desktop, `press` the keys it presses before each look
+ * and `region` the part of the screen it watches, with its `space`, each only when the wait has
+ * one; `target`, in a run over several targets, the one its check is on); `woke` (why the wait
+ * ended, in words) `{why, checks, waited_s}`, `why` `came`, `over`, `woken`, `message`, `unchanged`
+ * (a desktop's wait saw no change for 15 minutes, twice as long for each such wait before it, at
+ * most a day: the model sees the whole screen and says whether to wait on), `blind` (its checks
+ * failed three times or more, one after another, for three minutes, or longer in the same way:
+ * Salsa doesn't know whether it came) or `refused` (policy holds or denies a terminal's check
+ * command, so no check can run it); `resumed` `{held?}`, when the server started again and the run
+ * went on from where it was, `held` `true` when an action waited for the person's confirmation
+ * then: it never ran, its confirmation is gone, and the agent asks again if it still needs it;
+ * `retrying` (what its provider answered, or why no answer came, and when Salsa asks it again)
+ * `{status, tries, next_at, until}`, at each pause while the run is `retrying`: `status` the
  * provider's (`429`, `529`…) or null when no answer came, `tries` how many it has had, `next_at`
  * when it is asked again and `until` when Salsa stops asking (RFC 3339, UTC); `usage` `{tokens,
  * budget, cached}`, after each answer of the model's: `tokens` what the run used so far, of its
@@ -4020,7 +4031,9 @@ export interface RunList {
  * counts a cached token as any other. A turn reads nothing after a wait longer than its provider
  * keeps the cache, or while the prompt is shorter than its provider caches: otherwise a `cached`
  * that stops growing between a run's turns means the cache no longer works); `ended` (why it ended,
- * or what the model said the task came to: its `task_done` summary) `{state}`, last.
+ * or what the model said the task came to: its `task_done` summary) `{state}`, last, with `why`
+ * when the run failed and Salsa knows why (`Run.ended_reason`), and then `provider` (its name) when
+ * `why` is `provider`.
  */
 export interface RunEvent {
   /** Its number, from 0, in order. */
@@ -4229,7 +4242,7 @@ export interface Approval {
   readonly policies: ReadonlyArray<string>;
   /**
    * A grace hold's (`@hold("grace")`): when its grace ends, to the millisecond. It needs no
-   * confirmation: unless you decline it (Stop) or confirm it (Go now) before then, the server lets
+   * confirmation: unless you decline it (Stop) or confirm it (Run now) before then, the server lets
    * it run then. Null for a call that waits for your confirmation.
    */
   readonly grace_until: string | null;
@@ -4999,27 +5012,7 @@ export interface PushSubscriptionCreate {
   readonly keys: PushSubscriptionKeys;
 }
 
-/** A person's Microsoft Teams link. */
-export interface TeamsLink {
-  /** Whether the server has a Teams bot (`[teams]`): without one, nothing can be linked. */
-  readonly bot: boolean;
-  /** The Teams account linked, or null. */
-  readonly linked: TeamsAccount | null;
-  /** The code waiting to be sent to the bot, or null. */
-  readonly code: TeamsLinkCode | null;
-  /** The link's tag, quotes included, as the `ETag` header: what `teams_link_delete` takes. */
-  readonly etag: string;
-}
-
-/** A linked Teams account: never its ids or its conversation. */
-export interface TeamsAccount {
-  /** The name Teams shows for it. */
-  readonly name: string;
-  /** When it was linked. */
-  readonly linked_at: string;
-}
-
-/** A code that links the Teams account that sends it to the bot, as `link CODE`. */
+/** A code that links the chat account that sends it to the bot. */
 export interface TeamsLinkCode {
   /** Eight letters and digits. */
   readonly code: string;
@@ -5282,7 +5275,8 @@ export interface AskRequest {
    */
   readonly picture?: string | null;
   /**
-   * The LLM provider to answer on, by name (one `provider_list` gives); null or absent: your first.
+   * The model provider to answer on, by name (one `provider_list` gives); null or absent: your only
+   * one.
    */
   readonly provider?: string | null;
 }
@@ -5301,7 +5295,7 @@ export interface AskState {
 export const SessionOpenRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SessionOpenRequest", "type": "object", "properties": {"target": {"type": "string", "description": "Required. The target's name, as the server's config names it (such as `dev-ssh`). A name no target has is 404 `not_found`."}, "open_key": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "Reuse the open session with this key on the same target, if there is one (200, `created: false`). 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`. Default: none, so a new session every time. The same key on another target is 409 `precondition_failed`."}, "idle_ttl_ms": {"type": ["integer", "null"], "minimum": 1000, "maximum": 86400000, "description": "Suspend the session after this long with no request in progress, no job queued and no one watching, in milliseconds: 1000 to 86,400,000. Default 600,000 (10 minutes). A suspended session drops its connection to the target and keeps its handle; its next call reconnects it (a new session, the same handle), and its jobs keep running on the target either way. One suspended for a day ends."}, "image": {"type": ["object", "null"], "properties": {"width": {"type": "integer", "minimum": 200, "maximum": 2000, "description": "Required. The image's largest width: 200 to 2,000."}, "height": {"type": "integer", "minimum": 200, "maximum": 2000, "description": "Required. The image's largest height: 200 to 2,000."}}, "required": ["width", "height"], "additionalProperties": false, "description": "A desktop's image profile (vnc and rdp targets only; on an ssh target it is `invalid_request`): the largest image `observe` and `act` return, fixed when the session opens. Default 1366 x 768. An rdp session asks its server for this size (the width rounded down to even), so its images are its screen."}}, "required": ["target"], "additionalProperties": false} as const;
 
 /** ShellRunRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const ShellRunRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ShellRunRequest", "type": "object", "properties": {"cmd": {"type": "string", "minLength": 1, "maxLength": 65536, "pattern": "^[^\\u0000]*$", "description": "Required. The command, run by the shell with `-c`: 1 byte to 64 KiB (65,536 bytes) of UTF-8, with no NUL."}, "workdir": {"type": ["string", "null"], "maxLength": 4096, "pattern": "^[^\\u0000]*$", "description": "The working directory, relative to the account's home (an absolute path works too): at most 4096 bytes, no NUL. Default: the home. If the directory doesn't exist, the job exits with a non-zero status and the shell's message in its output."}, "env": {"type": ["object", "null"], "maxProperties": 64, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}, "additionalProperties": {"type": "string", "maxLength": 32768, "pattern": "^[^\\u0000]*$"}, "description": "Environment variables for the command, exported in this order after the prefix, which they override. At most 64; each name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and each value is a string of at most 32 KiB (32,768 bytes) with no NUL. Values never appear in logs or error messages. Default: none."}, "login": {"type": ["boolean", "null"], "description": "Run the shell as a login shell (`-l`), which reads the account's profile after the environment is set. Default true."}, "shell": {"type": ["string", "null"], "maxLength": 4096, "pattern": "^/[^\\u0000]*$", "description": "The shell that runs `cmd`: an absolute path of at most 4096 bytes, with no NUL, such as `/bin/bash`. Default `/bin/sh`."}, "tty": {"type": ["boolean", "null"], "description": "Run the job on a pseudo-terminal on the target, for programs that need one (htop, vim, a REPL); see the operation's description. Default false."}, "cols": {"type": ["integer", "null"], "minimum": 20, "maximum": 500, "description": "The terminal's width in columns: 20 to 500. Default 80. Only with `tty: true`: otherwise a value other than null is `invalid_request`. The job keeps the size unless the person who takes it over resizes its terminal (their tab's size): a screen's `cols` and `rows` say what it is."}, "rows": {"type": ["integer", "null"], "minimum": 5, "maximum": 200, "description": "The terminal's height in rows: 5 to 200. Default 24. Only with `tty: true`: otherwise a value other than null is `invalid_request`."}, "view": {"enum": ["stream", "screen", null], "description": "What the result shows: `stream` (the default) is the output window (`head`, `tail` and `omitted`); `screen` is the terminal's screen, in `screen`. `screen` only with `tty: true`: otherwise it is `invalid_request`."}, "stdin": {"type": ["boolean", "null"], "description": "Keep the command's stdin open as a pipe, for shell_write's `chars` and `eof`. Default false: stdin is `/dev/null`. A tty job always takes `chars`, whatever this says."}, "yield_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 300000, "description": "Return once the job ends, or this many milliseconds after it started (for a queued job: after the request arrived), whichever is first: 0 to 300,000. 0 returns at once. Default 10,000."}, "timeout_ms": {"type": ["integer", "null"], "minimum": 1000, "maximum": 86400000, "description": "Stop the job this many milliseconds after it starts: 1000 to 86,400,000, rounded up to whole seconds, and enforced on the target even without a session. The job's process group gets TERM, then KILL 2 s later if it still runs; its result then has `timed_out: true`, and its exit code is usually 143 or 137. Default: no timeout."}, "max_output_tokens": {"type": ["integer", "null"], "minimum": 1, "maximum": 50000, "description": "Cut the output window to about 4 bytes per token. When `[offset, next_offset)` is over B = 4 x this many bytes, `head` has its first B/2 bytes and `tail` its last B/2 (both cut at character boundaries), and `omitted` names the bytes between. 1 to 50,000. Default 5000. Doesn't apply to a screen view."}, "justification": {"type": ["string", "null"], "maxLength": 1000, "description": "Why the job runs, for the server's log, where it is written with the job's id: at most 1000 characters. Default: none."}, "sudo": {"type": ["boolean", "null"], "description": "Run the command as root, through the target's sudo (the target's `sudo_path` in the server's config, `/usr/bin/sudo` by default); see the operation's description. Not with `tty: true` or `stdin: true`. Default false."}, "sudo_secret_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}(?![\\s\\S])", "description": "The name of a vault secret bound to the session's target (`salsa secret set NAME --target TARGET`), read when the job starts: the server answers sudo's password prompt with it. Matches `^[a-z0-9][a-z0-9._-]{0,62}$`. Only with `sudo: true`. A name with no such secret for the target is 404 `not_found`, whether it is unknown or bound to another target. Default: none (`sudo -n`)."}}, "required": ["cmd"], "additionalProperties": false, "allOf": [{"if": {"not": {"properties": {"tty": {"const": true}}, "required": ["tty"]}}, "then": {"properties": {"cols": {"type": "null"}, "rows": {"type": "null"}, "view": {"enum": ["stream", null]}}}}, {"if": {"properties": {"sudo_secret_ref": {"type": "string"}}, "required": ["sudo_secret_ref"]}, "then": {"properties": {"sudo": {"const": true}}, "required": ["sudo"]}}, {"if": {"properties": {"sudo": {"const": true}}, "required": ["sudo"]}, "then": {"properties": {"tty": {"enum": [false, null]}, "stdin": {"enum": [false, null]}}}}]} as const;
+export const ShellRunRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ShellRunRequest", "type": "object", "properties": {"cmd": {"type": "string", "minLength": 1, "maxLength": 65536, "pattern": "^[^\\u0000]*$", "description": "Required. The command, run by the shell with `-c`: 1 byte to 64 KiB (65,536 bytes) of UTF-8, with no NUL."}, "workdir": {"type": ["string", "null"], "maxLength": 4096, "pattern": "^[^\\u0000]*$", "description": "The working directory, relative to the account's home (an absolute path works too): at most 4096 bytes, no NUL. Default: the home. If the directory doesn't exist, the job exits with a non-zero status and the shell's message in its output."}, "env": {"type": ["object", "null"], "maxProperties": 64, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}, "additionalProperties": {"type": "string", "maxLength": 32768, "pattern": "^[^\\u0000]*$"}, "description": "Environment variables for the command, exported in this order after the prefix, which they override. At most 64; each name matches `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and each value is a string of at most 32 KiB (32,768 bytes) with no NUL. Values never appear in logs or error messages. Default: none."}, "login": {"type": ["boolean", "null"], "description": "Run the shell as a login shell (`-l`), which reads the account's profile after the environment is set. Default true."}, "shell": {"type": ["string", "null"], "maxLength": 4096, "pattern": "^/[^\\u0000]*$", "description": "The shell that runs `cmd`: an absolute path of at most 4096 bytes, with no NUL, such as `/bin/bash`. Default `/bin/sh`."}, "tty": {"type": ["boolean", "null"], "description": "Run the job on a pseudo-terminal on the target, for programs that need one (htop, vim, a REPL); see the operation's description. Default false."}, "cols": {"type": ["integer", "null"], "minimum": 20, "maximum": 500, "description": "The terminal's width in columns: 20 to 500. Default 80. Only with `tty: true`: otherwise a value other than null is `invalid_request`. The job keeps the size unless the person who takes it over resizes its terminal (their tab's size): a screen's `cols` and `rows` say what it is."}, "rows": {"type": ["integer", "null"], "minimum": 5, "maximum": 200, "description": "The terminal's height in rows: 5 to 200. Default 24. Only with `tty: true`: otherwise a value other than null is `invalid_request`."}, "view": {"enum": ["stream", "screen", null], "description": "What the result shows: `stream` (the default) is the output window (`head`, `tail` and `omitted`); `screen` is the terminal's screen, in `screen`. `screen` only with `tty: true`: otherwise it is `invalid_request`."}, "stdin": {"type": ["boolean", "null"], "description": "Keep the command's stdin open as a pipe, for shell_write's `chars` and `eof`. Default false: stdin is `/dev/null`. A tty job always takes `chars`, whatever this says."}, "yield_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 300000, "description": "Return once the job ends, or this many milliseconds after it started (for a queued job: after the request arrived), whichever is first: 0 to 300,000. 0 returns at once. Default 10,000."}, "timeout_ms": {"type": ["integer", "null"], "minimum": 1000, "maximum": 86400000, "description": "Stop the job this many milliseconds after it starts: 1000 to 86,400,000, rounded up to whole seconds, and enforced on the target even without a session. The job's process group gets TERM, then KILL 2 s later if it still runs; its result then has `timed_out: true`, and its exit code is usually 143 or 137. Default: no timeout."}, "max_output_tokens": {"type": ["integer", "null"], "minimum": 1, "maximum": 50000, "description": "Cut the output window to about 4 bytes per token. When `[offset, next_offset)` is over B = 4 x this many bytes, `head` has its first B/2 bytes and `tail` its last B/2 (both cut at character boundaries), and `omitted` names the bytes between. 1 to 50,000. Default 5000. Doesn't apply to a screen view."}, "justification": {"type": ["string", "null"], "maxLength": 1000, "description": "Why the job runs: written to the server's log with the job's id, and shown, as untrusted text, to whoever decides the job when the policy holds it. At most 1000 characters. Default: none."}, "sudo": {"type": ["boolean", "null"], "description": "Run the command as root, through the target's sudo (the target's `sudo_path` in the server's config, `/usr/bin/sudo` by default); see the operation's description. Not with `tty: true` or `stdin: true`. Default false."}, "sudo_secret_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}(?![\\s\\S])", "description": "The name of a vault secret bound to the session's target (`salsa secret set NAME --target TARGET`), read when the job starts: the server answers sudo's password prompt with it. Matches `^[a-z0-9][a-z0-9._-]{0,62}$`. Only with `sudo: true`. A name with no such secret for the target is 404 `not_found`, whether it is unknown or bound to another target. Default: none (`sudo -n`)."}}, "required": ["cmd"], "additionalProperties": false, "allOf": [{"if": {"not": {"properties": {"tty": {"const": true}}, "required": ["tty"]}}, "then": {"properties": {"cols": {"type": "null"}, "rows": {"type": "null"}, "view": {"enum": ["stream", null]}}}}, {"if": {"properties": {"sudo_secret_ref": {"type": "string"}}, "required": ["sudo_secret_ref"]}, "then": {"properties": {"sudo": {"const": true}}, "required": ["sudo"]}}, {"if": {"properties": {"sudo": {"const": true}}, "required": ["sudo"]}, "then": {"properties": {"tty": {"enum": [false, null]}, "stdin": {"enum": [false, null]}}}}]} as const;
 
 /** ShellWriteRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const ShellWriteRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:ShellWriteRequest", "type": "object", "properties": {"chars": {"type": ["string", "null"], "maxLength": 65536, "description": "Text for the job's input, in order after earlier writes: into its stdin pipe (a job started with `stdin: true`), or typed on a tty job's terminal. At most 64 KiB (65,536 bytes). On a terminal the line discipline applies: input is echoed, Enter is `\\r`, `\\u0003` (Ctrl-C) sends SIGINT to the foreground process group, `\\u0004` (Ctrl-D) is end-of-file at the start of a line, and `\\u001b` starts escape sequences such as `\\u001b[A` (up). Empty or absent: nothing is written."}, "eof": {"type": ["boolean", "null"], "description": "Close the job's stdin after `chars`. Default false. Not for a tty job (`precondition_failed`), whose terminal doesn't pass end-of-file on: write `\\u0004` instead."}, "signal": {"enum": ["INT", "TERM", "KILL", "HUP", "QUIT", "USR1", "USR2", "STOP", "CONT", null], "description": "Send this signal to the job's process group after `chars` and `eof`, while the job runs. Default: none."}, "offset": {"type": ["integer", "null"], "minimum": 0, "description": "Where the output window starts: a byte offset into the job's output, at most `next_offset`, or it is `out_of_bounds`. Default 0. Use a result's `next_offset` to read only what is new. Not with `view: \"screen\"`, where it must be absent or null."}, "yield_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 300000, "description": "Return once the job is neither queued nor running, or this many milliseconds after the request arrived, whichever is first: 0 to 300,000. 0 returns at once. Default 10,000."}, "max_output_tokens": {"type": ["integer", "null"], "minimum": 1, "maximum": 50000, "description": "Cut the output window to about 4 bytes per token. When `[offset, next_offset)` is over B = 4 x this many bytes, `head` has its first B/2 bytes and `tail` its last B/2 (both cut at character boundaries), and `omitted` names the bytes between. 1 to 50,000. Default 5000. Doesn't apply to a screen view."}, "view": {"enum": ["stream", "screen", null], "description": "What the result shows: `stream` (the default) is the output window; `screen` is a tty job's screen, in `screen` (a job without a tty is `precondition_failed`)."}}, "additionalProperties": false, "if": {"properties": {"view": {"const": "screen"}}, "required": ["view"]}, "then": {"properties": {"offset": {"type": "null"}}}} as const;
@@ -5379,7 +5373,7 @@ export const TargetGroupChoiceSchema = {"$schema": "https://json-schema.org/draf
 export const TargetRenameSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetRename", "type": "object", "additionalProperties": false, "required": ["name"], "description": "A target's new name.", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The name it is given, by the rule of a target's (`SshSettings.name`'s), and not starting `sbx-`: not its own, nor another target's."}}} as const;
 
 /** AskRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const AskRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:AskRequest", "type": "object", "additionalProperties": false, "required": ["question"], "description": "`live_session_ask`'s body.", "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "What you ask about the screen, in your words: 1\u20134,000 characters, trimmed, with no NUL."}, "picture": {"type": ["string", "null"], "description": "A picture of your screen you chose to send with your words, only to an Ask's run: a PNG in base64, of at most 3 MiB and 4,096 pixels a side. The agent sees nothing else of the screen; its marks are in this picture's pixels."}, "provider": {"type": ["string", "null"], "description": "The LLM provider to answer on, by name (one `provider_list` gives); null or absent: your first."}}} as const;
+export const AskRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:AskRequest", "type": "object", "additionalProperties": false, "required": ["question"], "description": "`live_session_ask`'s body.", "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "What you ask about the screen, in your words: 1\u20134,000 characters, trimmed, with no NUL."}, "picture": {"type": ["string", "null"], "description": "A picture of your screen you chose to send with your words, only to an Ask's run: a PNG in base64, of at most 3 MiB and 4,096 pixels a side. The agent sees nothing else of the screen; its marks are in this picture's pixels."}, "provider": {"type": ["string", "null"], "description": "The model provider to answer on, by name (one `provider_list` gives); null or absent: your only one."}}} as const;
 
 /** PrincipalSettings as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const PrincipalSettingsSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:PrincipalSettings", "type": "object", "additionalProperties": false, "required": ["jwk", "roles"], "description": "What an admin sets of a service principal: its public key and its roles. The request of `admin_principal_put`, and `AdminPrincipal.settings`.", "properties": {"jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "Its public key, which signs its client assertions and DPoP proofs: a P-256 JWK with exactly `kty`, `crv`, `x` and `y`, never the private key's `d`. It never changes once the principal is made.", "properties": {"kty": {"const": "EC", "description": "The key type: EC."}, "crv": {"const": "P-256", "description": "The curve: P-256."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The point's x, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The point's y, 32 bytes, base64url without padding."}}}, "roles": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "maxLength": 63}, "description": "The roles whose targets it may use: 0\u201364 role names, each once; answered sorted. A role of `[admin] roles` makes it an admin of this server."}}} as const;
@@ -5592,9 +5586,6 @@ export const OPERATIONS = {
   push_subscription_list: { method: "GET", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_create: { method: "POST", path: "/me/push-subscriptions", security: ["session"] },
   push_subscription_delete: { method: "DELETE", path: "/me/push-subscriptions/{id}", security: ["session"] },
-  teams_link_get: { method: "GET", path: "/me/teams", security: ["session"] },
-  teams_link_delete: { method: "DELETE", path: "/me/teams", security: ["session"] },
-  teams_link_code: { method: "POST", path: "/me/teams/code", security: ["session"] },
   chat_link_get: { method: "GET", path: "/me/chats/{chat}", security: ["session"] },
   chat_link_delete: { method: "DELETE", path: "/me/chats/{chat}", security: ["session"] },
   chat_link_code: { method: "POST", path: "/me/chats/{chat}/code", security: ["session"] },
@@ -6014,7 +6005,7 @@ export type AdminPrincipalListQuery = {
 export type AdminPrincipalNeedsQuery = {
   /** The target it is to work on, by its name. */
   readonly target: string;
-  /** The LLM provider its tasks are to name. Without it, any it may use will do. */
+  /** The model provider its tasks are to name. Without it, any it may use will do. */
   readonly provider?: string;
 };
 
@@ -7520,7 +7511,7 @@ export class Api {
     }) as Promise<AuthorizationDecided>;
   }
 
-  /** LLM providers */
+  /** Model providers */
   adminProviderList(options?: CallOptions): Promise<AdminProviderList> {
     return this.#transport.call({
       operation: "admin_provider_list",
@@ -7530,7 +7521,7 @@ export class Api {
     }) as Promise<AdminProviderList>;
   }
 
-  /** Set up or change an LLM provider */
+  /** Set up or change a model provider */
   adminProviderPut(
     name: string,
     body: ProviderWrite,
@@ -7547,7 +7538,7 @@ export class Api {
     }) as Promise<AdminProvider>;
   }
 
-  /** Remove an LLM provider */
+  /** Remove a model provider */
   adminProviderDelete(
     name: string,
     headers: { readonly ifMatch?: string } = {},
@@ -7562,7 +7553,7 @@ export class Api {
     }) as Promise<void>;
   }
 
-  /** Test an LLM provider */
+  /** Test a model provider */
   adminProviderTest(name: string, options?: CallOptions): Promise<ProviderTest> {
     return this.#transport.call({
       operation: "admin_provider_test",
@@ -7572,7 +7563,7 @@ export class Api {
     }) as Promise<ProviderTest>;
   }
 
-  /** The LLM providers you may run tasks on */
+  /** The model providers you may run tasks on */
   providerList(options?: CallOptions): Promise<ProviderList> {
     return this.#transport.call({
       operation: "provider_list",
@@ -7948,40 +7939,6 @@ export class Api {
       headers: { "If-Match": headers.ifMatch },
       signal: options?.signal,
     }) as Promise<void>;
-  }
-
-  /** Your Microsoft Teams link */
-  teamsLinkGet(options?: CallOptions): Promise<TeamsLink> {
-    return this.#transport.call({
-      operation: "teams_link_get",
-      method: "GET",
-      path: "/me/teams",
-      signal: options?.signal,
-    }) as Promise<TeamsLink>;
-  }
-
-  /** Unlink your Microsoft Teams account */
-  teamsLinkDelete(
-    headers: { readonly ifMatch?: string } = {},
-    options?: CallOptions,
-  ): Promise<void> {
-    return this.#transport.call({
-      operation: "teams_link_delete",
-      method: "DELETE",
-      path: "/me/teams",
-      headers: { "If-Match": headers.ifMatch },
-      signal: options?.signal,
-    }) as Promise<void>;
-  }
-
-  /** A code to link your Microsoft Teams account */
-  teamsLinkCode(options?: CallOptions): Promise<TeamsLinkCode> {
-    return this.#transport.call({
-      operation: "teams_link_code",
-      method: "POST",
-      path: "/me/teams/code",
-      signal: options?.signal,
-    }) as Promise<TeamsLinkCode>;
   }
 
   /** Your link in a chat */

@@ -16,7 +16,7 @@ import { salsaUrl } from './helpers.ts';
 // it (`ff_x`: recorded ms per wall ms); seeks back to the middle and times it; and plays 4 s at 1×,
 // counting the presents against the recorded `FrameEnd`s it passed. Times are taken in the page,
 // polling every 5 ms. With SALSA_PLAY_PERF_OUT set it writes its JSON object there
-// (checks/play-perf.sh); without it, it runs a short version (3 s of load, one open) and checks
+// (checks/41-desktop-recording-playback/play-perf.sh); without it, it runs a short version (3 s of load, one open) and checks
 // that it ran.
 //
 // In the app: the desktop opens at its deep link with `?egress=passthrough`

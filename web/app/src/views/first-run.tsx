@@ -11,14 +11,14 @@
 // Its steps show where the admin is: their passkey (this page), then the server's
 // set-up (home's checklist, whose title the second step's is).
 //
-// The body of its page: the shell gives it its root and heading (the welcome card), and loads it as a
-// chunk of its own.
+// The body of its page: the shell gives it its root and heading (the welcome card), and loads it with
+// the person's views' chunk.
 
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 import { Field } from '../ds/field.tsx';
 import { Form, type FormError } from '../ds/form.tsx';
-import { codeFromFragment } from '../first-run.ts';
+import { takeCode } from '../first-run.ts';
 import { t } from '../messages/index.ts';
 import { go } from '../navigate.ts';
 import { BASE, href } from '../routes.ts';
@@ -36,21 +36,9 @@ interface Errors {
   readonly seq: number;
 }
 
-/** Where the history entry keeps the code once it is out of the URL, so that a reload of the tab
- * still has it (and the URL, its title and the address bar don't). */
-const KEPT = 'salsaSetupCode';
-
-/** The fragment's code, else the one this history entry kept, read once as the module first renders
- * the view; taken out of the URL, and kept in the entry's state. */
-function takeCode(): string {
-  const kept: unknown = (history.state as Record<string, unknown> | null)?.[KEPT];
-  const code = codeFromFragment(location.hash) ?? (typeof kept === 'string' ? kept : null);
-  if (location.hash !== '' || code !== null) {
-    const state = code === null ? history.state : { ...((history.state as object | null) ?? {}), [KEPT]: code };
-    history.replaceState(state, '', location.pathname + location.search);
-  }
-  return code ?? '';
-}
+/** The set-up code, out of the URL as the view first renders: where its history entry keeps it is
+ * its own. None is an empty field. */
+const takeSetup = () => takeCode('salsaSetupCode') ?? '';
 
 /** Where the admin is: their passkey now, then the server's set-up, which home's checklist leads. */
 function Steps() {
@@ -71,7 +59,7 @@ function Steps() {
 export function FirstRunView() {
   const { user, reload } = useContext(User);
   const [open, setOpen] = useState<boolean | null>(null);
-  const [code, setCode] = useState(takeCode);
+  const [code, setCode] = useState(takeSetup);
   // The link's code isn't asked for again, until the server refuses it.
   const [askCode, setAskCode] = useState(() => code === '');
   const [email, setEmail] = useState('');

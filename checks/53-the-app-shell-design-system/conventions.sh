@@ -9,7 +9,7 @@ trap cleanup EXIT
 python3 -I "$GATE_DIR/conventions.py" validate "$REPO_ROOT/api/openapi.json"
 sshd_start
 closed_port VNC_PORT
-CFG=$(mktemp "${GATE_TMP:-/tmp}/phase53-conv.XXXXXX.toml")
+CFG=$(mktemp "${GATE_TMP:-/tmp}/gate53-conv.XXXXXX.toml")
 write_config "$CFG" "$SSHD_HOSTKEY"
 for i in $(seq -w 0 59); do
   printf '\n[[target]]\nname = "bulk-%s"\nkind = "ssh"\nhost = "127.0.0.1"\nport = %s\nuser = "%s"\nhost_key_sha256 = "%s"\n' \

@@ -360,8 +360,9 @@ joined node serves too, so a Salsa client's pin holds whichever node answers.
 ## 6. SLOs, observability, chaos
 
 **SLOs under failure.** `salsa-dev bench chaos` kills each process of a node in turn with
-`kill -9`, under live terminal sessions, while launches are begun four times a second. It runs
-daily, holds each target below, and writes [`docs/reports/slo.md`](../reports/slo.md):
+`kill -9`, under live terminal sessions, while launches are begun four times a second. It is one
+of the deep checks (`just gate --all`), holds each target below, and writes
+[`docs/reports/slo.md`](../reports/slo.md):
 
 | SLO | Target |
 |---|---|
@@ -403,6 +404,6 @@ These are in the design and not in the code:
   the edge's own.
 - **Keys:** a KMS holding the keys that are files today.
 - **Chaos:** a full spool, object-storage errors, clock skew, Initial floods, a reconnect storm
-  of 1,000 sessions, and Postgres failover are not in the daily suite; nor are desktops and
+  of 1,000 sessions, and Postgres failover are not in the suite; nor are desktops and
   agents' sessions in its population. `docs/reports/slo.md` lists what its run doesn't cover.
 - **Moving a live session between nodes.** A drained node waits for its sessions to end.

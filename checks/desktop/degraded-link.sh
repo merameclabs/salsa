@@ -27,7 +27,10 @@ secret r-pw dev-rdp-r "$R_PASSWORD"
 ready dev-rdp-r 'epoch as text: reset in-channel'
 
 video_on R
-pt_hold D dev-rdp-r "$HOLD_MS" --link-kbps 300 --link-lifts-ms "$LIFT_MS" --video-received
+# The probe types 5 s before its hold ends, through the session: the return is over by then (the
+# wait for it below fails otherwise), and the probe's end waits for the hold anyway.
+pt_hold D dev-rdp-r "$HOLD_MS" --link-kbps 300 --link-lifts-ms "$LIFT_MS" --video-received \
+  --scancodes --type 'echo typed-after-the-weak-link > d.txt' --type-at-ms $((HOLD_MS - 5000))
 weak() {
   stats_at d0 "$D_SID" && jq_at "$W/d0.json" '.video.degraded.count == 1 and .video.primary == null
     and .video.viewers.v == 1 and (.video.degraded.since_ms | type == "number")'
@@ -44,7 +47,7 @@ held() {
 }
 wait_for 70 back || fail "no return to passthrough after the link was healthy: $(jq -c '.video | {degraded, viewers, rate: .rungs.native.rate, epochs: .epochs.forced}' "$W/d1.json")"
 held || fail "the return didn't wait for 30 s: $(jq -c '.video | {degraded, epochs}' "$W/d1.json")"
-typed R d.txt typed-after-the-weak-link || fail "typing after the return didn't reach the shell"
+typed R d.txt typed-after-the-weak-link $((HOLD_MS / 1000)) || fail "typing after the return didn't reach the shell"
 probe_done D $((HOLD_MS / 1000 + 30)) || fail "probe D didn't end"
 jq_at "$W/D.json" '.error == null and .egresses == ["passthrough", "v", "passthrough"]
     and .closed == "client_closed"' ||

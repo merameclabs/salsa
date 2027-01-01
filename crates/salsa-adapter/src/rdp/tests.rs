@@ -1399,7 +1399,7 @@ fn gfx_forwards_a_payload_over_1_mib_in_parts() {
     assert_eq!(parts, 1, "{messages:?}");
 }
 
-/// RemoteFX inside GFX (RemoteFX and NSCodec): a CAVIDEO payload that parses is forwarded as SWP's
+/// RemoteFX inside GFX: a CAVIDEO payload that parses is forwarded as SWP's
 /// `remotefx` at its rect, after one `FramedOnly` for the session; it is never dropped as a
 /// repaint, and `salsa frame`'s model draws it.
 #[test]
@@ -6756,7 +6756,6 @@ fn rdp_config_carries_the_session_layout() {
         assert_eq!(config.keyboard_subtype, subtype, "{keyboard:?}");
         assert_eq!(config.keyboard_functional_keys_count, 12, "{keyboard:?}");
     }
-    assert_eq!(connect::KEYBOARD_LAYOUT, 0x0409);
     // Every layout goes as its table row says.
     for layout in KeyboardLayout::ALL {
         let config = connect::config(&target([7; 32]), 1280, 720, false, Some(layout), None);

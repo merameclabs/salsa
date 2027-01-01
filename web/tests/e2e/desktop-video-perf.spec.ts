@@ -19,7 +19,7 @@ import { type Desktop, desktopFor, env, summary, xEnv, xwdRgbSha256 } from './de
 //   and no present has come for 500 ms (at most 5 s), as the luma PSNR of the canvas against xwd.
 // With SALSA_VIDEO_PERF_OUT set, it writes {"first_frame_ms", "rects_key_to_present_ms",
 // "v_key_to_present_ms", "v_added_ms", "text_luma_psnr_db": {"min", "screens"}, "encoder"} there
-// (checks/video-perf.sh; `encoder` is the legibility session's `video.encode.encoder`,
+// (checks/25-v-gateway-h264/video-perf.sh; `encoder` is the legibility session's `video.encode.encoder`,
 // so a run through the GPU broker says so); without it, it only checks that it ran. In the app:
 // each open is from home's link, closed with Close, which goes home.
 

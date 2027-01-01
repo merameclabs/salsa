@@ -17,9 +17,10 @@ ignore = [
   # RUSTSEC-2023-0071 (Marvin): rsa's private-key operations leak timing. rsa reaches the tree
   # through webauthn-rs (crypto-glue), which uses public keys to verify RS256 passkey signatures
   # and attestation chains, and through IronRDP's sspi and picky in the adapter,
-  # which parse RDP servers' certificates; NTLM, the only login, uses no RSA key, and the smart
-  # card and Kerberos paths that would are off. Salsa holds no RSA private key, so there is no
-  # secret to leak. The gate's deps.webauthn keeps rsa reachable only those ways.
+  # which parse RDP servers' certificates; an RDP login is a password's (Kerberos, or NTLM by
+  # opt-in), which takes no RSA private key, and the smart card path that would is never taken.
+  # Salsa holds no RSA private key, so there is no secret to leak. The gate's deps.webauthn keeps
+  # rsa reachable only those ways.
   # Remove this when an rsa release fixes the advisory and both take it.
   { id = "RUSTSEC-2023-0071", reason = "Salsa holds no RSA private key: rsa only verifies signatures and parses certificates here, through webauthn-rs and IronRDP" },
   # RUSTSEC-2026-0543: chrono is unmaintained (a notice, not a vulnerability; no version is

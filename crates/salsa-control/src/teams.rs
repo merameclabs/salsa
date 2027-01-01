@@ -57,7 +57,9 @@ impl Store {
     /// Writes `link`, replacing the principal's link and any other principal's of the same Teams
     /// user, in one transaction: the principal whose link of that user it took, if another's.
     pub fn put_teams_link(&mut self, link: &Link) -> Result<Option<String>> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)?;
         let taken: Option<String> = tx
             .query_row(
                 "SELECT principal FROM teams_links WHERE user_id = ?1 AND principal != ?2",

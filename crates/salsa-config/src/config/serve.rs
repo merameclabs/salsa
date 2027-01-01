@@ -1,7 +1,8 @@
 //! What `salsa serve` reads from its config itself: `[cgroups]`,
-//! each session class's cgroup limits, and `[compartments]`, privileged mode's account and adapter
-//! uids. Both reach the supervisor from `salsa serve`, never from the edge. The edge and the
-//! dialer accept both tables and ignore them.
+//! each session class's cgroup limits, `[gpu]`, the GPU encode broker, and `[compartments]`,
+//! privileged mode's account and adapter uids. They reach the supervisor from `salsa serve`, never
+//! from the edge. The edge and the dialer accept the tables and ignore them (the edge reads
+//! `[gpu] backend` alone).
 //!
 //! ```toml
 //! [cgroups.terminal]          # each terminal session's adapter
@@ -93,7 +94,7 @@ pub struct CompartmentsTable {
 }
 
 /// The tables, from config text: the defaults, no `[gpu]` and no `[compartments]` for text that
-/// isn't valid TOML, which the edge refuses as before.
+/// isn't valid TOML, which the edge refuses.
 fn tables(
     text: &str,
     dev: bool,

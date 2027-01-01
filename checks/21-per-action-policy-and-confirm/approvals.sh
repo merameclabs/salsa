@@ -38,7 +38,6 @@ echo "ok: the approvals are the contract's operations, not routes of their own"
 STATE=$W/login
 conn_env
 m21_serve
-HOME_T=$SSHD_DIR/home
 tagged prod-ssh ops prod
 tagged bprod lab prod
 BH=$(policy_hash)
@@ -162,7 +161,12 @@ for ((i = pending + 1; i <= 16; i++)); do
 done
 mj c17 call --token "$T" shell_run "$(j --arg h "$HP" '{handle: $h, cmd: "echo CAP-17"}')"
 tool_err c17 rate_limited
-jqe c17 '.sc.retryable == true and .sc.message == "16 actions of this agent already wait for confirmation"'
+# It says when to try again, as every rate_limited does: when the first of the 16 expires (they
+# live [policy] confirm_ttl_s, 300 s here), if no one decides one sooner.
+jqe c17 '(.sc | keys_unsorted == ["code", "message", "retryable", "retry_after", "limit"])
+  and .sc.retryable == true and .sc.limit == "approvals"
+  and (.sc.retry_after | type == "number" and . == floor and . >= 1 and . <= 300)
+  and .sc.message == "16 actions of this agent already wait for confirmation: wait for one to be decided (wait_event with its approval_id), or retry after " + (.sc.retry_after | tostring) + " s"'
 decided "$TP" prod-ssh '.decision == "held" and .approval == null'
 mj nb2 call --token "$TB" shell_run "$(j --arg h "$HB" '{handle: $h, cmd: "echo BOB-2"}')"
 needs_confirm nb2

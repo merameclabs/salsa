@@ -1,10 +1,10 @@
 // The admin's page headers' actions that open a dialog:
-// Users' Invite a person, Roles' Grant a role, LLM providers' Set up a
-// provider, Hosted clients' Pre-register a client and Enrolment keys' Make a key are the shell's (its page header), their
+// Users' Invite a person, Roles' Grant a role, Model providers' Set up a
+// provider, Apps' Pre-register an app and Enrolment keys' Make a key are the shell's (its page header), their
 // dialogs a chunk's view; Connector tokens' New connector token opens a person's own (Your agents).
 // A person's Skills page has its New skill the same way.
-// A link elsewhere may ask too: Service principals' and home's Set up a provider, while there is
-// none, open LLM providers' dialog on that page.
+// A link elsewhere may ask too: Agents' and home's Set up a provider, while there is
+// none, open Model providers' dialog on that page.
 // A module of the entry's, so that all share it. An ask made while no view listens for it (the
 // chunk still loading, or the page still changing) waits for the first that does on the page it
 // was made for, and is dropped when the person goes to another page meanwhile: it opens nothing on

@@ -39,7 +39,7 @@ export function RequestCard({ session: s, run, busy, now, onHandBack }: RequestC
   const since = run?.since ?? request.created;
   return (
     <article class="confirm-card" data-testid="app-request" data-handle={s.handle} aria-labelledby={headingId}>
-      <h3 id={headingId} class="confirm-what" data-testid="app-request-plain">
+      <h3 id={headingId} data-testid="app-request-plain">
         {requestWants(s, run)}
       </h3>
       <div class="confirm-meta">
@@ -66,7 +66,7 @@ export function RequestCard({ session: s, run, busy, now, onHandBack }: RequestC
         </p>
       )}
       {request.reason !== '' && (
-        <div class="confirm-why">
+        <div>
           {/* The agent's words, as text, under the label that says whose they are. */}
           <p class="confirm-label" data-testid="app-request-label">
             {t('lease.request.words')}

@@ -2,8 +2,8 @@
 # Gate 36: H.264 passthrough through `salsa serve`, black-box, with `salsa-dev probe desktop` as the
 # passthrough client (its composite is salsa frame's Model in the probe). Testenvs: A (--codec
 # avc420 --gfx-reset, with the colour patches and a typed line) and B (--codec avc444).
-# - The config's refusals: [rdp] profile and class, which are no longer keys (each says where it
-#   went), and an unknown decoder.
+# - The config's refusals: [rdp] profile and class, which are no keys of it, and an unknown
+#   decoder.
 # - A server with salsa frame's decoder ([rdp] h264_decoder = "openh264"):
 # - T, before A's probe: a passthrough opener of A gets the Text profile, and Planar.
 # - V, once `salsa rdp probe --profile video --epoch` has stored that A and B allow AVC and send
@@ -35,8 +35,8 @@ refused() { # NAME TOML REGEX: salsa serve stops, naming the problem
   [[ $RC != 0 && $RC != 124 ]] || fail "$name: salsa serve exited $RC, want it to refuse its config"
   grep -Eq -- "$3" "$W/$name.err" || fail "$name: stderr doesn't match /$3/: $(tail -c 500 "$W/$name.err")"
 }
-refused video-alone $'[rdp]\nprofile = "video"\nh264_decoder = "openh264"\n' '\[rdp\] profile was removed: a target.s sessions take the Video profile when salsa rdp probe --profile video found'
-refused video-lean $'[rdp]\nclass = "lean"\nh264_decoder = "openh264"\n' '\[rdp\] class was removed: a target has a class of its own'
+refused video-alone $'[rdp]\nprofile = "video"\nh264_decoder = "openh264"\n' 'unknown field `profile`'
+refused video-lean $'[rdp]\nclass = "lean"\nh264_decoder = "openh264"\n' 'unknown field `class`'
 refused decoder-ffmpeg $'[rdp]\nh264_decoder = "ffmpeg"\n' '\[rdp\] h264_decoder is "ffmpeg"; it must be "openh264"'
 
 # --- The testenvs -----------------------------------------------------------------------------------------
@@ -56,7 +56,6 @@ secrets() {
   secret_for a-pw "$A_PASSWORD" dev-rdp-a dev-rdp-a-lean
   secret b-pw dev-rdp-b "$B_PASSWORD"
 }
-codecs_of() { jq -c '.gfx.codecs | keys' "$1" 2>/dev/null; }
 
 # --- T: before the probes, the Text profile -----------------------------------------------------------------
 {

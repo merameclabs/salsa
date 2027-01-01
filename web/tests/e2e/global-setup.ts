@@ -78,6 +78,8 @@ const STARTUP_TIMEOUT_MS = 15_000;
 const PREFS_USERS = ['henry', 'iris', 'jack', 'kate', 'liam', 'mona'] as const;
 /** The recent targets test's users, one per repeat: ops and lab, so two targets. */
 const RECENT_USERS = ['ruth', 'seth', 'tara'] as const;
+/** The command palette test's users, one per worker: ops, so a target of the test's own. */
+const PALETTE_USERS = ['abe', 'bea', 'cal', 'dot', 'eli', 'fay'] as const;
 /** A pin that matches no host key. */
 const WRONG_PIN = 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -314,6 +316,7 @@ async function startLogin(bin: string, devBin: string, sshd: Sshd, embedPorts: E
   // The preferences tests' six users, one per test per repeat (`repeatEachIndex`).
   for (const name of PREFS_USERS) salsa(bin, ['user', 'grant', `${name}@example.test`, 'ops', ...state], env);
   for (const name of RECENT_USERS) salsa(bin, ['user', 'grant', `${name}@example.test`, 'ops', 'lab', ...state], env);
+  for (const name of PALETTE_USERS) salsa(bin, ['user', 'grant', `${name}@example.test`, 'ops', ...state], env);
   // The key an application's backend shares with the server (its specs make
   // blobs under it), and where the connections of its blobs may go: the run's sshd and desktops.
   const guacamoleKey = randomBytes(16).toString('hex');

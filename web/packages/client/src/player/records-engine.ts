@@ -1,6 +1,5 @@
-// A desktop's recording: the old page's desktop
-// player's engine, moved here. It plays the records its host's source answers in a display
-// worker: its own, or the old page's.
+// A desktop's recording: the desktop player's engine. It plays the records its host's source
+// answers in the display worker of the player's own desktop session.
 //
 // - **States:** `idle`, `loading`; `ready` once the summary has come, at position 0 with nothing
 //   drawn; `playing`, `paused`, `seeking` and `ended`; `error`.
@@ -93,7 +92,7 @@ export interface DesktopSurface {
   marks?(marks: Marks | null): void;
 }
 
-/** The old page's test hook (`__salsaTest.desktopPlayer()`). */
+/** What the test hook's `desktopPlayer()` answers. */
 export interface DesktopPlayerView {
   state: PlayerState;
   position_ms: number;
@@ -179,7 +178,7 @@ export class RecordsEngine implements Engine {
   #presents = 0;
   /** The desktop's size, as the worker reports it. */
   #size: [number, number] | null = null;
-  /** The worker's other reports, for the old page's `desktopStats()`. */
+  /** The worker's other reports, for the test hook's `desktopStats()`. */
   readonly #tally = new DisplayTally();
   /** The sound, while playing at up to 8×. */
   readonly #sound = new ReplaySound();
@@ -228,7 +227,7 @@ export class RecordsEngine implements Engine {
     try {
       this.#caps = await this.#surface.capabilities();
       const stream = await this.#open();
-      if (this.#disposed) return;
+      if (this.#disposed) return void this.#drop(stream);
       const s = stream.summary;
       if (s.kind !== 'desktop') {
         stream.abort.abort();
@@ -249,11 +248,6 @@ export class RecordsEngine implements Engine {
     return this.#position;
   }
 
-  /** The records' summary, once it has come. */
-  get summary(): Summary | null {
-    return this.#summary;
-  }
-
   get duration(): number {
     return this.#summary?.duration_ms ?? 0;
   }
@@ -266,7 +260,7 @@ export class RecordsEngine implements Engine {
     return null;
   }
 
-  /** The old page's test hook. */
+  /** The test hook's `desktopPlayer()`. */
   view(): DesktopPlayerView {
     const p = this.#pointer;
     return {
@@ -307,7 +301,7 @@ export class RecordsEngine implements Engine {
     return got;
   }
 
-  /** The old page's `desktopStats()` in play mode. */
+  /** The test hook's `desktopStats()` of a recording. */
   stats(): PlayerDisplayStats {
     const c = this.#pointer.shape;
     return {
@@ -487,13 +481,25 @@ export class RecordsEngine implements Engine {
       summary: null as unknown as Summary,
       reading: null,
     };
-    while (stream.reader.summary === null) {
-      if (!(await this.#readOnce(stream))) {
-        stream.reader.finish();
+    try {
+      while (stream.reader.summary === null) {
+        if (!(await this.#readOnce(stream))) {
+          stream.reader.finish();
+        }
       }
+    } catch (e) {
+      // Not yet `#stream`, so nothing else would end the request.
+      this.#drop(stream);
+      throw e;
     }
     stream.summary = stream.reader.summary;
     return stream;
+  }
+
+  /** Ends a request that isn't to be read (further). */
+  #drop(stream: Stream): void {
+    stream.abort.abort();
+    void stream.body.cancel().catch(() => {});
   }
 
   /** Makes `stream` the one read, and the worker's attachment starts again. */
@@ -777,7 +783,10 @@ export class RecordsEngine implements Engine {
     // A drain of the old attachment's answers in order; it isn't waited for.
     this.#draining?.resolve();
     this.#draining = null;
-    this.#begin(await this.#open(fromMs));
+    const stream = await this.#open(fromMs);
+    // Closed meanwhile: `dispose()` had no stream to end, and nothing starts again.
+    if (this.#disposed) return void this.#drop(stream);
+    this.#begin(stream);
     this.#position = 0;
   }
 

@@ -17,8 +17,9 @@
 //!   against every anchor that holds it, and answers the result; it sends no content. Cast,
 //!   records and lines verify before a byte is sent (`recording.rs`, `records.rs`).
 //! - **Every playback is audited**: each 200 of cast, records and lines appends one
-//!   `recording.played` with its format; the list, a recording's verification and a refusal
-//!   aren't.
+//!   `recording.played` with its format, and a video, a checkpoint and a trajectory by their own
+//!   rules (`video.rs`, `records.rs`, `trajectory.rs`); the list, a recording's verification and
+//!   a refusal aren't.
 
 use axum::http::{Method, Uri};
 use axum::response::{IntoResponse, Response};
@@ -31,7 +32,7 @@ use crate::api::{ApiError, Code, FieldError};
 use crate::app_api::{self, no_query, query_error, query_params};
 use crate::recording::{self, Access, MAX_FIRST, MAX_HISTORY_LINES};
 
-/// One of the five, found by its method and the path after `/api/v1/recordings`.
+/// One of the operations, found by its method and the path after `/api/v1/recordings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordingOp {
     List,
@@ -137,7 +138,7 @@ async fn reading_lines(
     playing(state, principal, headers, id).await
 }
 
-/// One of the five, for its caller, after the API's steps.
+/// One of the operations, for its caller, after the API's steps.
 pub(crate) async fn serve(
     state: &AppState,
     op: &RecordingOp,
@@ -373,10 +374,7 @@ async fn get(state: &AppState, id: &str, access: &Access) -> Result<Response, Ap
     let (summary, checked) = match read {
         Ok(read) => read,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(access.missing()),
-        Err(e) => {
-            tracing::warn!(recording = %id, reason = %e, "recording unreadable");
-            return Err(ApiError::new(Code::Internal, "the recording can't be read"));
-        }
+        Err(e) => return Err(recording::unreadable(&access.path, &e.to_string())),
     };
     let verification = match checked {
         Ok((segments, a)) => json!({

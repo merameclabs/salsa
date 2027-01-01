@@ -80,90 +80,54 @@ pub trait SecretStore: Send + Sync {
     /// The value of the typeable secret `name` bound to `target`, released for typing once
     /// (`type_secret`): the secret is marked typed at `now_ms` first. A refusal says why, and
     /// never holds the value.
-    fn take_typeable(&self, name: &str, target: &str, now_ms: i64) -> Result<Secret, String> {
-        let _ = (name, target, now_ms);
-        Err("this vault keeps no typeable secrets".into())
-    }
+    fn take_typeable(&self, name: &str, target: &str, now_ms: i64) -> Result<Secret, String>;
 
     /// The API key of the LLM provider `name` (Agents in the app), if one is set. Provider keys are bound
     /// to no target and listed nowhere: only the edge's call to that provider reads one.
-    fn provider_key(&self, name: &str) -> Result<Option<Secret>, String> {
-        let _ = name;
-        Err("this vault keeps no provider keys".into())
-    }
+    fn provider_key(&self, name: &str) -> Result<Option<Secret>, String>;
 
     /// Writes the API key of the provider `name`, replacing any.
-    fn put_provider_key(&self, name: &str, value: &Secret) -> Result<(), String> {
-        let _ = (name, value);
-        Err("this vault keeps no provider keys".into())
-    }
+    fn put_provider_key(&self, name: &str, value: &Secret) -> Result<(), String>;
 
     /// Removes the API key of the provider `name`: whether there was one.
-    fn remove_provider_key(&self, name: &str) -> Result<bool, String> {
-        let _ = name;
-        Err("this vault keeps no provider keys".into())
-    }
+    fn remove_provider_key(&self, name: &str) -> Result<bool, String>;
 
     /// Signs a VAPID token's signing input with the push key ([`crate::push`]):
     /// the public key and the signature.
-    fn sign_push(&self, message: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
-        let _ = message;
-        Err("this vault keeps no push key".into())
-    }
+    fn sign_push(&self, message: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String>;
 
     /// The password of the mail server an admin set in the app,
     /// if one is set. Listed nowhere: only the edge's
     /// mail reads it.
-    fn mail_password(&self) -> Result<Option<Secret>, String> {
-        Err("this vault keeps no mail password".into())
-    }
+    fn mail_password(&self) -> Result<Option<Secret>, String>;
 
     /// Writes the mail server's password, replacing any.
-    fn put_mail_password(&self, value: &Secret) -> Result<(), String> {
-        let _ = value;
-        Err("this vault keeps no mail password".into())
-    }
+    fn put_mail_password(&self, value: &Secret) -> Result<(), String>;
 
     /// Removes the mail server's password: whether there was one.
-    fn remove_mail_password(&self) -> Result<bool, String> {
-        Err("this vault keeps no mail password".into())
-    }
+    fn remove_mail_password(&self) -> Result<bool, String>;
 
     /// The vault's files `names` (every one, with `None`) sealed under the instance key, and its
     /// id ([`crate::sync`]).
     fn export(
         &self,
         names: Option<&[String]>,
-    ) -> Result<(String, Vec<salsa_ipc::keys::VaultEntry>), String> {
-        let _ = names;
-        Err("this vault isn't kept the same across nodes".into())
-    }
+    ) -> Result<(String, Vec<salsa_ipc::keys::VaultEntry>), String>;
 
     /// Writes the sealed files `entries`: the names whose file changed.
-    fn import(&self, entries: &[salsa_ipc::keys::VaultEntry]) -> Result<Vec<String>, String> {
-        let _ = entries;
-        Err("this vault isn't kept the same across nodes".into())
-    }
+    fn import(&self, entries: &[salsa_ipc::keys::VaultEntry]) -> Result<Vec<String>, String>;
 
     /// The edge's sealing key: derived from the instance key, the same on
     /// every node of the instance.
-    fn edge_key(&self) -> Result<Secret, String> {
-        Err("this vault has no instance key".into())
-    }
+    fn edge_key(&self) -> Result<Secret, String>;
 
     /// The client build key's public key and its signature that names the certificate whose
     /// SHA-256 is `sha256` ([`crate::client_build::BuildKey::sign_certificate`]).
-    fn sign_client_certificate(&self, sha256: &str) -> Result<(String, String), String> {
-        let _ = sha256;
-        Err("this vault has no instance key".into())
-    }
+    fn sign_client_certificate(&self, sha256: &str) -> Result<(String, String), String>;
 
     /// The client build key's public key and its signature of the Salsa client's build `file`
     /// whose SHA-256 is `sha256`, when that build came with this salsa.
-    fn sign_client_build(&self, file: &str, sha256: &str) -> Result<(String, String), String> {
-        let _ = sha256;
-        Err(format!("{file} isn't a build that came with this salsa"))
-    }
+    fn sign_client_build(&self, file: &str, sha256: &str) -> Result<(String, String), String>;
 }
 
 /// The directory under `keys/vault/` that holds providers' API keys (Agents in the app), one file
@@ -599,18 +563,15 @@ impl FileSecretStore {
                 typeable: info.typeable,
                 typed_at: info.typed_at,
             };
-            match self.write(
+            self.write(
                 &info.name,
                 &targets,
                 &value,
                 true,
                 updated_at.to_owned(),
                 mark,
-            ) {
-                Ok(_) => renamed.push(info.name),
-                Err(e) if e.starts_with("no secret named") => {}
-                Err(e) => return Err(e),
-            }
+            )?;
+            renamed.push(info.name);
         }
         renamed.sort();
         Ok(renamed)
@@ -808,8 +769,8 @@ fn name_rule(name: &str) -> String {
     format!("the secret name {name} must match ^[a-z0-9][a-z0-9._-]{{0,62}}$")
 }
 
-/// A vault file as [`FileSecretStore::set`] writes it, the value last. It borrows the value, so
-/// the value is only ever encoded into `set`'s zeroized buffer.
+/// A vault file as [`FileSecretStore::write`] writes it, the value last. It borrows the value, so
+/// the value is only ever encoded into `write`'s zeroized buffer.
 #[derive(Serialize)]
 struct File<'a> {
     name: &'a str,

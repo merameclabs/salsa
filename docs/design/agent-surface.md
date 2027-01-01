@@ -134,8 +134,8 @@ can help, and what to do next. The codes an agent meets:
 A job still running, a lease handed back and a display that changed size are not errors: the
 first is a status (`running`), the others arrive as events.
 
-**Annotations** are per tool and truthful ([§12](#12-mcp-tools)): the step-bearing tools are
-`idempotentHint: true`, which execute-once makes so. Descriptions stay under 2 KB, since some
+**Annotations** are per tool and truthful ([§12](#12-mcp-tools)): `session_open`, `shell_run`,
+`fs_write`, `act` and `request_human` are `idempotentHint: true`, which execute-once makes so. Descriptions stay under 2 KB, since some
 hosts cut them there.
 
 ## 5. Waits and timeouts

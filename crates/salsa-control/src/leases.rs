@@ -158,8 +158,8 @@ impl Store {
     }
 
     /// Sets the lease `name` to run out at `until_ms`: for tests that end a holder's lease.
-    #[doc(hidden)]
-    pub fn set_lease_until_for_test(&mut self, name: &str, until_ms: i64) -> Result<()> {
+    #[cfg(test)]
+    pub(crate) fn set_lease_until_for_test(&mut self, name: &str, until_ms: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE leases SET until_ms = ?2 WHERE name = ?1",
             params![name, until_ms],

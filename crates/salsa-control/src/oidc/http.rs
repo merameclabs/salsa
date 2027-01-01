@@ -1,4 +1,5 @@
-//! The IdP client: HTTPS only, through hyper's http1 client over
+//! The IdP client: HTTPS only (but for a webhook's receiver on a loopback host,
+//! [`HyperClient::post_signed`]), through hyper's http1 client over
 //! tokio-rustls with ring, trusting webpki-roots plus `[oidc] ca_file`. Each request has 10 s,
 //! a response body may be at most 1 MiB, and redirects aren't followed.
 //!

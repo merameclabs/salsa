@@ -593,9 +593,21 @@ async fn an_agent_at_its_pending_cap_gets_no_approval_screen() {
     }
     played.take();
     let r = call(&state, "act", &act(&h, click_at((500, 500)), json!({}))).await;
+    // It says when to try again, as every rate_limited does: when the first of them expires, if
+    // no one decides one sooner.
+    let sc = refused(&r, "rate_limited");
+    let wait = sc["retry_after"].as_u64().expect("when to try again");
+    assert!(
+        (1..=state.config.targets.confirm_ttl_s).contains(&wait),
+        "{sc}"
+    );
+    assert_eq!(sc["limit"], "approvals");
     assert_eq!(
-        refused(&r, "rate_limited")["message"],
-        "16 actions of this agent already wait for confirmation"
+        sc["message"],
+        format!(
+            "16 actions of this agent already wait for confirmation: wait for one to be decided \
+             (wait_event with its approval_id), or retry after {wait} s"
+        )
     );
     let got = quiet(&played).await;
     assert!(

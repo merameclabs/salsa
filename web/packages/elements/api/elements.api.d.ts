@@ -857,8 +857,8 @@ export interface SalsaAgentElementEventMap {
 }
 /**
  * `<salsa-agent>`: an agent on `target`, through `source`. Attributes: `target`, and `run` (the run
- * followed: set it to follow a run already going). Properties: `source`, `messages`, `link` and
- * `takeOver`. Focusing the element focuses its task, or its heading when a run is there.
+ * followed: set it to follow a run already going). Properties: `source`, `messages`, `link`,
+ * `takeOver` and `moment`. Focusing the element focuses its task, or its heading when a run is there.
  *
  * Its parts (`::part()`): `head`, and in it `heading`, `state` (the pill that says the run's state
  * in a word), `run` (its provider and target), `actions` (`wake`, `stop`, `again`) and the

@@ -131,7 +131,7 @@ grep -q '^salsa: invalid_request: ' "$W/s8.err" || fail "--sudo-secret-ref witho
 # Config errors stop salsa serve before it listens (and never show a value).
 bad_config() { # NAME PATTERN [STATE]: $W/bad.toml must make salsa serve fail, with PATTERN in stderr
   local rc=0 state=${3:-}
-  [[ -n $state ]] || state=$(mktemp -d "${GATE_TMP:-/tmp}/phase07-state.XXXXXX")
+  [[ -n $state ]] || state=$(mktemp -d "${GATE_TMP:-/tmp}/gate07-state.XXXXXX")
   timeout 15 "$SALSA_BIN" serve --dev --listen 127.0.0.1:0 --state-dir "$state" --web-root "$REPO_ROOT/web/dist" \
     --config "$W/bad.toml" >"$W/bad.out" 2>"$W/bad.err" </dev/null || rc=$?
   [[ $rc != 0 && $rc != 124 ]] || fail "$1: salsa serve exited $rc; want a config error"
@@ -139,13 +139,13 @@ bad_config() { # NAME PATTERN [STATE]: $W/bad.toml must make salsa serve fail, w
 }
 target_block() { target_toml dev-ssh "$SSHD_PORT" "$SSHD_HOSTKEY"; }
 # There is no dev secret file: the secrets are in the vault (`salsa secret set` and keys/vault/
-# in the state directory). A config that names one is refused.
+# in the state directory). A config that names one is refused: `[secrets]` is no table.
 { printf '[secrets]\ndev_file = "s.toml"\n\n'; target_block; } >"$W/bad.toml"
-bad_config "a dev secret file" "salsa secret set"
+bad_config "a dev secret file" 'unknown field `secrets`'
 # vault_state NAME: a state directory whose vault holds one good secret, as `salsa secret set`
 # wrote it; sets VS (the state directory) and VF (the secret's file).
 vault_state() {
-  VS=$(mktemp -d "${GATE_TMP:-/tmp}/phase07-state.XXXXXX")
+  VS=$(mktemp -d "${GATE_TMP:-/tmp}/gate07-state.XXXXXX")
   printf 'long-enough-value\n' | "$SALSA_BIN" secret set "$1" --target dev-ssh --state-dir "$VS" \
     >/dev/null 2>"$W/vault-state.err" || fail "salsa secret set $1: $(cat "$W/vault-state.err")"
   VF=$VS/keys/vault/$1.json

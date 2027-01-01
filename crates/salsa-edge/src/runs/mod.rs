@@ -96,7 +96,7 @@ pub(crate) const TOOLS: [&str; 12] = [
     "message_person",
     "annotate",
 ];
-/// The most model turns of a run.
+/// The most model turns of a run between two waits: a wait's end starts the count again.
 pub(crate) const MAX_TURNS: u32 = 50;
 /// The longest task, in characters.
 pub(crate) const MAX_TASK: usize = 4000;
@@ -465,8 +465,8 @@ struct Inner {
     unread: VecDeque<Heard>,
     /// A guide run's newest picture the model has had: its size, which its marks are in.
     picture: Option<(u32, u32)>,
-    /// The bodies of the `run_message` calls made before its session opened: recorded once it
-    /// does.
+    /// The bodies of the `run_message` calls made while it had no session (before its first
+    /// opened, or once that one was gone): recorded once one opens.
     unrecorded: Vec<(Vec<u8>, Vec<u8>)>,
     /// The wait it sleeps in, or the one whose end the runner hasn't saved past yet.
     wait: Option<Wait>,
@@ -1757,11 +1757,15 @@ fn bare(row: &salsa_control::runs::RunRow) -> salsa_control::runs::RunRow {
 /// events itself.
 const KEEP_AFTER: Duration = Duration::from_millis(100);
 
+/// How long [`keep`] waits before it writes an ended run again, after a write the store refused.
+const KEEP_AGAIN: Duration = Duration::from_secs(1);
+
 /// Keeps `run` in the store as it changes, until it has ended and that is kept: its row, and the
 /// events the store doesn't have yet. Its writes follow one another and the runner's saves, each
 /// of the run as it is then ([`Run::write`]), so that a burst of events is one write, and a change
-/// a save wrote isn't written again. A write that fails is tried again at the next change. Each
-/// write wakes its owner's Inbox's poll.
+/// a save wrote isn't written again. A write that fails is tried again at the next change, and
+/// an ended run's, which changes no more, a [`KEEP_AGAIN`] later. Each write wakes its owner's
+/// Inbox's poll.
 fn keep(state: &AppState, run: &Arc<Run>) {
     let (db, run, shutdown) = (state.db.clone(), run.clone(), state.shutdown.clone());
     let changes = state.changes.clone();
@@ -1780,7 +1784,15 @@ fn keep(state: &AppState, run: &Arc<Run>) {
                 match run.write(&db, None).await {
                     // Its owner's Inbox reads it again.
                     Ok(_) => changes.changed(&run.owner),
-                    Err(e) => tracing::warn!(run = %run.id, "keeping the run: {e:#}"),
+                    Err(e) => {
+                        tracing::warn!(run = %run.id, "keeping the run: {e:#}");
+                        if run.state().ended() {
+                            tokio::select! {
+                                () = tokio::time::sleep(KEEP_AGAIN) => continue,
+                                () = shutdown.cancelled() => return,
+                            }
+                        }
+                    }
                 }
             }
             if run.state().ended() && !run.unwritten() {
@@ -2149,17 +2161,10 @@ pub(crate) fn message(
         }
         let (seq, event) = push(&mut inner, "message", text, detail);
         let reply = serde_json::to_vec(&event).unwrap_or_default();
-        // Before its session opens, it is recorded once the session does.
-        let handle = inner.handle.clone();
-        if handle.is_none() {
-            inner.unrecorded.push((body.clone(), reply.clone()));
-        }
-        (seq, event, reply, handle)
+        (seq, event, reply, inner.handle.clone())
     };
     run.notify_changed(Some(seq));
-    if let Some(agent) = handle.and_then(|h| state.agents.by_handle(&h)) {
-        record_message(run, &agent, &body, &reply);
-    }
+    record_or_keep(state, run, handle, body, reply);
     state.audit.append(
         &run.owner,
         &run.id,
@@ -2169,6 +2174,40 @@ pub(crate) fn message(
     );
     tracing::info!(run = %run.id, "run message");
     Ok(event)
+}
+
+/// Records a message of the person's on the run's session, `handle` when the message was taken;
+/// or keeps it for the run's next one: with no session (before its first opens, while it sleeps,
+/// or once the one it had expired), it is recorded once the next opens. An Ask's guide opens none.
+///
+/// It is kept under the lock a `session_open` takes what is kept under, and only while the run's
+/// session is still the one looked for: a session that opened since has taken the others already,
+/// so the message is recorded on that one. At most [`MAX_UNREAD`] are kept, the newest.
+fn record_or_keep(
+    state: &AppState,
+    run: &Arc<Run>,
+    mut handle: Option<String>,
+    body: Vec<u8>,
+    reply: Vec<u8>,
+) {
+    loop {
+        if let Some(agent) = handle.as_deref().and_then(|h| state.agents.by_handle(h)) {
+            return record_message(run, &agent, &body, &reply);
+        }
+        if run.spec.guide.is_some() {
+            return;
+        }
+        let mut inner = run.inner();
+        if inner.handle == handle {
+            if inner.unrecorded.len() >= MAX_UNREAD {
+                inner.unrecorded.remove(0);
+                tracing::warn!(run = %run.id, "a message kept for the run's recording was dropped");
+            }
+            inner.unrecorded.push((body, reply));
+            return;
+        }
+        handle = inner.handle.clone();
+    }
 }
 
 /// A message of the person's in the run's session's recording, as a REST call on it is:
@@ -2231,14 +2270,18 @@ async fn hear(run: &Run, wait: bool) -> Vec<u8> {
 }
 
 /// The runner's [`Head::Save`]: keeps its conversation. A save past a wait's end ends the wait
-/// for good: a runner that resumes from here no longer waits again.
+/// for good: a runner that resumes from here no longer waits again. One the store refused ends
+/// none: a runner that resumes from the conversation kept before is given the wait's end again.
 async fn save(state: &AppState, run: &Arc<Run>, data: Vec<u8>) -> Result<Vec<u8>, End> {
     // With the row, so that a conversation always has one to be kept with, and what changed
     // since the last write: the model's answer's events, which [`keep`] then needn't write.
     match run.write(&state.db, Some(data)).await {
         // Its owner's Inbox reads it again.
         Ok(_) => state.changes.changed(&run.owner),
-        Err(e) => tracing::warn!(run = %run.id, "saving the run's conversation: {e:#}"),
+        Err(e) => {
+            tracing::warn!(run = %run.id, "saving the run's conversation: {e:#}");
+            return Ok(Vec::new());
+        }
     }
     let over = {
         let mut inner = run.inner();
@@ -2338,7 +2381,7 @@ fn wait_of(args: &Value, spec: &Spec, max_wait_s: u64) -> Result<WaitArgs, Strin
 /// `message`, `unchanged` or `blind` ([`Wait::gives_up`]), or `refused`: policy holds or denies a
 /// terminal's command, so no check can run it),
 /// or `{error}` for arguments that aren't a wait's. A wait already kept with the
-/// same `what` and `command` (a resumed runner's) goes on, or gives its end again.
+/// same `what`, `target` and `command` (a resumed runner's) goes on, or gives its end again.
 async fn wait(state: &AppState, run: &Arc<Run>, data: &[u8]) -> Result<Vec<u8>, End> {
     let answer = |v: &Value| Ok(serde_json::to_vec(v).unwrap_or_default());
     let args: Value = serde_json::from_slice(data).unwrap_or_default();
@@ -4416,11 +4459,14 @@ fn after_call(
                 "target": target,
                 "recording": agent.as_ref().map(|a| a.session_id()).unwrap_or_default(),
             });
-            // The person's messages are recorded on the run's first session.
+            // The person's messages are recorded on the run's first session, or on this one
+            // once that one is gone.
+            let held = run.inner().handle.clone();
+            let gone = held.is_some_and(|h| state.agents.by_handle(&h).is_none());
             let unrecorded = {
                 let mut inner = run.inner();
                 opened(&mut inner.sessions, &run.spec, &detail);
-                if inner.handle.is_none() || target == run.spec.target {
+                if inner.handle.is_none() || gone || target == run.spec.target {
                     inner.handle = Some(handle.to_owned());
                     std::mem::take(&mut inner.unrecorded)
                 } else {
@@ -6349,6 +6395,63 @@ mod run_tests {
         (dir, state)
     }
 
+    /// A person's message to a run whose session is gone (it expired) is recorded on the run's
+    /// next session, whatever its target, as one said before its first session is; an Ask's
+    /// guide, which opens none, keeps none to record.
+    #[tokio::test]
+    async fn a_message_to_a_run_with_no_session_is_recorded_on_its_next() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        run.inner().handle = Some("sh-gone".into());
+        message(&state, &run, "Look in /var too", None, None).unwrap();
+        assert_eq!(run.inner().unrecorded.len(), 1, "kept for its next session");
+        let opened = json!({"isError": false,
+            "structuredContent": {"handle": "sh-next", "target": "other"}});
+        after_call(&state, &run, "session_open", &opened, false, true, None).unwrap();
+        let inner = run.inner();
+        assert_eq!(inner.handle.as_deref(), Some("sh-next"));
+        assert!(inner.unrecorded.is_empty(), "recorded there");
+        drop(inner);
+
+        let guide = state.runs.keep_for_test(
+            "dev",
+            Spec {
+                desktop: true,
+                guide: Some(Guide {
+                    session: "s-1".into(),
+                }),
+                ..spec("desk", 1000)
+            },
+        );
+        message(&state, &guide, "Where is the font?", None, None).unwrap();
+        assert!(guide.inner().unrecorded.is_empty(), "no session will open");
+    }
+
+    /// A session that opens between a message's taking and its keeping (the run had none, or
+    /// one that was gone) has drained what was kept already: the message is recorded on it, not
+    /// kept for an open that may never come. And what is kept is at most [`MAX_UNREAD`], the
+    /// newest.
+    #[tokio::test]
+    async fn a_message_taken_as_a_session_opens_is_recorded_on_it() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        let (agent, _played) = state.agents.insert_desk("dev", "", "dev-ssh", false);
+        for taken_with in [None, Some("sh-gone".to_owned())] {
+            // The message was taken with this handle; then the session opened.
+            run.inner().handle = Some(agent.handle.clone());
+            record_or_keep(&state, &run, taken_with, b"{}".to_vec(), b"{}".to_vec());
+            assert!(run.inner().unrecorded.is_empty(), "recorded on the new one");
+        }
+
+        run.inner().handle = None;
+        for i in 0..MAX_UNREAD + 3 {
+            record_or_keep(&state, &run, None, vec![i as u8], Vec::new());
+        }
+        let inner = run.inner();
+        assert_eq!(inner.unrecorded.len(), MAX_UNREAD);
+        assert_eq!(inner.unrecorded[0].0, [3], "the oldest went");
+    }
+
     /// Windows gives an account one desktop at a time: a run's first open of an RDP desktop waits
     /// for the run that has it, and says so; one at work on another computer is refused instead,
     /// and nothing waits on another kind of target.
@@ -8207,7 +8310,16 @@ mod run_tests {
         assert_eq!(run.state(), State::Running);
         assert!(!run.wake(), "a run that doesn't sleep isn't woken");
         assert_eq!(run.json()["wait"], Value::Null);
-        // A resumed runner's same wait gives its end again, until the runner saves past it.
+        // A resumed runner's same wait gives its end again, until the runner saves past it: a
+        // save the store refused isn't one.
+        assert_eq!(waiting(args.clone()).await.unwrap(), answer);
+        let batch = |sql: &'static str| {
+            let db = state.db.clone();
+            async move { db.run(move |s| s.execute_batch(sql)).await.unwrap() }
+        };
+        batch("ALTER TABLE runs RENAME TO runs_away").await;
+        save(&state, &run, b"{}".to_vec()).await.unwrap();
+        batch("ALTER TABLE runs_away RENAME TO runs").await;
         assert_eq!(waiting(args.clone()).await.unwrap(), answer);
         save(&state, &run, b"{}".to_vec()).await.unwrap();
         assert_eq!(run.inner().wait, None);
@@ -8656,6 +8768,41 @@ mod run_tests {
         let going = state.db.run(|s| s.going_runs()).await.unwrap();
         assert_eq!(going.len(), 1);
         assert!(held(&state, &going[0]).await, "its call never ran");
+    }
+
+    /// A run's end that the store refused is written again by itself: an ended run changes no
+    /// more, and its row would say it goes on until the edge stops, or for good if it dies.
+    #[tokio::test]
+    async fn an_ended_run_s_refused_write_is_tried_again() {
+        let (_dir, state) = state_with(None).await;
+        let run = state
+            .runs
+            .started_for_test(&state, "dev", spec("dev-ssh", 1000), State::Running)
+            .await;
+        let batch = |sql: &'static str| {
+            let db = state.db.clone();
+            async move { db.run(move |s| s.execute_batch(sql)).await.unwrap() }
+        };
+        // The store refuses the run's writes while its table is away.
+        batch("ALTER TABLE runs RENAME TO runs_away").await;
+        run.end_for_test();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(run.unwritten(), "the write was refused");
+        batch("ALTER TABLE runs_away RENAME TO runs").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let id = run.id.clone();
+            let kept = state.db.run(move |s| s.kept_run(&id)).await.unwrap();
+            if kept.is_some_and(|k| k.row.state == "done") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the run's end was never kept"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!run.unwritten());
     }
 
     /// An agent run's runner survives an edge restart: a new edge adopts the runner a dead one

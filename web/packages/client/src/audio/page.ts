@@ -1,25 +1,14 @@
 // The page's sound: whether it can play, its one `AudioContext`,
-// the worklet and the gain, Mute and its setting, and what the session bar and the test hook show.
+// the worklet and the gain, Mute, and what the test hook shows.
 // The frames never reach this thread: the net worker decodes them and posts them to the worklet
 // over a port this hands both.
 
 import { blankNetAudioStats, type NetAudioStats, type WorkletStats, type FromWorklet, type WorkletPort } from './protocol.ts';
-import { saveSetting, type SettingsStorage } from '../keyboard.ts';
 import { AAC_PROBE_CONFIG, OPUS_CONFIG } from './pipe.ts';
 
-/** `localStorage`'s key: `on` or `off`; anything else, or none, is `off`. */
-export const MUTED_KEY = 'salsa.audio.muted';
 /** Onsets kept for the test hook. */
 const ONSETS_KEPT = 100;
 
-/** The stored setting: muted only when it is `on`, and not when storage throws. */
-export function loadMuted(storage: SettingsStorage): boolean {
-  try {
-    return storage.getItem(MUTED_KEY) === 'on';
-  } catch {
-    return false;
-  }
-}
 
 /** Whether this page can play the sound: WebCodecs takes Opus, and there are audio worklets. */
 export async function canPlay(): Promise<boolean> {
@@ -38,7 +27,7 @@ export async function playable(): Promise<'opus' | 'aac' | null> {
   return !(await ok(OPUS_CONFIG)) ? null : (await ok(AAC_PROBE_CONFIG)) ? 'aac' : 'opus';
 }
 
-/** What `__salsaTest.desktopAudio()` gives. */
+/** What the test hook's `desktopAudio()` gives. */
 export interface DesktopAudio extends NetAudioStats, WorkletStats {
   asked: boolean;
   state: 'none' | 'playing' | 'muted' | 'suspended';
@@ -56,11 +45,11 @@ export type PostToWorker = (
 export class PageAudio {
   readonly #post: PostToWorker;
   readonly #workletUrl: string | URL;
-  readonly #storage: SettingsStorage;
   #context: AudioContext | null = null;
   #gain: GainNode | null = null;
   #latencyTimer: ReturnType<typeof setInterval> | undefined;
-  #muted: boolean;
+  #muted = false;
+  #disposed = false;
   /** Whether this page asks for sound (the worker can decode, and the page can play). */
   asked = false;
   /** What the session opened last has no sound to play (a vnc desktop): `ensure()` makes no
@@ -68,17 +57,15 @@ export class PageAudio {
   soundless = false;
   #net: NetAudioStats = blankNetAudioStats();
   #worklet: WorkletStats = blankWorklet();
-  /** A frame came in this attachment: the bar's item and Mute show. */
+  /** A frame came in this attachment: its state is no longer `none`. */
   #heard = false;
   #onsets: number[] = [];
-  /** The bar and the button follow. */
+  /** The state changed: the session's details follow. */
   onchange: () => void = () => {};
 
-  constructor(post: PostToWorker, workletUrl: string | URL, storage: SettingsStorage) {
+  constructor(post: PostToWorker, workletUrl: string | URL) {
     this.#post = post;
     this.#workletUrl = workletUrl;
-    this.#storage = storage;
-    this.#muted = loadMuted(storage);
   }
 
   get muted(): boolean {
@@ -90,11 +77,6 @@ export class PageAudio {
     if (muted !== this.#muted) this.toggleMute();
   }
 
-  /** Whether the bar's item and Mute show: from an attachment's first frame until it ends. */
-  get shown(): boolean {
-    return this.#heard;
-  }
-
   /** `none` before a frame in this attachment, `suspended` while the browser holds the context,
    * else `muted` or `playing`. */
   get state(): DesktopAudio['state'] {
@@ -103,26 +85,12 @@ export class PageAudio {
     return this.#muted ? 'muted' : 'playing';
   }
 
-  /** The session bar's text: null while hidden. */
-  get barText(): string | null {
-    switch (this.state) {
-      case 'none':
-        return null;
-      case 'suspended':
-        return 'audio: click to play';
-      case 'muted':
-        return 'audio: muted';
-      case 'playing':
-        return 'audio: playing';
-    }
-  }
-
   /** In a click that opens or joins a desktop, or into one, or on Mute: the page's one context,
    * made now (a user gesture lets it start), or resumed if the browser holds it suspended. A page
    * that joins at load makes it there, suspended until a click. None is made for a desktop
    * that has no sound (`soundless`): making one took 8 ms of the click that opens it. */
   ensure(): void {
-    if (!this.asked || this.soundless) return;
+    if (!this.asked || this.soundless || this.#disposed) return;
     if (this.#context === null) {
       this.#make();
       return;
@@ -147,6 +115,8 @@ export class PageAudio {
     void context.audioWorklet
       .addModule(this.#workletUrl as string)
       .then(() => {
+        // Disposed while the module loaded: no node, no port and no timer for a closed context.
+        if (this.#disposed) return;
         const node = new AudioWorkletNode(context, 'salsa-audio', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -183,10 +153,9 @@ export class PageAudio {
     this.#worklet = m.stats;
   }
 
-  /** Mute's click: the gain alone, at once, and for later sessions. */
+  /** Mute's click: the gain alone, at once. */
   toggleMute(): void {
     this.#muted = !this.#muted;
-    saveSetting(this.#storage, MUTED_KEY, this.#muted ? 'on' : 'off');
     if (this.#gain !== null) this.#gain.gain.value = this.#muted ? 0 : 1;
     this.ensure();
     this.onchange();
@@ -201,7 +170,7 @@ export class PageAudio {
     }
   }
 
-  /** The attachment ended (its `Closed`, or a new one): the item and Mute go. */
+  /** The attachment ended (its `Closed`, or a new one): the state is `none` again. */
   end(): void {
     this.#net = blankNetAudioStats();
     if (this.#heard) {
@@ -222,8 +191,18 @@ export class PageAudio {
     };
   }
 
+  /** The session is gone: the context closes (a browser keeps an open one running, and allows a
+   * page only a few), and nothing is made after. */
   dispose(): void {
+    this.#disposed = true;
     clearInterval(this.#latencyTimer);
+    const context = this.#context;
+    this.#context = null;
+    this.#gain = null;
+    if (context !== null) {
+      context.onstatechange = null;
+      void context.close().catch(() => {});
+    }
   }
 }
 

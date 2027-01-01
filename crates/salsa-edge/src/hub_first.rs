@@ -22,7 +22,7 @@
 //! - **What:** the session's first epoch's first frame, when it is zstd-raw tiles alone, on its
 //!   one surface, their areas the surface's, in at most [`MAX_SCREEN_BYTES`]. Anything else (a
 //!   second `Epoch` first, a copy, a JPEG, a part of a payload, a frame that doesn't cover the
-//!   surface) and nothing is sent: the key frame is the first picture, as before.
+//!   surface) and nothing is sent: the key frame is the first picture.
 //! - **The edge reads the tiles' places and never their pixels,** as it reads every display
 //!   message it relays ([`display_decodes`]).
 
@@ -34,7 +34,7 @@ use super::*;
 /// The most bytes of tiles a `Screen` carries: a few times a viewer's backpressure mark
 /// ([`VIEWER_BACKPRESSURE_BYTES`]), which a LAN's connection takes at once. A larger desktop's
 /// first frame (a 4K one's) would stand in the opener's queue when its key frame came, and
-/// the key frame would wait for the next; its first picture is the key frame, as before.
+/// the key frame would wait for the next; its first picture is the key frame.
 pub(crate) const MAX_SCREEN_BYTES: usize = 256 * 1024;
 
 /// The session's first frame, kept for its opener.

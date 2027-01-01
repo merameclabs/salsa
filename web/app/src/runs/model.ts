@@ -70,7 +70,7 @@ export function needOf(run: Run, open: readonly AgentSession[]): Need | null {
 /** Since when `row`'s run has waited for the person, while it waits for a confirmation, a reply or
  * an agent's request and Salsa knows since when: the run's `since`, which counts from before a
  * restart of the server that the run's wait outlived; else a
- * request's own time. The Runs card, home's Needs you and the Inbox all say this one. */
+ * request's own time. The Runs card, home's Waiting for you and the Inbox all say this one. */
 export function waitedFrom(row: Row): string | null {
   const { run, need } = row;
   if (need?.kind === 'request') return run.since ?? need.request.created;
@@ -154,7 +154,7 @@ export function needKey(need: Need, kind: Run['kind'] = 'desktop'): MessageKey {
   }
 }
 
-/** How long a run that ended unfinished stays on home's Ended unfinished: a day, so that what failed
+/** How long a run that ended unfinished stays on home's Unfinished: a day, so that what failed
  * overnight is there in the morning. */
 export const UNFINISHED_SHOWN_MS = 24 * 60 * 60 * 1000;
 

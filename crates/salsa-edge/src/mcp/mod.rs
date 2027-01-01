@@ -1,4 +1,4 @@
-//! MCP 2026-07-28 at `POST /mcp`, for service principals in both modes:
+//! MCP 2026-07-28 at `POST /mcp`, for agents' principals in both modes:
 //! stateless, over Streamable HTTP, on the agent sessions of `/api/v1`. A client of an older MCP
 //! is served its tools too, with a bearer token ([`older`]).
 //!
@@ -377,13 +377,15 @@ pub(crate) async fn carry(
             }
         }
     };
-    carry_to(state, to, &tool, method, uri, headers, bytes)
+    carry_to(state, to, &tool, method, uri, headers, bytes, false)
         .await
         .map_err(Body::from)
 }
 
 /// The MCP call `bytes` of `tool` carried where `to` says: its answer, or `bytes` when it is this
-/// node's after all (the other node is gone, or no node has room).
+/// node's after all (the other node is gone, or no node has room). `older`: its client is of an
+/// older MCP ([`older`]).
+#[allow(clippy::too_many_arguments)]
 async fn carry_to(
     state: &AppState,
     to: crate::relay::Carry,
@@ -392,6 +394,7 @@ async fn carry_to(
     uri: &axum::http::Uri,
     headers: &HeaderMap,
     bytes: Bytes,
+    older: bool,
 ) -> Result<Response, Bytes> {
     let node = match to {
         crate::relay::Carry::To(node) => node,
@@ -405,7 +408,12 @@ async fn carry_to(
                     tracing::info!(%node, "carried a desktop's open to a node with room");
                     Ok(answer)
                 }
-                Some((node, Err(e))) => Ok(busy(&bytes, &format!("{node}: {}", e.why()))),
+                Some((node, Err(e))) => Ok(busy(
+                    &bytes,
+                    "the node with room for the desktop",
+                    &format!("{node}: {}", e.why()),
+                    older,
+                )),
                 None => Err(bytes),
             };
         }
@@ -422,22 +430,26 @@ async fn carry_to(
     match carried.await {
         Ok(answer) => Ok(answer),
         Err(crate::relay::NotCarried::Gone) => Err(bytes),
-        Err(crate::relay::NotCarried::Unreachable(why)) => Ok(busy(&bytes, &why)),
+        Err(crate::relay::NotCarried::Unreachable(why)) => {
+            Ok(busy(&bytes, "the node that holds the session", &why, older))
+        }
     }
 }
 
-/// The answer to the MCP call `bytes` carried to a node that didn't answer (`why`): `busy`,
-/// retryable.
-fn busy(bytes: &[u8], why: &str) -> Response {
+/// The answer to the MCP call `bytes` carried to a node (`which`) that didn't answer (`why`):
+/// the tool error `busy`, retryable, a result as every other (`older`: as an older client's).
+fn busy(bytes: &[u8], which: &str, why: &str, older: bool) -> Response {
     let id = serde_json::from_slice::<Value>(bytes)
         .ok()
         .and_then(|m| m.get("id").cloned())
         .unwrap_or(Value::Null);
     let busy = crate::api::ApiError::new(
         crate::api::Code::Busy,
-        format!("the node that holds the session didn't answer ({why}): try again shortly"),
+        format!("{which} didn't answer ({why}): try again shortly"),
     );
-    json_response(StatusCode::OK, &rpc_result(id, tools::error(&busy)))
+    let result = complete(tools::error(&busy));
+    let result = if older { older::result(result) } else { result };
+    json_response(StatusCode::OK, &rpc_result(id, result))
 }
 
 /// A JSON-RPC request.

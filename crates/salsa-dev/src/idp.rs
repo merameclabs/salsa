@@ -2,9 +2,11 @@
 //!
 //! - HTTPS from a fresh test CA (its certificate is `ca_file`), covering `127.0.0.1` and
 //!   `localhost`; in-memory storage.
-//! - A password database of thirty-two users, alice, bob, carol, dave, erin, frank, grace, henry,
-//!   iris, jack, kate, liam, mona, nina, omar, pia, quinn, ruth, seth, tara, uma, vic, wes, xena,
-//!   yuri, zoe, gus, hal, ivy, otto, pam and rex `@example.test` (otto, pam and rex for folders in
+//! - A password database of thirty-eight users, alice, bob, carol, dave, erin, frank, grace,
+//!   henry, iris, jack, kate, liam, mona, nina, omar, pia, quinn, ruth, seth, tara, uma, vic, wes,
+//!   xena, yuri, zoe, gus, hal, ivy, otto, pam, rex, abe, bea, cal, dot, eli and fay
+//!   `@example.test` (abe to fay for the command palette, whose test opens a target as one per
+//!   worker, so that the target opened last is its own; otto, pam and rex for folders in
 //!   the app, whose test gives one per repeat a folder's role, so that home's folders are its own;
 //!   gus, hal and ivy for the Guacamole importer, whose test imports one per repeat as a Guacamole
 //!   user and signs in as them; xena, yuri and zoe for the sign-out of an expired or revoked
@@ -44,7 +46,7 @@ pub const PASSWORD: &str = "password";
 const PASSWORD_HASH: &str = "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W";
 
 /// The users: email, Dex username, and a fixed user id (which Dex puts in `sub`).
-pub const USERS: [(&str, &str, &str); 32] = [
+pub const USERS: [(&str, &str, &str); 38] = [
     (
         "alice@example.test",
         "alice",
@@ -204,6 +206,36 @@ pub const USERS: [(&str, &str, &str); 32] = [
         "rex@example.test",
         "rex",
         "4a1c3e2d-0b7f-4e51-9d6a-2e00000000a2",
+    ),
+    (
+        "abe@example.test",
+        "abe",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b1",
+    ),
+    (
+        "bea@example.test",
+        "bea",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b2",
+    ),
+    (
+        "cal@example.test",
+        "cal",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b3",
+    ),
+    (
+        "dot@example.test",
+        "dot",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b4",
+    ),
+    (
+        "eli@example.test",
+        "eli",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b5",
+    ),
+    (
+        "fay@example.test",
+        "fay",
+        "4a1c3e2d-0b7f-4e51-9d6a-0000000000b6",
     ),
 ];
 

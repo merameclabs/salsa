@@ -247,13 +247,17 @@ async fn admin_user_edits_take_an_etag_and_grant_roles_by_email() {
         "/api/v1/admin/users/u-000000000000000000000000",
         "/api/v1/admin/users/x",
     ] {
-        problem(
-            &send(&w.app, "GET", missing, &f, None).await,
-            404,
-            "not_found",
-            &[],
-        );
+        let got = send(&w.app, "GET", missing, &f, None).await;
+        problem(&got, 404, "not_found", &[]);
+        // The refusal names the id asked for.
+        let id = missing.rsplit('/').next().unwrap();
+        assert_eq!(got.json["detail"], format!("no user {id}"));
     }
+    // An id too long to say back isn't named.
+    let long = format!("/api/v1/admin/users/{}", "x".repeat(200));
+    let got = send(&w.app, "GET", &long, &f, None).await;
+    problem(&got, 404, "not_found", &[]);
+    assert_eq!(got.json["detail"], "no user of that id");
     problem(
         &send(&w.app, "GET", &format!("{uri}?x=1"), &f, None).await,
         400,

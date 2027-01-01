@@ -9,7 +9,7 @@
 //!   when it fails). Then its records are read again, verified as they are read
 //!   ([`crate::records::pass2`]):
 //! - **From its audit track** (`[recording] audit_track`, `docs/design/display-and-media.md`
-//!   §7.5) when it has a whole one: the H.264 that `salsa frame` encoded while the session ran is
+//!   §7.5) when it has a whole one: the video that `salsa frame` encoded while the session ran is
 //!   muxed as it is read ([`from_audit_track`]), at once. A recording without one is found out
 //!   within seconds of its first picture, and one whose track isn't whole where it breaks; then
 //!   the video is replayed, as below.
@@ -54,8 +54,8 @@ use tower::ServiceExt as _;
 
 use crate::AppState;
 use crate::api::{ApiError, Code, FieldError};
-use crate::recording::{Access, is_live, open_key};
-use crate::records::{Failed, Plan, QUEUE_SEGMENTS, pass1, pass2, unreadable};
+use crate::recording::{Access, is_live, open_key, unreadable};
+use crate::records::{Failed, Plan, QUEUE_SEGMENTS, pass1, pass2};
 
 /// The videos' directory, under the state directory.
 pub(crate) const VIDEO_DIR: &str = "video";

@@ -31,7 +31,7 @@ export function b64url(data: Uint8Array | string): string {
 }
 
 /** 22 characters: 16 random bytes, base64url without padding, as the server makes them. */
-export function newJti(): string {
+function newJti(): string {
   return b64url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
@@ -44,7 +44,7 @@ export async function ath(token: string): Promise<string> {
 const now = (): number => Math.floor(Date.now() / 1000);
 
 /** `salsa serve`'s default state directory. */
-export function defaultStateDir(): string {
+function defaultStateDir(): string {
   const xdg = env.XDG_STATE_HOME;
   if (xdg) return path.join(xdg, 'salsa');
   const home = env.HOME;
@@ -175,7 +175,7 @@ export class Key {
 }
 
 /** The key in `file`, refusing a file with any group or other permission bit. */
-export async function readKey(file: string): Promise<Key> {
+async function readKey(file: string): Promise<Key> {
   let pem: string;
   let fd: number | undefined;
   try {

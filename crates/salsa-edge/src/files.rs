@@ -5,10 +5,10 @@
 //!
 //! - **The checks,** in order, each answering the first failure: the path (`path`, 1 to
 //!   [`MAX_PATH`] bytes, no NUL); the session (404 unless it is one of the caller's own terminal
-//!   sessions, open); the target, which the caller must still be allowed to use, and its `files`
-//!   setting (403); an upload's `Content-Length` (required, at most [`MAX_FILE_BYTES`]: 413);
-//!   then at most [`MAX_TRANSFERS`] at once in a session (503 `busy`). The last three are
-//!   audited as refused.
+//!   sessions, open); the target, which the caller must still be allowed to use (404), and its
+//!   `files` setting (403); an upload's `Content-Length` (required, at most
+//!   [`MAX_FILE_BYTES`]: 413); then at most [`MAX_TRANSFERS`] at once in a session (503 `busy`).
+//!   The last three are audited as refused.
 //! - **A refused or failed upload** is answered once its body has been read to its end
 //!   ([`drain`]): a browser that is still sending when the connection closes loses the answer.
 //! - **A download** answers the file's size as `Content-Length` once the target opened it, then
@@ -94,8 +94,8 @@ impl Direction {
     }
 }
 
-/// Who moves a session's files: the caller, the session, and an embed session's user
-/// (embed-terminal-files), whom its audit entries name.
+/// Who moves a session's files: the caller, the session, and an embed session's user, whom its
+/// audit entries name.
 struct Who {
     actor: String,
     session: String,

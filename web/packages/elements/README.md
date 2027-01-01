@@ -265,7 +265,7 @@ Test ids: `salsa-targets-search`, `-count`, `-list`, `salsa-target-NAME`, `salsa
 
 **`<salsa-recordings>`**: recordings in a table (started, target, who, kind, length, state): a
 recording's target beside its kind's icon (`part="target"`), its state a pill in the state's colour
-(`part="state"`: Live, Complete, Incomplete), and none an empty state with an icon (`part="empty"`).
+(`part="state"`: Live, Complete, Incomplete, Missing), and none an empty state with an icon (`part="empty"`).
 
 | Member | Kind | What |
 |---|---|---|
@@ -351,22 +351,22 @@ it can show the agent's desktop.
 
 - **The head** is one row where it has the room (Salsa's panel, 22rem wide, has it), and two where
   it hasn't: the run's state in a word, a pill in the state's colour (`part="state"`: Starting,
-  Working, Waiting for you, Paused, Yours, Sleeping, Retrying, Done, Unfinished (its agent says
+  Working, Waiting for you, Paused, You’re in control, Sleeping, Retrying, Done, Unfinished (its agent says
   it is done, and its last change failed), Failed, Stopped, Out of tokens, Killed;
   `messages.pill`); its provider and target (`part="run"`, `messages.meta`; pointed at, it says the
-  model and the task); and its controls together (`part="actions"`): Wake, the lease's group
-  (`part="lease"`: Pause, Take over, Hand back), the link that watches, Stop (the danger action),
-  then New task (the task form again, with the providers read again: one chosen stays chosen while
-  it is still there). Pause, Take over, Hand back and the link are icons, each with its name as its
-  accessible name and its tooltip; Hand back says its name beside its icon while the person has the
-  session (Yours). Under the head, a thin meter says the tokens used
-  (`part="tokens"`, `role="meter"`, named by `messages.tokens`). The state's sentence
+  model and the task); its controls (`part="actions"`): Wake, Stop (the danger action), then New
+  task (the task form again, with the providers read again: one chosen stays chosen while it is
+  still there); and in a row of their own, who acts on its session (`part="lease"`: Pause, Take
+  over, and Hand back, which is Resume after a pause alone) and the link that watches, each by its
+  name. Under the head, a line says the tokens used once a run at work has a quarter of its budget
+  left or less (`part="tokens"`, `role="meter"`, named by `messages.tokens`; a screen reader has
+  it always). The state's sentence
   (`part="status"`, `role="status"`) is what a screen reader hears; it shows only where the pill
   doesn't say it all (what a sleeping run waits for and until when, a refusal).
 - **The steps are a conversation** (`part="log"`, a `role="log"`, and in it `part="steps"`): the
   task and the person's messages on the person's side, the agent's words as its messages, each of
   its actions as a compact row with an icon for its kind (a click, text typed, keys, a command, a
-  look at the screen, a wait), which opens to its whole words and the raw action, what came
+  look at the screen, a wait), which opens to its whole words, what came
   of an action under it (when it failed, Salsa's sentence for its error's code, `messages.failure`,
   then the server's words, with the code on the step's `data-code`; when the policy refused it, or
   a person paused or took over the session, the same under `messages.step('refused')`, in the quiet
@@ -410,7 +410,7 @@ it can show the agent's desktop.
   names a watching element's slot, which the panel isn't, so the host shows the session
   (`join(watch.id)` in a `<salsa-desktop>` or `<salsa-terminal>`) and takes it over there. The
   pill says while the agent doesn't act (Paused; Waiting for you, when it asks for a person;
-  Yours, when a person has it), and each change is a step.
+  You’re in control, when a person has it), and each change is a step.
 - **A run over several targets** (its `targets`): the element watches and leases its own target's
   session. `agentWatch(events, target)` says what a person watches on another.
 - **Its size and its steps:** the element is a column, as tall as the host makes it (`height`, or
@@ -424,7 +424,7 @@ it can show the agent's desktop.
   it on the first field that is wrong. A piece that goes while it has
   the focus (a Confirm decided elsewhere, Stop as the run ends) leaves it on the steps: never on
   the page's `<body>`.
-- **The slots:** `actions` is after the head's controls, and `details` between the head and the
+- **The slots:** `actions` is before the head's controls (Wake, Stop, New task), and `details` between the head and the
   steps, for a host's own controls and words for the run.
 
 The model's words (and a run's end, its summary) are drawn as the Markdown models write: bold,
@@ -467,11 +467,10 @@ kind; a confirmation's once it is decided), `salsa-agent-request-reason`, `salsa
   value when unset. The recordings list and the agent also read the status colours, each with the
   `-subtle` it stands on (`--salsa-color-success`, `-warning`, `-danger` and `-info`: a
   recording's state, a run's pill, a held action's card, the agent's request; a run that is Done
-  has the neutral colours). The agent reads `--salsa-color-danger-text` (Stop's words, on `-danger`),
+  has the neutral colours). The agent reads
   `--salsa-color-accent-subtle` (behind the person's own words) and `--salsa-radius-lg` (a
   message's and a card's corners). What it colours with a token it also
-  gives that theme's text colour, so a host that sets the surfaces sets `--salsa-color-text` too. Two fall back to an older one first, so that a theme written before them still
-  holds: `-sunken` (a field's background) to `-bg`, and `-border-subtle` (the lines between rows and
+  gives that theme's text colour, so a host that sets the surfaces sets `--salsa-color-text` too. Two fall back to another token when unset: `-sunken` (a field's background) to `-bg`, and `-border-subtle` (the lines between rows and
   around cards) to `-border`. Their pieces are named by `part` (`::part(list)`, `::part(target)`,
   `::part(table)`, `::part(steps)`…).
 - `PROPERTIES` names every custom property the elements read;

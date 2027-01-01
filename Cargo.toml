@@ -21,7 +21,6 @@ todo = "warn"
 [workspace.dependencies]
 salsa-adapter = { path = "crates/salsa-adapter" }
 salsa-broker = { path = "crates/salsa-broker" }
-salsa-codecs = { path = "crates/salsa-codecs" }
 salsa-config = { path = "crates/salsa-config" }
 salsa-control = { path = "crates/salsa-control" }
 salsa-dev = { path = "crates/salsa-dev" }
@@ -247,8 +246,8 @@ codegen-units = 1
 # for the page's drawn cursor, where the stock crate drew a check pattern (design §9).
 # vendor/ironrdp-graphics/SALSA.md says what differs.
 #
-# openh264 0.9.9 with the temporal-layer count settable: salsa encode's
-# watch rung encodes two layers (L1T2), and the stock crate fixes the count at 1.
+# openh264 0.9.9 with the temporal-layer count settable: with the `h264` feature, salsa encode's
+# watch rung encodes three layers (L1T3), and the stock crate fixes the count at 1.
 # vendor/openh264/SALSA.md says what differs.
 #
 # moq-nvenc 0.1.2 with safe entry points for the GPU broker: an

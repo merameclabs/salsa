@@ -1,4 +1,4 @@
-// Agents in the app (Agents in the app), on the --dev server with a Claude transcript replayed by
+// Agents in the app, on the --dev server with a Claude transcript replayed by
 // checks/app/vendor.py: an admin sets up an Anthropic provider in the app (its key a password field,
 // never shown again); a person opens a desktop, opens the agent panel beside it, types a task, and
 // follows its steps as they come until it is done, and the fake vendor got the key; on a desktop

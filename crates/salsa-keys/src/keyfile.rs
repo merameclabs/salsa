@@ -1,6 +1,7 @@
 //! The keys process's 32-byte key files: one line of 43
 //! base64url characters (no padding) and a newline, mode 0600, in `keys/`. The recording key
-//! ([`crate::recording`]) and the anchor key ([`crate::anchor`]) share this form.
+//! ([`crate::recording`]), the anchor key ([`crate::anchor`]), the instance key
+//! ([`crate::instance`]) and the node key ([`crate::node`]) share this form.
 
 use std::path::Path;
 

@@ -3,9 +3,9 @@
 //!
 //! The rect's compressed length is read first and checked by the caller. [`Inflow`] then reads
 //! no more than that from the socket, and hands out the inflated bytes as they are asked for:
-//! nothing is inflated ahead of what the rect's pixels take, and [`Inflow::end`] checks that the
-//! rest of the rect's bytes inflate to nothing. The stream (a [`Decompress`]) is the caller's,
-//! since it outlives the rect.
+//! at most 32 KiB is inflated ahead of what the rect's pixels take, and [`Inflow::end`] checks
+//! that the rest of the rect's bytes inflate to nothing. The stream (a [`Decompress`]) is the
+//! caller's, since it outlives the rect.
 
 use flate2::{Decompress, FlushDecompress, Status};
 

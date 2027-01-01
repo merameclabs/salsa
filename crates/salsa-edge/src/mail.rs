@@ -260,11 +260,16 @@ fn without_address(error: &str, to: &str) -> String {
         .replace(&to.to_ascii_lowercase(), SHOWN)
 }
 
-/// A mail's text: the note's body, and the link to where it is answered.
+/// A mail's text: the note's body, the link to where it is answered, and why Salsa mailed it: the
+/// person chose it, or (the server's disk, [`crate::notify::server`]) they administer the server.
 pub(crate) fn text_of(note: &Note, public: &str) -> String {
+    let why = if note.kind == "server" {
+        "you are an admin of this server"
+    } else {
+        "you chose it in Preferences, and no browser of yours has notifications on"
+    };
     format!(
-        "{}\n\nOpen it in Salsa: {}{}\n\n-- \nSalsa mails you this because you chose it in \
-         Preferences, and no browser of yours has notifications on.\n",
+        "{}\n\nOpen it in Salsa: {}{}\n\n-- \nSalsa mails you this because {why}.\n",
         note.body,
         public.trim_end_matches('/'),
         note.url

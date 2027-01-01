@@ -118,7 +118,6 @@ function MakeKeyDialog({ open, onClose, onMade }: {
   return (
     <FormDialog
       form={form}
-      class="keys-dialog"
       open={open}
       title={t(made === null ? 'keys.make.title' : 'keys.made.title')}
       message={made === null ? <p>{t('keys.make.message')}</p> : undefined}
@@ -158,7 +157,7 @@ function MakeKeyDialog({ open, onClose, onMade }: {
       {form.select('lasts', t('keys.lasts'), LASTS.map(([value, key]) => ({ value, label: t(key) })))}
       <details class="providers-more" data-testid="app-keys-more" open={more} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
         <summary data-testid="app-keys-more-summary">{t('keys.more')}</summary>
-        <div class="providers-more-fields">
+        <div>
           {form.field('cap', t('keys.cap'), { type: 'number', description: t('keys.cap.help'), required: true })}
           {form.field('per-minute', t('keys.per-minute'), { type: 'number', description: t('keys.per-minute.help'), required: true })}
         </div>

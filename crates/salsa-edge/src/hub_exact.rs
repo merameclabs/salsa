@@ -120,7 +120,7 @@ const BIG: u32 = 256 * 256;
 const MOVING_WINDOW: Duration = Duration::from_millis(250);
 /// The most direct parts remembered ([`ExactState::direct`]).
 const MAX_DIRECT: usize = 64;
-/// The screen moves while its access units with new content of the last [`BUSY_WINDOW`] come
+/// The screen moves while its access units with new content of the last [`MOVING_WINDOW`] come
 /// to this rate or more: over a typist's keys and a cursor's blink, under a drag's or a
 /// scroll's. Nothing is asked for meanwhile: a window dragged about uncovers and covers the
 /// same places again and again, a scroll's video codes a ring of blocks around what scrolls
@@ -960,7 +960,7 @@ impl HubTask {
             sent,
             rate,
             share,
-            wait_ms = share * sent * 8000 / rate,
+            wait_ms = wait.as_millis() as u64,
             "exact: answered"
         );
         if let Some(id) = viewer

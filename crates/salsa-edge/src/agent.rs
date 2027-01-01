@@ -230,8 +230,8 @@ pub(crate) struct KillReq {
     jobs: Vec<String>,
     refused: ApiError,
     deadline: Instant,
-    /// What its `session.closed` says: `killed`, or `closed` for a run that ended
-    /// ([`Agent::stop_jobs`]).
+    /// What its `session.closed` says ([`Agent::end_stopping`]): `killed`, `closed` for a run
+    /// that ended, or `revoked`.
     end: &'static str,
     /// What it stopped, or why it couldn't; `None` for a session with no connection to stop
     /// jobs on, whose jobs a kill session stops.
@@ -3002,6 +3002,8 @@ impl Task {
         self.places.clear();
         self.queries.clear();
         self.queued = 0;
+        // Its jobs went with it, and it says nothing of them now: none runs.
+        self.running.store(0, Ordering::SeqCst);
         self.agents.audit.closed(&self.session.id, "suspended");
         // Its tty jobs' watch sessions, which no one watches, end with the connection.
         self.lease.end_watches().await;

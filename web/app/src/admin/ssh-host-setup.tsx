@@ -1,5 +1,5 @@
 // The SSH user CA in the app: in the form of an ssh target that a host's sshd
-// signs in to, after its user, what that host needs to take Salsa's certificates, each with Copy,
+// signs in to, after its password, what that host needs to take Salsa's certificates, each with Copy,
 // so that an admin adding a machine needs no shell on Salsa's server (`salsa ca show`, `salsa
 // target list`). They are open while they are the next step (`open`: a new connection with no
 // password, a saved one whose host just refused the sign-in), and folded under their heading
@@ -17,6 +17,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, messageOf } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { type MessageKey, t } from '../messages/index.ts';
+import { copyText } from './form.tsx';
 import { CA_FILE, PRINCIPALS, SSHD_LINES, principalOf } from './ssh-host.ts';
 
 type Ca = { readonly state: 'loading' } | { readonly state: 'ready'; readonly ca: SshUserCa } | { readonly state: 'failed'; readonly message: string };
@@ -40,12 +41,7 @@ export function SshHostSetup({ name, user, open: wanted }: { readonly name: stri
     );
   }, []);
 
-  const copy = (what: Copyable, text: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied({ what, ok: true }),
-      () => setCopied({ what, ok: false }),
-    );
-  };
+  const copy = (what: Copyable, text: string) => void copyText(text).then((ok) => setCopied({ what, ok }));
   const principal = principalOf(name, user);
 
   return (

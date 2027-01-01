@@ -7,6 +7,9 @@ checkout's own, so two checkouts of the repository can each run a desk, a browse
 once. A parallel checkout sets `SALSA_SLOT=N` (it is "slot N" below): the dev recipes' ports are
 100 × N above there, and their state directories end `-slotN`.
 
+The examples below keep their own files under `~/scratch`, a directory on disk that is yours
+(`mkdir -p ~/scratch` once); any directory outside the checkout does as well.
+
 | Tool | What it is | State |
 |---|---|---|
 | `desk` | A virtual X display (Xvfb). Screenshots, mouse, keyboard and clipboard through xdotool, ImageMagick and xclip, there or on a display it didn't start (a testenv's), and a Chromium started there as on a desktop target | `.harness/desk.json`, `chromium-N.json` |
@@ -1489,16 +1492,16 @@ in the PUT above, with `model: "gpt-6.2-sol"`. The run's events name what it did
 
 ### The users
 
-`salsa-dev testenv idp` (Dex, which `just dev-login` and the e2e suite start) has thirty-two
+`salsa-dev testenv idp` (Dex, which `just dev-login` and the e2e suite start) has thirty-eight
 users, `NAME@example.test`, each with the password `password`: alice, bob, carol, dave, erin,
 frank, grace, henry, iris, jack, kate, liam, mona, nina, omar, pia, quinn, ruth, seth, tara, uma,
-vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam and rex (`USERS` in `crates/salsa-dev/src/idp.rs`). A user has the roles the server grants it (on
+vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex, abe, bea, cal, dot, eli and fay (`USERS` in `crates/salsa-dev/src/idp.rs`). A user has the roles the server grants it (on
 `just dev-login`, for a check of your own: "The API as a person", below):
 
 | Server | Grants |
 |---|---|
 | `just dev-login` (`[admin] roles = ["admin"]`, `step_up = false`) | alice ops (dev-ssh; prod-ssh, tagged prod), bob lab (lab-ssh), carol audit (its `[recording] auditor_role`: every recording, no target), frank admin (the admin's pages, and the providers `agent-run --as` sets up); the rest nothing |
-| the e2e suite's login server (`global-setup.ts`, `[admin] roles = ["admin"]`, `step_up = false`) | alice ops; bob lab; dave ops, lab; erin prod; frank admin; grace staff; quinn auditor; henry, iris, jack, kate, liam, mona ops (`PREFS_USERS`); ruth, seth, tara ops, lab (`RECENT_USERS`); carol, nina, omar, pia, uma, vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex nothing |
+| the e2e suite's login server (`global-setup.ts`, `[admin] roles = ["admin"]`, `step_up = false`) | alice ops; bob lab; dave ops, lab; erin prod; frank admin; grace staff; quinn auditor; henry, iris, jack, kate, liam, mona ops (`PREFS_USERS`); ruth, seth, tara ops, lab (`RECENT_USERS`); abe, bea, cal, dot, eli, fay ops (`PALETTE_USERS`); carol, nina, omar, pia, uma, vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex nothing |
 
 Both turn off the admin's step-up (a risky change, such as the policy, a secret or
 a person's roles, needs a passkey used in the last 10 minutes; and so does seeing someone else's

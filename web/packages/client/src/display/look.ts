@@ -58,6 +58,7 @@ export async function covers(fields: readonly number[] | null): Promise<Cover[][
     const { width, height } = image;
     const context = canvasOf(width, height)[1];
     context.drawImage(image, 0, 0);
+    image.close();
     const { data } = context.getImageData(0, 0, width, height);
     const rgb = new Uint8Array(width * height * 3);
     for (let p = 0; p < width * height; p++) for (let c = 0; c < 3; c++) rgb[p * 3 + c] = data[p * 4 + c]!;
@@ -83,12 +84,14 @@ export const UNSEEN: Seen = { read: Promise.resolve(null), sure: false };
  * between two of which one isn't sure counts as hidden. */
 export async function lookAt(seen: Seen, looked: Seen, ask: LookAsk, base64: (bytes: Uint8Array) => string): Promise<Look | null> {
   const typed = ask.typed ?? 0;
-  // A demonstration's looks are kept in the order they are asked for.
-  const at = ask.typed === undefined ? -1 : looks.push({ screen: null, scale: [1, 1] }) - 1;
+  // A demonstration's looks are kept in the order they are asked for. The demonstration is the one
+  // of now: a look that ends after its looks were let go (`covers(null)`) adds nothing to the next.
+  const [kept, keptTypings] = [looks, typings];
+  const at = ask.typed === undefined ? -1 : kept.push({ screen: null, scale: [1, 1] }) - 1;
   const [now, before] = await Promise.all([seen.read, looked.read]);
   if (now === null) return null;
   const { width, height, rgb } = now;
-  if (typed > 0 && before !== null && ask.goesOn !== true && ask.field !== undefined) typings.push({ field: ask.field, from: at, typing: typingOf(before, now, typed) });
+  if (typed > 0 && before !== null && ask.goesOn !== true && ask.field !== undefined) keptTypings.push({ field: ask.field, from: at, typing: typingOf(before, now, typed) });
   const image = new ImageData(width, height);
   for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
     image.data.set(rgb.subarray(i, i + 3), j);
@@ -105,7 +108,7 @@ export async function lookAt(seen: Seen, looked: Seen, ask: LookAsk, base64: (by
     [out, png] = [small, await small.convertToBlob()];
   }
   const scales = [out.width / width, out.height / height] as const;
-  if (at >= 0) looks[at] = { screen: whole, scale: scales };
+  if (at >= 0) kept[at] = { screen: whole, scale: scales };
   return {
     png: base64(await bytesOf(png)),
     scale: scales,

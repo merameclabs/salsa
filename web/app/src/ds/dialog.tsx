@@ -103,7 +103,7 @@ export function Dialog({ id, open, title, message, onClose, initialFocus, return
         {title}
       </h2>
       {message !== undefined && (
-        <div id={`${id}-message`} class="ds-dialog-message">
+        <div id={`${id}-message`}>
           {message}
         </div>
       )}

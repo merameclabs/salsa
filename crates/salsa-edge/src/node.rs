@@ -15,10 +15,10 @@
 //! - **The lease:** every session ends, `store_lost`, once the view is as old as the lease,
 //!   whatever the locking.
 //!
-//! These are the duties the plan once gave a node agent of its own. They stay in the edge: the
-//! edge is what reads the store and authorizes, so a process beside it could vouch for nothing
-//! the edge can't forge, and it would cost the idle server memory it hasn't got (a process of
-//! this binary costs about 2.3 MB before it does anything).
+//! These duties are the edge's, and no process of their own: the edge is what reads the store
+//! and authorizes, so a process beside it could vouch for nothing the edge can't forge, and it
+//! would cost the idle server memory it hasn't got (a process of this binary costs about 2.3 MB
+//! before it does anything).
 //!
 //! An edge that wasn't started ([`start`]: a test's state alone) keeps no view: nothing is ever
 //! stale ([`Node::default`]).
@@ -274,15 +274,28 @@ fn act(state: &AppState, status: &Status, acted: &mut Acted) {
     }
 }
 
-/// Every running hub, by its session's id: people's sessions, and the desktops and watched jobs
-/// of agents'.
-fn hubs(state: &AppState) -> HashMap<String, crate::hub::Hub> {
+/// Every running hub of a person's session, by the session's id: the registry's.
+fn people(state: &AppState) -> HashMap<String, crate::hub::Hub> {
     let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
     sessions
         .iter()
         .filter(|(_, hub)| !hub.is_closed())
         .map(|(id, hub)| (id.clone(), hub.clone()))
         .collect()
+}
+
+/// Every running hub a person may type into: people's sessions ([`people`]), and those that
+/// have an agent's session's watchers, which are in no registry: its desktop's, by the
+/// session's handle, and its tty jobs' watch sessions', each by its own id.
+fn hubs(state: &AppState) -> HashMap<String, crate::hub::Hub> {
+    let mut hubs = people(state);
+    for agent in state.agents.all() {
+        for hub in agent.lease.hubs() {
+            let id = hub.recording().unwrap_or(&agent.handle).to_owned();
+            hubs.insert(id, hub);
+        }
+    }
+    hubs
 }
 
 /// Freezes or resumes the input of these hubs' sessions: how many.
@@ -299,7 +312,7 @@ fn lock(hubs: impl Iterator<Item = crate::hub::Hub>, locked: bool) -> usize {
 /// Ends every session, people's and agents', with `store_lost`: how many of each.
 fn end_all(state: &AppState) -> (usize, usize) {
     let agents = state.agents.end_all(CloseReason::StoreLost.as_str());
-    let hubs = hubs(state);
+    let hubs = people(state);
     let people = hubs.len();
     for hub in hubs.into_values() {
         tokio::spawn(async move { hub.send(crate::hub::Cmd::End(CloseReason::StoreLost)).await });
@@ -428,6 +441,34 @@ mod tests {
         act(&state, &status(true), &mut acted);
         assert!(lock_sent(&mut first).await);
         assert!(lock_sent(&mut late).await);
+    }
+
+    /// `locking: fail_closed` freezes an agent's desktop too, which isn't in the registry: a
+    /// person who has taken it over types no more than on a session of their own.
+    #[tokio::test]
+    async fn the_freeze_reaches_an_agents_desktop() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::lease::tests::dev_state(dir.path()).await;
+        let (_agent, mut played) = state.agents.insert_watched_desk("dev", "desk");
+        let mut acted = Acted::default();
+        /// The `Lock`s the desktop's adapter was sent since the last look.
+        async fn locks(played: &mut crate::hub::testing::PlayedHub) -> Vec<bool> {
+            tokio::task::yield_now().await;
+            crate::hub::testing::settle(&played.hub).await;
+            let mut locks = Vec::new();
+            while let Ok(m) = played.adapter.try_recv() {
+                if let ToAdapter::Lock { locked } = m {
+                    locks.push(locked);
+                }
+            }
+            locks
+        }
+        act(&state, &status(true), &mut acted);
+        assert_eq!(locks(&mut played).await, [true]);
+        // Told once while it lasts, and let go when the log is read again.
+        act(&state, &status(true), &mut acted);
+        act(&state, &status(false), &mut acted);
+        assert_eq!(locks(&mut played).await, [false]);
     }
 
     /// A session adopted from an edge that died while it held the session's input (the lock is

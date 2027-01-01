@@ -23,7 +23,7 @@ import { type Desktop, desktopFor, env, patchesOn, playTone, rdpDesktopFor, rest
 import { salsaUrl } from './helpers.ts';
 
 // Desktop recording playback: a desktop session recorded at the source, closed, and
-// played in `/?play=ID&kind=desktop`. Each test has its own testenv and target, as the desktop
+// played in its recording's page. Each test has its own testenv and target, as the desktop
 // specs do. `salsa-dev rec picture` (the gateway's model) is the oracle for every seek.
 //
 // In the app: the desktop opens at its deep link and closes with Close

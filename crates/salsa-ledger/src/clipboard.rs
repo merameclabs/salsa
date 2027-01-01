@@ -198,7 +198,7 @@ impl Gate {
 
     /// Decides a text of `bytes` UTF-8 bytes going `direction` at `now`: the tests' shorthand
     /// for [`Self::decide_rich`] of text alone.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn decide(&mut self, direction: ClipDirection, bytes: usize, now: Instant) -> Verdict {
         let text = "x".repeat(bytes);
         self.decide_rich(direction, &mut RichClip::from(text.as_str()), now)
@@ -309,7 +309,7 @@ impl Gate {
 
     /// Refuses a text of `bytes` for a `reason` the caller found: the tests' shorthand for
     /// [`Self::refuse_rich`] of text alone.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn refuse(
         &mut self,
         direction: ClipDirection,

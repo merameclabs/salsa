@@ -590,6 +590,53 @@ async fn an_unopenable_desktop_says_what_it_lacks() {
     );
 }
 
+/// An rdp target whose person types their account is tested by a fetch of its host's
+/// certificate. A host that answers, but not as an RDP server does, was reached: the test says
+/// so, with the fetch's own code, as a vault target's test does; one that doesn't answer wasn't.
+#[tokio::test]
+async fn a_prompt_targets_host_that_speaks_no_rdp_was_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _root, _) = login_state().await;
+    let mut config = (*state.config).clone();
+    config.targets.admin_roles = vec!["admin".into()];
+    state.config = std::sync::Arc::new(config);
+    state.supervisor = crate::supervisor::in_process(stand_in(dir.path()).await).await;
+    state
+        .db
+        .run(|s| {
+            let mut input = crate::app_api::tests::target_input("win", "rdp", &["ops"]);
+            input.cert_sha256 = Some("ab".repeat(32));
+            input.rdp_login.auth = Some("ntlm".into());
+            input.rdp_login.credentials = Some("prompt".into());
+            let entry = input.check().map_err(|e| anyhow::anyhow!(e))?;
+            s.add_target(&entry, false, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (dave, _) = signed_in(&state, "dave", &["admin"]).await;
+    let app = crate::http::router(state.clone());
+    let path = "/api/v1/admin/targets/win/test";
+    for (code, reach) in [
+        (salsa_ipc::FailCode::TargetProtocol, "passed"),
+        (salsa_ipc::FailCode::TargetUnsupported, "passed"),
+        (salsa_ipc::FailCode::TargetUnreachable, "failed"),
+        (salsa_ipc::FailCode::TargetDenied, "failed"),
+    ] {
+        let message = "what the fetch found".to_owned();
+        answer(dir.path(), &FromAdapter::Failed { code, message }).await;
+        let got = post(&app, &dave, path).await;
+        let got = ok(&got);
+        assert_eq!(
+            steps(got),
+            json!({"ok": false, "reach": reach, "trust": "untried", "sign_in": "untried",
+                   "code": code.as_str()}),
+            "{got}"
+        );
+        assert_eq!(got["message"], "what the fetch found");
+    }
+}
+
 /// Makes the stand-in answer the counts' `Query` with `stats`.
 async fn counts(dir: &Path, stats: Value) {
     let reply = FromAdapter::Reply {

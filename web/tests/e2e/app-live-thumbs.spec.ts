@@ -3,7 +3,7 @@
 // newest still, which for a desktop that keeps changing is at most about a second old, and says
 // how old it is.
 
-import { type Page, expect, test } from '@playwright/test';
+import { type Locator, type Page, expect, test } from '@playwright/test';
 
 import { appUrl, elementStatus, noSidewaysScroll, sessionOpen } from './app-helpers.ts';
 import { type Desktop, desktopFor, env, x11 } from './desktop-helpers.ts';
@@ -17,6 +17,18 @@ test.afterEach(async () => {
 /** The live list's card for session `id`. */
 function row(page: Page, id: string) {
   return page.getByTestId('app-live-card').filter({ has: page.getByTestId(`app-live-${id}`) });
+}
+
+/**
+ * What `read` gives of `thumb`, its card scrolled back on screen first: a thumbnail is read only
+ * while it is on screen, and the sessions other tests open on the same server meanwhile, newest
+ * first in the list, push its card down and out of the window.
+ */
+function onScreen<T>(thumb: Locator, read: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    await thumb.scrollIntoViewIfNeeded();
+    return read();
+  };
 }
 
 test('each live session shows a thumbnail: a terminal its text, a changing desktop a still at most about a second old @app', async ({ page }) => {
@@ -45,7 +57,8 @@ test('each live session shows a thumbnail: a terminal its text, a changing deskt
   await live.goto(appUrl('live'));
   // The terminal's thumbnail is its screen's text, labelled for whose it is.
   const termThumb = row(live, term).getByTestId('app-live-thumb');
-  await expect(termThumb.getByTestId('app-live-thumb-text')).toContainText('thumb-42', { timeout: 10_000 });
+  const termText = termThumb.getByTestId('app-live-thumb-text');
+  await expect.poll(onScreen(termThumb, () => termText.textContent()), { timeout: 10_000 }).toContain('thumb-42');
   await expect(termThumb.getByRole('img')).toHaveAccessibleName(/^The screen of .+’s terminal on dev-ssh$/);
   // Fresh, it says nothing of its age.
   await expect(termThumb.getByTestId('app-live-thumb-age')).toHaveCount(0);
@@ -56,7 +69,7 @@ test('each live session shows a thumbnail: a terminal its text, a changing deskt
   await page.keyboard.type(`seq 1 200 | sed 's/^/line-/'; printf 'x%.0s' $(seq 1 $(($(stty size | cut -d' ' -f2) - 12))); printf ' RIGHT-%s\\n' END; printf 'BOTTOM-%s\\n' MARK`);
   await page.keyboard.press('Enter');
   const text = termThumb.getByTestId('app-live-thumb-text');
-  await expect(text).toContainText('BOTTOM-MARK', { timeout: 10_000 });
+  await expect.poll(onScreen(termThumb, () => text.textContent()), { timeout: 10_000 }).toContain('BOTTOM-MARK');
   await expect(text).toContainText('RIGHT-END');
   await expect
     .poll(async () => {
@@ -85,12 +98,12 @@ test('each live session shows a thumbnail: a terminal its text, a changing deskt
   const image = deskThumb.getByTestId('app-live-thumb-image');
   await expect(image).toBeVisible({ timeout: 10_000 });
   await expect(image).toHaveAccessibleName(new RegExp(`^The screen of .+’s desktop on ${desktop.target}$`));
-  await expect.poll(() => image.evaluate((e) => (e as HTMLImageElement).naturalWidth), { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.poll(onScreen(deskThumb, () => image.evaluate((e) => (e as HTMLImageElement).naturalWidth)), { timeout: 10_000 }).toBeGreaterThan(0);
   const age = deskThumb.getByTestId('app-live-thumb-age');
   let src = await image.getAttribute('src');
   for (let i = 0; i < 5; i++) {
     // The next read's still.
-    await expect.poll(() => image.getAttribute('src'), { timeout: 10_000 }).not.toBe(src);
+    await expect.poll(onScreen(deskThumb, () => image.getAttribute('src')), { timeout: 10_000 }).not.toBe(src);
     src = await image.getAttribute('src');
     const ms = Number(await deskThumb.getAttribute('data-age-ms'));
     expect(ms, `still ${i}'s age`).toBeLessThanOrEqual(1000);

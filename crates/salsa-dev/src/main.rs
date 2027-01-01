@@ -493,9 +493,6 @@ enum Mcp {
         /// The token's name, as Your agents lists it [default: salsa-dev-mcp-RANDOM].
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
-        /// How long it lives: 300 to 86400 seconds.
-        #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
-        ttl_s: u64,
     },
 }
 
@@ -908,15 +905,6 @@ enum Testenv {
         /// names an address alone, which Salsa refuses.
         #[arg(long, value_name = "FQDN")]
         to_fqdn: Option<String>,
-        /// The redirect's address (TargetNetAddress).
-        #[arg(long, value_name = "ADDRESS", default_value = "127.0.0.1")]
-        to_address: String,
-        /// The session id the redirect names.
-        #[arg(long, default_value_t = 7)]
-        session_id: u32,
-        /// The routing token: the load-balancing information is `Cookie: msts=TOKEN` and CRLF.
-        #[arg(long, value_name = "TOKEN", default_value = "3640205228.15629.0000")]
-        routing_token: String,
         /// Print one JSON line once it listens: port, cert_sha256, log_file, pid.
         #[arg(long)]
         json: bool,
@@ -1089,6 +1077,10 @@ enum Probe {
         /// keysyms.
         #[arg(long = "type", value_name = "TEXT")]
         type_text: Option<String>,
+        /// Type --type's TEXT N ms after the first frame, not as the session opens: after a
+        /// --drop-at-ms, --away-at-ms or --show-at-ms before it.
+        #[arg(long, value_name = "N", requires = "type_text")]
+        type_at_ms: Option<u64>,
         /// Write {"session_id": S} to FILE once the session opens and its first frame comes.
         #[arg(long, value_name = "FILE")]
         session_file: Option<std::path::PathBuf>,
@@ -1153,19 +1145,12 @@ enum Probe {
         #[arg(long, value_name = "TEXT", requires = "type_text", conflicts_with_all = ["scancodes", "with_shift"])]
         codes_of: Option<String>,
         /// Send TEXT as a clipboard Text once the session is open, before --type's keys.
-        #[arg(long, value_name = "TEXT", conflicts_with = "clipboard_send_file")]
+        #[arg(long, value_name = "TEXT")]
         clipboard_send: Option<String>,
-        /// As --clipboard-send, with FILE's contents, which must be UTF-8.
-        #[arg(long, value_name = "FILE")]
-        clipboard_send_file: Option<std::path::PathBuf>,
         /// Send a clipboard Rich (the rich clipboard) in --clipboard-send's place: its text, if
         /// there is one, and HTML.
         #[arg(long, value_name = "HTML")]
         clipboard_send_html: Option<String>,
-        /// Send a clipboard Rich with FILE's PNG (and --clipboard-send's text and
-        /// --clipboard-send-html's HTML, if given).
-        #[arg(long, value_name = "FILE")]
-        clipboard_send_png: Option<std::path::PathBuf>,
         /// End once N clipboard Texts have arrived, or at --hold-ms.
         #[arg(long, value_name = "N")]
         until_clipboard: Option<u64>,
@@ -1202,12 +1187,6 @@ enum Probe {
         /// the probe decodes and reports as `audio`.
         #[arg(long)]
         audio: bool,
-        /// Send Open's audio as aac (AAC passthrough), with or without --audio: an rdp session
-        /// whose host offers AAC passes it through as AacFrames, which the probe counts (it
-        /// doesn't decode them) and reports in `audio` as `aac_frames`, `aac_bytes` and
-        /// `aac_config`.
-        #[arg(long)]
-        audio_aac: bool,
         /// Discard every N-th channel-7 datagram received, before anything else, as a lossy link
         /// would.
         #[arg(long, value_name = "N", default_value_t = 0)]
@@ -1322,7 +1301,7 @@ enum Probe {
         target: Option<String>,
         /// Join this session as a viewer instead of opening one: wait for the first diff, then
         /// close the connection (or, with --expect-error, expect Join to fail).
-        #[arg(long, value_name = "SESSION_ID", conflicts_with_all = ["open_then_close", "open_then_drop", "cmd", "script"])]
+        #[arg(long, value_name = "SESSION_ID", conflicts_with_all = ["open_then_close", "cmd", "script"])]
         join: Option<String>,
         /// A header for the launch, the redeem and the WebSocket upgrade, such as 'Cookie: …' or
         /// 'Origin: …'; repeat it for more.
@@ -1339,15 +1318,20 @@ enum Probe {
         #[arg(long, value_name = "COLSxROWS", default_value = "80x24", value_parser = parse_size)]
         size: (u16, u16),
         /// Succeed only if Open (or Join) fails with this error code.
-        #[arg(long, value_name = "CODE", conflicts_with_all = ["open_then_close", "open_then_drop", "cmd", "script"])]
+        #[arg(long, value_name = "CODE", conflicts_with_all = ["open_then_close", "cmd", "script"])]
         expect_error: Option<String>,
         /// Type this command and Enter, wait until no diff arrives for 500 ms, write every
         /// diff's data to --dump-diffs, then Close.
-        #[arg(long, value_name = "STRING", requires = "dump_diffs", conflicts_with_all = ["open_then_close", "open_then_drop", "script"])]
+        #[arg(long, value_name = "STRING", requires = "dump_diffs", conflicts_with_all = ["open_then_close", "script"])]
         cmd: Option<String>,
         /// Run the steps in this script (JSON lines; see `salsa_dev::script`), writing what the
         /// client received to --out, then Close.
-        #[arg(long, value_name = "FILE", requires = "out", conflicts_with_all = ["open_then_close", "open_then_drop"])]
+        #[arg(
+            long,
+            value_name = "FILE",
+            requires = "out",
+            conflicts_with = "open_then_close"
+        )]
         script: Option<std::path::PathBuf>,
         /// Where --script writes session.json, events.jsonl, snapshots and saved endpoints.
         #[arg(long, value_name = "DIR", requires = "script")]
@@ -1356,11 +1340,8 @@ enum Probe {
         #[arg(long, value_name = "FILE")]
         dump_diffs: Option<std::path::PathBuf>,
         /// After the first output, hold, then send Close and wait for Closed.
-        #[arg(long, conflicts_with = "open_then_drop")]
-        open_then_close: bool,
-        /// After the first output, hold, then drop the TCP connection without a Close.
         #[arg(long)]
-        open_then_drop: bool,
+        open_then_close: bool,
         /// How long to hold the session open, in milliseconds.
         #[arg(long, value_name = "N", default_value_t = 0)]
         hold_ms: u64,
@@ -1730,7 +1711,6 @@ fn main() -> ExitCode {
                 size,
                 expect_error,
                 open_then_close,
-                open_then_drop,
                 hold_ms,
                 cmd,
                 dump_diffs,
@@ -1751,18 +1731,11 @@ fn main() -> ExitCode {
                     anyhow::bail!("--dump-diffs needs --cmd or --script");
                 }
                 let hold = std::time::Duration::from_millis(hold_ms);
-                let mode = match (
-                    expect_error,
-                    open_then_close,
-                    open_then_drop,
-                    cmd,
-                    dump_diffs,
-                ) {
+                let mode = match (expect_error, open_then_close, cmd, dump_diffs) {
                     (Some(code), ..) => TermMode::ExpectError(code),
                     (None, true, ..) => TermMode::OpenThenClose { hold },
-                    (None, false, true, ..) => TermMode::OpenThenDrop { hold },
-                    (None, false, false, Some(cmd), Some(dump)) => TermMode::Command { cmd, dump },
-                    (None, false, false, ..) => TermMode::Exit,
+                    (None, false, Some(cmd), Some(dump)) => TermMode::Command { cmd, dump },
+                    (None, false, ..) => TermMode::Exit,
                 };
                 let target = target.unwrap_or_default();
                 let report = with_transport(
@@ -2010,9 +1983,6 @@ fn main() -> ExitCode {
                 password_file,
                 user,
                 to_fqdn,
-                to_address,
-                session_id,
-                routing_token,
                 json,
             }) => {
                 let password = std::fs::read_to_string(&password_file)
@@ -2021,9 +1991,6 @@ fn main() -> ExitCode {
                     user,
                     password: password.lines().next().unwrap_or_default().to_owned(),
                     to_fqdn,
-                    to_address,
-                    session_id,
-                    routing_token,
                 };
                 testenv_rdp_broker(options, json).await
             }
@@ -2163,6 +2130,7 @@ fn main() -> ExitCode {
                 insecure,
                 hold_ms,
                 type_text,
+                type_at_ms,
                 session_file,
                 expect_error,
                 egress,
@@ -2181,9 +2149,7 @@ fn main() -> ExitCode {
                 with_shift,
                 codes_of,
                 clipboard_send,
-                clipboard_send_file,
                 clipboard_send_html,
-                clipboard_send_png,
                 until_clipboard,
                 end,
                 size,
@@ -2194,7 +2160,6 @@ fn main() -> ExitCode {
                 raw_datagrams,
                 expect_close,
                 audio,
-                audio_aac,
                 drop_audio_every,
                 audio_delay,
                 scale,
@@ -2204,7 +2169,6 @@ fn main() -> ExitCode {
                 signin,
                 transport: _,
             }) => {
-                use anyhow::Context;
                 let SignInArgs {
                     answers,
                     prompts_out,
@@ -2213,24 +2177,13 @@ fn main() -> ExitCode {
                 if end.video_received {
                     salsa_dev::client::set_video_received();
                 }
-                let clipboard_send = match clipboard_send_file {
-                    Some(file) => Some(
-                        std::fs::read_to_string(&file)
-                            .with_context(|| format!("reading {}", file.display()))?,
-                    ),
-                    None => clipboard_send,
-                };
-                let clipboard_send_png = clipboard_send_png
-                    .map(|file| {
-                        std::fs::read(&file).with_context(|| format!("reading {}", file.display()))
-                    })
-                    .transpose()?;
                 let options = salsa_dev::desktop::Options {
                     url,
                     insecure,
                     target,
                     hold_ms,
                     type_text,
+                    type_at_ms,
                     session_file,
                     expect_error,
                     egress: egress
@@ -2244,7 +2197,6 @@ fn main() -> ExitCode {
                     codes_of,
                     clipboard_send,
                     clipboard_send_html,
-                    clipboard_send_png,
                     until_clipboard,
                     end_file: end.end_file,
                     no_present,
@@ -2264,8 +2216,7 @@ fn main() -> ExitCode {
                     pointer_gap: std::time::Duration::from_millis(pointer_gap_ms),
                     raw_datagrams,
                     expect_close,
-                    audio: audio || audio_aac,
-                    audio_aac,
+                    audio,
                     drop_audio_every,
                     audio_delay,
                     scale,
@@ -2439,8 +2390,9 @@ async fn run_mcp(mcp: Mcp) -> anyhow::Result<()> {
             targets,
             tools,
             name,
-            ttl_s,
         } => {
+            // How long the token lives, in seconds.
+            let ttl_s = 3600;
             let tools = if tools.is_empty() {
                 [
                     "shell_run",

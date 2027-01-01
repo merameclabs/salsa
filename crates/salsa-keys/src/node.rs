@@ -10,8 +10,9 @@
 //!   the 32-byte public key.
 //! - **Signing:** [`NodeKey::sign`] refuses anything but a hello
 //!   ([`salsa_ipc::keys::NodeHello::parse`]).
-//! - **By hand:** [`sign_hello_with_file`] signs one from the file, for a dev tool that speaks as
-//!   a node (`salsa-dev node hello`); the server's edge asks its keys process.
+//! - **By hand:** [`sign_hello_with_file`] signs one from the file, for a program that speaks as
+//!   its node from the state directory (the CLI's link to another node, `salsa-dev node hello`);
+//!   the server's edge asks its keys process.
 
 use std::path::{Path, PathBuf};
 
@@ -108,8 +109,8 @@ pub fn kid_of(public: &[u8]) -> String {
     format!("nk-{}", salsa_ipc::hex(&digest.as_ref()[..8]))
 }
 
-/// `hello` signed with the node key in `<state_dir>/keys/`, read from its file: for a dev tool
-/// that speaks as a node by hand. The signature, 64 bytes.
+/// `hello` signed with the node key in `<state_dir>/keys/`, read from its file: for a CLI or a
+/// dev tool that speaks as its node. The signature, 64 bytes.
 pub fn sign_hello_with_file(state_dir: &Path, hello: &NodeHello) -> Result<Vec<u8>, String> {
     NodeKey::open(state_dir)?.sign(&hello.message())
 }

@@ -3,8 +3,11 @@
 This is ironrdp-graphics 0.11.0 from crates.io (MIT OR Apache-2.0, Devolutions), vendored
 and used through `[patch.crates-io]` in the workspace's `Cargo.toml`. `salsa frame`
 (`crates/salsa-frame`) and the page's WASM codecs (`crates/salsa-codecs`) both decode
-Progressive with it, so the two still agree pixel for pixel. Its changes are in
+Progressive with it, so the two still agree pixel for pixel. Most of its changes are in
 `src/progressive.rs`: how a tile's coefficients become pixels, and which tiles a payload draws.
+The others are in `src/rfx.rs`, `src/pointer.rs` and `src/zgfx/mod.rs`, described further down.
+Every other file is as published, but for `Cargo.lock`, `Cargo.toml.orig` and
+`.cargo_vcs_info.json`, which are left out.
 
 - `TileState::reconstruct_to_rgba` dequantizes with `dequantize_component_fixed`: each band
   shifted left by its quant value less 1, which is 11.5 fixed point, as FreeRDP's

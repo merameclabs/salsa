@@ -1,11 +1,11 @@
-//! The edge's audit entries: sessions opened and closed, terminal and agent,
+//! The edge's audit entries: sessions opened and closed (terminal, desktop and agent),
 //! and recordings played. They go through one queue to one writer task, in the order they happen,
 //! so that no session, input or open waits for the store.
 //!
 //! - **The writer appends what is queued together,** up to [`BATCH`] entries in one transaction:
 //!   one commit, so one sync of the disk, for all
-//!   that queued up during the last. At an entry a commit the writer fell behind on a store
-//!   whose disk syncs 250 times a second, and a stop then lost what it hadn't reached.
+//!   that queued up during the last. At an entry a commit the writer falls behind on a store
+//!   whose disk syncs 250 times a second, and a stop then loses what it hasn't reached.
 //! - **Exactly one `session.closed` per `session.opened`:** the queue keeps the sessions it has
 //!   opened, and closes each once. A session whose open failed gets neither.
 //! - **A failed append** logs `audit append failed`, and the session goes on: the audit log doesn't
@@ -277,7 +277,7 @@ impl Audit {
         counts
     }
 
-    /// `session.opened`, when the adapter says `Opened`. `kind` is `terminal` or `agent`;
+    /// `session.opened`, when the adapter says `Opened`. `kind` is `terminal`, `desktop` or `agent`;
     /// `handle` is an agent session's.
     #[allow(clippy::too_many_arguments)]
     pub fn opened(
@@ -342,8 +342,8 @@ impl Audit {
         }
     }
 
-    /// Edge-restart survival (`hub::kept`, `agent::kept`): a session a dead edge opened (a
-    /// `terminal`, or an `agent`'s with its handle), whose `session.opened` is in the log, runs on
+    /// Edge-restart survival (`hub_kept`, `agent_kept`): a session a dead edge opened (a
+    /// `terminal`, a `desktop`, or an `agent`'s with its handle), whose `session.opened` is in the log, runs on
     /// here: its `session.closed` is this edge's to write, as if it had opened here. Nothing is
     /// written now.
     pub fn adopted(

@@ -1,8 +1,8 @@
 //! The allow-list for agents' sandbox targets: `[sandboxes]`, its checks,
 //! and its four rules.
 //!
-//! The server is Salsa's one tenant until Phase 2, so one list serves every agent. A sandbox
-//! target's address A, resolved from its HOST, passes today's six deny rules first
+//! One list serves every agent. A sandbox
+//! target's address A, resolved from its HOST, passes the six deny rules first
 //! ([`super::policy`]), then:
 //! 1. A is in a listed CIDR: allowed.
 //! 2. HOST is a name a listed domain matches, and A is public: allowed.
@@ -10,8 +10,8 @@
 //! 4. Otherwise: denied `unlisted`.
 //!
 //! The dialer applies them at each binding's first resolution; the edge applies what it can
-//! without resolving at registration ([`Sandboxes::check_at_registration`]), which never stands in
-//! for the dialer's.
+//! without resolving at registration ([`super::policy::Policy::check_registration`]), which never
+//! stands in for the dialer's.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

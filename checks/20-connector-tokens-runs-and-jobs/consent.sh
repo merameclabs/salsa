@@ -68,7 +68,7 @@ echo "ok: a remembered consent keeps them"
 cnj f3 narrow-flow --cookie="$ALICE" --client-id app-n --redirect-uri "$HN" --prompt consent
 jqe f3 '.request.body.state == "consent" and .decide.status == 200 and .token.status == 200'
 opj g2 grants --cookie="$ALICE"
-jqe g2 '.body.items[0].targets == null'
+jqe g2 '.status == 200 and (.body.items | length) >= 1 and (.body.items[0] | has("targets") and .targets == null)'
 opj s4 tool --token "$TA1" session_open '{"target": "lab-ssh", "open_key": "c4"}'
 ok_tool s4
 cnj f4 narrow-flow --cookie="$ALICE" --client-id app-n --redirect-uri "$HN" --prompt consent --target lab-ssh

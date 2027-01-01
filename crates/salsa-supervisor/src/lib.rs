@@ -1,18 +1,21 @@
 //! `salsa serve`: the supervisor.
 //!
-//! It holds the listening socket and starts four kinds of children, each in a process group of
+//! It holds the listening socket and starts its children, each in a process group of
 //! its own, each with `--parent` set to it:
 //! - **the keys process** (`salsa keys`), first: the only process that holds the SSH user
 //!   CA. Its fd 3 is one end of a socketpair whose other end is the edge's fd 5; the supervisor
 //!   keeps neither end, and reads nothing from either;
 //! - **the edge** (`salsa edge`), which serves HTTPS, SWP, the API and MCP on the listener it
 //!   inherits as fd 3, asks for adapters over the control channel on its fd 4, for certificates on
-//!   its fd 5, and for CIMD connections on its fd 6;
+//!   its fd 5, and for its own connections out (its egress) on its fd 6;
 //! - **the dialer** (`salsa dialer`), the only process that opens connections to targets and to
-//!   CIMD hosts; its channel is its fd 3. Once it is ready, the supervisor sends it the other end
-//!   of the edge's fd 6 in `ToDialer::Egress`, and keeps neither end;
+//!   what the edge reaches itself; its channel is its fd 3. Once it is ready, the supervisor sends
+//!   it the other end of the edge's fd 6 in `ToDialer::Egress`, and keeps neither end;
 //! - **one adapter per session** (`salsa adapter`), started when the edge sends `Spawn`; and for
-//!   a desktop session (the `full` class), its `salsa frame` and `salsa encode`.
+//!   a desktop session (the `full` class), its `salsa frame` and `salsa encode`;
+//! - **what else the edge asks for**: an agent run's runner (`salsa agent-run`), a desktop
+//!   recording's replay (`salsa replay`), and an adapter that fetches what a host presents;
+//! - **the GPU encode broker** (`salsa broker`), when the config has `[gpu]` ([`broker`]).
 //!
 //! **It parses nothing** from a network or a target: it reads only the edge's control messages
 //! and the dialer's `Ready`, and never an adapter's output or the keys channel. Every channel is a socketpair it
@@ -29,10 +32,10 @@
 //! with a new control channel and a new egress for the dialer. Before that edge is ready, it is offered each kept session
 //! (`Adopt`, then `Adopted`), and what it asks meanwhile is answered. Kept sessions wait up to
 //! [`KEEP_FOR`] for an edge that starts; at most [`MAX_RESTARTS`] deaths within
-//! [`RESTART_WINDOW`] are restarts, and the next stops everything, as an edge's death did before.
+//! [`RESTART_WINDOW`] are restarts, and the next stops everything.
 //!
 //! **SIGHUP moves the sessions to a new edge** (planned maintenance, make-before-break): a second
-//! keys process and edge start beside the serving ones (`--restarted`, so they read `salsa.toml`
+//! keys process and edge start beside the serving ones (`--restarted`, so they read the config file
 //! and the web root afresh). Once that edge's start has come as far as adopting (`Adopting`), the
 //! serving edge is told `HandOver`: it stops taking connections, lets the HTTP requests it has
 //! finish, tells each viewer to move, and exits once the supervisor has its last `Keep`, within
@@ -759,7 +762,7 @@ pub const KEEP_FOR: Duration = Duration::from_secs(60);
 const RESTART_BACKOFF: Duration = Duration::from_millis(250);
 const RESTART_BACKOFF_MAX: Duration = Duration::from_secs(5);
 /// At most this many edges are started in a dead one's place within [`RESTART_WINDOW`]; past
-/// that, an edge's death stops `salsa serve`, as it did before edges were restarted.
+/// that, an edge's death stops `salsa serve`.
 pub const MAX_RESTARTS: usize = 5;
 pub const RESTART_WINDOW: Duration = Duration::from_secs(600);
 

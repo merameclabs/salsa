@@ -90,7 +90,7 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
       # The dev shell's Nix closure and cargo's build don't fit beside what the runner image
-      # comes with (as in image.yml). Docker's own images go too; Guacamole's are pulled later.
+      # comes with (as .github/actions/dev-shell does). Docker's own images go too; Guacamole's are pulled later.
       - name: Free disk space
         run: |
           df -h /

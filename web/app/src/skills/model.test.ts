@@ -3,7 +3,8 @@ import test from 'node:test';
 
 import type { Skill } from '@salsa/api';
 
-import { INPUT, LIMITS, NAME, aboutOf, firstOf, inputErrorsNow, inputFaults, inputName, lineChanges, lostTargets, namesOf, runRequest, targetsFor, wrongNames } from './model.ts';
+import { NAME } from '../names.ts';
+import { INPUT, LIMITS, aboutOf, firstOf, inputErrorsNow, inputFaults, inputName, lineChanges, lostTargets, runRequest, targetsFor, wrongNames } from './model.ts';
 
 const skill: Skill = {
   name: 'restart',
@@ -20,11 +21,6 @@ const skill: Skill = {
   updated_at: '2026-11-29T00:00:00Z',
   etag: '"x"',
 };
-
-test('names are split on spaces and commas, once each, in order', () => {
-  assert.deepEqual(namesOf(' change_id, service  change_id\n'), ['change_id', 'service']);
-  assert.deepEqual(namesOf('   '), []);
-});
 
 test("a skill's inputs left empty or too long are what is wrong, in its order", () => {
   assert.deepEqual(inputFaults(skill, { host_name: '  ', other: 'x' }), [

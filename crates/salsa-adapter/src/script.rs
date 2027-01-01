@@ -408,7 +408,7 @@ kill "$T" 2>/dev/null
 wait "$T" 2>/dev/null
 report end
 "#,
-        from = offset + 1,
+        from = offset.saturating_add(1),
     );
     s
 }
@@ -426,7 +426,7 @@ pub fn watch(job: &str) -> String {
     )
 }
 
-/// Resizes a running tty job's terminal to `size` (watching in depth): `stty -F` on its device
+/// Resizes a running tty job's terminal to `size`: `stty -F` on its device
 /// (`pts`, or the session leader's stdin for a job started before it was recorded), so the kernel
 /// sends the job SIGWINCH, then its `tty` file, by a rename. A device that isn't a `/dev/pts/N`
 /// is the leader's stdin instead, so a spool written by hand aims it at no other terminal. It
@@ -802,6 +802,15 @@ mod tests {
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
         assert_eq!(sh_quote(""), "''");
         assert_eq!(printf_format("a%b\\c'\n\0€"), "a%%b\\\\c'\\012\\000€");
+    }
+
+    /// A target's status script reports the output's size, and a stream attaches from it: the
+    /// largest it can report is a place to read from all the same (nothing is there).
+    #[test]
+    fn attach_reads_from_any_offset() {
+        let id = salsa_ipc::new_job_id();
+        assert!(attach(&id, 0).contains("tail -c +1 -f out"));
+        assert!(attach(&id, u64::MAX).contains("tail -c +18446744073709551615 -f out"));
     }
 
     #[test]

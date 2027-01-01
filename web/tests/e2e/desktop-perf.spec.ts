@@ -11,7 +11,7 @@ import { salsaUrl } from './helpers.ts';
 // no password: 10 opens, from the click on the target to the first present; 60 keys into the
 // xterm (`x`, then Backspace, alternately), each from its keydown to the first present after it;
 // then the adapter's PSS. With SALSA_DESKTOP_PERF_OUT set, it writes {"first_frame_ms",
-// "key_to_present_ms", "adapter_pss_mb"} there (checks/perf.sh); without it, it only runs. In the
+// "key_to_present_ms", "adapter_pss_mb"} there (checks/24-vnc-desktop/perf.sh); without it, it only runs. In the
 // app: each open is from home's link, closed with Close, which goes home.
 
 const OPENS = 10;

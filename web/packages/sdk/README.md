@@ -70,7 +70,7 @@ It is found in this order:
 5. `dev-agent.json` in `$XDG_STATE_HOME/salsa`;
 6. `dev-agent.json` in `~/.local/state/salsa`.
 
-An admin makes one in the app: **Agents**, then **Add a service principal**, downloads the key and
+An admin makes one in the app: **Agents**, then **Add an agent**, downloads the key and
 its agent file. Give the principal a role that opens the target and, for `startRun`, one that may
 use an LLM provider. (`docs/homelab.md`, step 7, does the same from a shell.) `salsa serve --dev`
 writes `dev-agent.json`, the page's own dev agent, at each start. A missing or bad file rejects with `SalsaError` `agent_file`, naming the file

@@ -485,7 +485,7 @@ pub enum Out {
     EpochAnswer {
         started: bool,
     },
-    /// RemoteFX inside GFX (RemoteFX and NSCodec): just before the session's first RemoteFX
+    /// RemoteFX inside GFX: just before the session's first RemoteFX
     /// payload. Only `salsa frame` draws one: the session is served as V from here.
     FramedOnly,
 }
@@ -809,7 +809,7 @@ pub struct Translator {
     cache_limit: (u16, u64),
     /// The latest confirmed version takes QoE frame acks ([`takes_qoe`]).
     qoe: bool,
-    /// RemoteFX inside GFX (RemoteFX and NSCodec): whether the session advertised the RemoteFX
+    /// RemoteFX inside GFX: whether the session advertised the RemoteFX
     /// bitmap codec (a lean one doesn't: [`super::connect::lean`]), its messages parsed as `salsa
     /// frame` will, and whether one was forwarded ([`Out::FramedOnly`] went).
     remotefx_advertised: bool,

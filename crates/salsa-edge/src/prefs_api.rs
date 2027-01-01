@@ -3,8 +3,8 @@
 //! and `session` schemes, as `me` has.
 //!
 //! - **Whose:** the caller's principal's, keyed by its id alone: `dev` (`--dev`'s browser and its
-//!   dev principal share it), a user's `u-…`, a service principal's `sp-…`. A hosted client or a
-//!   connector token is 403.
+//!   dev principal share it), a user's `u-…`, a service principal's `sp-…`. A hosted client, a
+//!   connector token or a run is 403.
 //! - **The order**: the API's steps (the operation, `Origin`, the scheme with a
 //!   write's `Sec-Fetch-Site: same-origin`, kills and `[limits]`) run in `app_api`; then here the
 //!   principal's kind, the query, the body, the precondition and the tag, each answering its first

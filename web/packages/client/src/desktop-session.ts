@@ -28,14 +28,14 @@ import { poolSize } from './display/pool.ts';
 import { sessionWorker } from './workers.ts';
 import type { Cover, FromDisplay, Look, LookAsk, ToDisplay } from './display/protocol.ts';
 import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, joinEgress, openEgress } from './egress.ts';
-import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, type SettingsStorage, keyboardMode, loadSettings } from './keyboard.ts';
+import { isLayoutSetting, type KeyboardChoice, type LayoutSetting, keyboardMode } from './keyboard.ts';
 import { browserLayout } from './layouts.ts';
 import { Lifecycle, type LifecycleAction } from './lifecycle.ts';
 import type { FromWorker, NetState, PointerSent, SessionState } from './net/protocol.ts';
 import { sessionBusy } from './net/protocol.ts';
 import { realClock } from './pointer.ts';
 import { ResizeRequester } from './resize.ts';
-import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionInternals, type SessionOptions } from './session.ts';
+import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionOptions } from './session.ts';
 import { lastSurface, rememberSurface } from './surface-memory.ts';
 import { EGRESSES, type Egress, type KeyboardLayoutId, type VideoCodec } from './swp/index.ts';
 import { scriptUrl } from './trusted-types.ts';
@@ -54,11 +54,8 @@ export interface DesktopFullscreenOptions {
   pointerLock?: boolean;
 }
 
-/** A storage that keeps nothing: an embedder's session remembers no setting. */
-const NO_STORAGE: SettingsStorage = { getItem: () => null, setItem: () => {} };
-
 /** The egress a desktop asks for: `auto` (the default) lets the library
- * choose (V, rects where the browser can't decode H.264, passthrough for an rdp open in desktop
+ * choose (V, rects where the browser decodes none of the gateway's video codecs, passthrough for an rdp open in desktop
  * mode); `v`, `rects` (lossless) and `passthrough` are asked for as given, and `stills` asks a join
  * for stills (an open sends V). */
 export type DesktopEgress = 'auto' | 'v' | 'rects' | 'passthrough' | 'stills';
@@ -100,11 +97,7 @@ export interface KeyboardSettings {
   cmdCtrl: boolean;
 }
 
-/** A desktop session's internal options: the session's (the page that drove its own desktop,
- * with its hooks, its keyboard settings and its query's egress, is gone, and its options with it). */
-export type DesktopInternals = SessionInternals;
-
-/** What the desktop player (Salsa's page) takes of the display worker. */
+/** What the desktop player (player/recording-player.ts) takes of the display worker. */
 export interface DesktopPlayerLink {
   /** Whether it took `m`. */
   take(m: FromDisplay): boolean;
@@ -119,7 +112,7 @@ export type TappedInput =
   | { readonly kind: 'pointer'; readonly x: number; readonly y: number; readonly buttons: number }
   | { readonly kind: 'key'; readonly keysym: number; readonly down: boolean };
 
-/** What desktop mode needs, as the display worker and the H.264 probe report it. */
+/** What desktop mode needs, as the display worker and the codec probe report it. */
 export interface DesktopModeState {
   wasm: boolean;
   webgl2: boolean;
@@ -153,7 +146,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** The egress the host asked for (the page's `?egress=`, or the `egress` option); null for the
    * library's choice. */
   readonly #asked: Egress | null;
-  readonly #keyboard: { query: string | null; settings: KeyboardSettings; detected: Promise<KeyboardLayoutId | null> };
+  readonly #keyboard: { settings: KeyboardSettings; detected: Promise<KeyboardLayoutId | null> };
   #detected: KeyboardLayoutId | null = null;
   #keyboardChoice: KeyboardChoice | null = null;
   #details: DesktopDetails = NO_DETAILS;
@@ -188,14 +181,13 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     super(container, options);
     this.#asked = EGRESSES.find((e) => e === options.egress) ?? null;
     this.#keyboard = {
-      query: null,
-      settings: loadSettings(NO_STORAGE, applePlatform()),
+      settings: { layout: 'auto', cmdCtrl: applePlatform() },
       detected: browserLayout(),
     };
     void this.#keyboard.detected.then((id) => {
       this.#detected = id;
     });
-    // The text field and the canvases, as Salsa's page has always had them.
+    // The text field and the canvases.
     const input = document.createElement('textarea');
     input.className = 'desktop-input';
     input.dataset['testid'] = 'desktop-input';
@@ -231,11 +223,11 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     } catch {
       // The sound fails alone; the worker's failure says why.
     }
-    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl, NO_STORAGE);
+    this.#audio = new PageAudio((m, t) => this.#audioPost(m, t), workletUrl);
     this.#audio.onchange = () => this.#detailsChanged();
-    // An own link asks for sound as Salsa's page does: the answer is known before a
+    // A session that connects asks for sound: the answer is known before a
     // click, so that the click's `ensure()` may start the context.
-    if (!this.driven) {
+    if (!this.offline) {
       this.#playable = playable();
       void this.#playable.then((codec) => {
         if (!this.#audioAsked) this.#audio.asked = codec !== null;
@@ -254,7 +246,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     visibility();
 
     // A desktop's text on its way to the local clipboard: through a copy
-    // chord's promise, directly, or by the toast's button where the browser refuses.
+    // chord's promise, or directly. A write the browser refuses is told in the `clipboard` event.
     this.#clipboard = new DesktopClipboard(
       {
         writeText: (text) =>
@@ -303,7 +295,6 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         },
       },
       realClock,
-      () => {},
     );
 
     this.#view = new DesktopView(container, canvas, gl, input, {
@@ -363,6 +354,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     // WebCodecs. Which it decodes goes with each Open, Join and Resume (`videoAsk`).
     this.#video = decodableCodecs(window as unknown as DecoderHost);
     this.#egress = chooseEgress(this.#asked, async () => (await this.#video).length > 0);
+    // The one place `#mode.h264` is set: who reads it waits for `#video` first, and so for this.
     void this.#video.then((codecs) => {
       this.#mode.h264 = codecs.includes('h264');
     });
@@ -552,7 +544,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     super.removeEventListener(type, listener, options);
   }
 
-  // --- Salsa's page's surface (the internal entry).
+  // --- What Salsa's own code and its test hook read.
 
   /** @internal The desktop's view: its keys, pointer, presents and stats. */
   get view(): DesktopView {
@@ -657,7 +649,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** @internal What the desktop player's capabilities are. */
   async capabilities(): Promise<{ webgl2: boolean; wasm: boolean; h264: boolean }> {
     await this.#modeKnown;
-    this.#mode.h264 = (await this.#video).includes('h264');
+    await this.#video;
     return { webgl2: this.#mode.webgl2, wasm: this.#mode.wasm, h264: this.#mode.h264 };
   }
 
@@ -728,7 +720,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
    * the open and kept for the session. */
   async chooseKeyboard(): Promise<KeyboardChoice> {
     const k = this.#keyboard;
-    return keyboardMode(k.query, k.settings.layout, await k.detected);
+    return keyboardMode(k.settings.layout, await k.detected);
   }
 
   /** @internal The open's keyboard: an rdp desktop's choice, or null (a vnc desktop's keys are
@@ -915,7 +907,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#audio.ensure();
   }
 
-  /** @internal The session's state, where Salsa's page always applied its desktop's part: the
+  /** @internal The session's state, applied: the
    * clipboard and the sound end with the desktop, and its size is no one's once it ends. */
   attached(state: SessionState): void {
     const desktopOpen = state.status === 'open' && state.desktop === true;
@@ -1050,7 +1042,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   /** Whether the session is in desktop mode: the WASM codecs and WebGL2. */
   async #inDesktopMode(): Promise<boolean> {
     await this.#modeKnown;
-    this.#mode.h264 = (await this.#video).includes('h264');
+    await this.#video;
     return desktopMode(this.#mode);
   }
 

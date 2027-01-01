@@ -50,6 +50,9 @@ def problems(path: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     files = [Path(a).resolve() for a in argv] if argv else tracked()
+    if not files:
+        print("FAIL: no script to read: git lists none under " + ", ".join(WHERE), file=sys.stderr)
+        return 1
     found = [p for f in files for p in problems(f)]
     for p in found:
         print(p, file=sys.stderr)

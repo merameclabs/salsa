@@ -102,10 +102,13 @@ EOF
   [[ -z $extra ]] || fail "@salsa/$pkg carries sources, tests or Salsa's internals: $extra"
   # Every file a session or a backend loads is the built one.
   built=$repo/web/packages/$pkg/dist
+  compared=0
   for file in "$built"/*.js "$built"/*.wasm; do
     [[ -e $file ]] || continue
+    compared=$((compared + 1))
     cmp -s "$file" "$dir/dist/$(basename "$file")" || fail "@salsa/$pkg's dist/$(basename "$file") isn't the built file"
   done
+  ((compared >= 1)) || fail "$built holds no built .js file to compare @salsa/$pkg's with"
 done
 for bundled in "ghostty-web" "fzstd" "MIT License" "Permission is hereby granted"; do
   grep -qF "$bundled" node_modules/@salsa/client/THIRD-PARTY-NOTICES.md || fail "@salsa/client's notices lack: $bundled"

@@ -1,4 +1,4 @@
-// Service principals (Agents' access): every agent that signs in with a key of its own, in a table with
+// Agents, the service principals: every agent that signs in with a key of its own, in a table with
 // its roles, its key's thumbprint, when it was added and whether it is killed; and, while any is, the
 // agents killed now, of every kind. An admin adds one (its own page, from the page header's action), changes its
 // roles (a dialog, by its tag), asks what it still needs to work on a target (needs.tsx), kills it with an optional reason (a dialog: the answer comes once
@@ -20,7 +20,7 @@
 import type { AdminKill, AdminPrincipal } from '@salsa/api';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { roleInvalid, rolesOf } from '../agents.ts';
+import { roleInvalid } from '../agents.ts';
 import { FormDialog, useForm } from '../admin/form.tsx';
 import { allPages, api, fieldErrors } from '../api.ts';
 import { askOnClick } from '../admin/ask.ts';
@@ -33,6 +33,7 @@ import { Icon } from '../ds/icon.tsx';
 import { bot, plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { splitOnce } from '../names.ts';
 import { href } from '../routes.ts';
 import { Unread } from '../views/states.tsx';
 import { AgentsNav } from './nav.tsx';
@@ -352,7 +353,7 @@ function RolesDialog({ p, add, onCancel, onSaved, onFailed }: {
   const save = () => {
     if (p === null) return;
     form.setBusy(true);
-    api.adminPrincipalPut(p.name, { jwk: p.settings.jwk, roles: rolesOf(form.values.field) }, { ifMatch: p.etag }).then(onSaved, (e: unknown) => {
+    api.adminPrincipalPut(p.name, { jwk: p.settings.jwk, roles: splitOnce(form.values.field) }, { ifMatch: p.etag }).then(onSaved, (e: unknown) => {
       const at = fieldErrors(e).find((f) => f.name.startsWith('/roles'));
       if (at === undefined) onFailed(p, e);
       else form.fail(['field', roleInvalid(at.name) ? t('agents.role-invalid') : at.detail]);

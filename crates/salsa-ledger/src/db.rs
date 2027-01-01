@@ -195,8 +195,8 @@ impl Db {
     }
 
     /// [`Db::run`], for any call. One type, so that a blocking task (some 50 of tokio's functions)
-    /// is compiled once, and not again for each of the server's few hundred store calls: that was
-    /// a fifth of the code salsa-edge's compile generated.
+    /// is compiled once, and not again for each of the server's few hundred store calls: that would
+    /// be a fifth of the code salsa-edge's compile generates.
     async fn run_call(&self, call: Call) -> Result<Box<dyn Any + Send>> {
         let inner = self.0.clone();
         // The permit goes with the blocking call, not with this future: a caller dropped while the
@@ -326,7 +326,7 @@ impl Db {
     /// where it stood once the lane's has been asked again: a commit by anyone else before,
     /// while or after `f` moves one of the two. The lane's looks while `f` runs judge nothing
     /// ([`Watch::look`]); a write that couldn't be taken out wakes the readers itself as it
-    /// ends, and the lane sees its commit at its next look, as it always did. Without a lane
+    /// ends, and the lane sees its commit at its next look. Without a lane
     /// watching (Postgres, or before the lane has a connection), this is `run`.
     pub async fn run_unread<T, F>(&self, f: F) -> Result<T>
     where

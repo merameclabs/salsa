@@ -1,5 +1,5 @@
 //! The store: `<state-dir>/salsa.db`, SQLite; or, for nodes on more than
-//! one machine, a Postgres database ([`Store::open_postgres`]). Every statement of either goes
+//! one machine, a Postgres database ([`Location::Postgres`]). Every statement of either goes
 //! through [`crate::db`], the seam, so the store's modules are written once.
 //!
 //! On SQLite:
@@ -34,7 +34,7 @@
 //! `store/migrations/NAME.sql` (SQLite) and `NAME.postgres.sql`, named by what they add, and one
 //! line at the end of each list: `migration!("NAME")` in [`MIGRATIONS`], `migration!("NAME",
 //! postgres)` in [`postgres::MIGRATIONS`]. The build fails until both lists have it. Its version is
-//! its place in the list, which the runner writes: no migration writes `user_version` (or the
+//! its place in the list, which the runner writes: no such migration writes `user_version` (or the
 //! Postgres version's row), and a test asks for the store just before it by its name,
 //! [`version_of`]`("NAME") - 1`. Two branches that each add one conflict at the lists' last lines
 //! only: keep both, main's first. The migrations up to [`NUMBERED`] (`SCHEMA_V1` to
@@ -282,14 +282,6 @@ pub fn set_store_location(state_dir: &Path, location: Option<&Location>) -> Resu
     let new = state_dir.join(format!("{STORE_PATH_FILE}.new"));
     std::fs::write(&new, text).with_context(|| format!("writing {}", new.display()))?;
     std::fs::rename(&new, &pointer).with_context(|| format!("writing {}", pointer.display()))
-}
-
-/// [`set_store_location`] for a SQLite file: `path`, or `salsa.db` in the state directory.
-pub fn set_store_path(state_dir: &Path, path: Option<&Path>) -> Result<()> {
-    set_store_location(
-        state_dir,
-        path.map(|p| Location::File(p.to_path_buf())).as_ref(),
-    )
 }
 
 /// The schema version this build reads and writes (`PRAGMA user_version`).
@@ -1551,8 +1543,9 @@ impl Store {
         Self::open_file(&store_file(state_dir)?)
     }
 
-    /// Opens the store at `location` read-write, as [`Self::open_file`] or
-    /// [`Self::open_postgres`] does.
+    /// Opens the store at `location` read-write: a SQLite file as [`Self::open_file`] does, or
+    /// the Postgres database it names, whose schema it brings to [`SCHEMA_VERSION`] (an empty
+    /// database gets the whole schema, an older one the changes after its version).
     pub fn open_at(location: &Location) -> Result<Self> {
         match location {
             Location::File(path) => Self::open_file(path),
@@ -1578,8 +1571,10 @@ impl Store {
         }
     }
 
-    /// Opens the store at `location` read-only, as [`Self::open_file_read_only`] or
-    /// [`Self::open_postgres_read_only`] does: `None` when it holds no store yet.
+    /// Opens the store at `location` read-only, a SQLite file as [`Self::open_file_read_only`]
+    /// does: `None` when it holds no store yet. On Postgres too it changes nothing, and refuses
+    /// a schema version other than [`SCHEMA_VERSION`], but for a newer one that takes it
+    /// ([`takes`]).
     pub fn open_at_read_only(location: &Location) -> Result<Option<Self>> {
         match location {
             Location::File(path) => Self::open_file_read_only(path),
@@ -1710,20 +1705,20 @@ impl Store {
 
     /// Connects read-write to the Postgres database at `url`
     /// (`postgres://USER[:PASSWORD]@HOST[:PORT]/DATABASE`; a host that starts with `/`, written
-    /// `%2F`, is the directory of a Unix socket), and brings its schema to [`SCHEMA_VERSION`]:
-    /// an empty database gets the whole schema, an older one the changes after its version.
-    pub fn open_postgres(url: &str) -> Result<Self> {
+    /// `%2F`, is the directory of a Unix socket), as [`Self::open_at`] does: a test's.
+    #[cfg(test)]
+    fn open_postgres(url: &str) -> Result<Self> {
         Self::postgres(url, None, None, None)
     }
 
-    /// Connects read-only to the Postgres database at `url`: `None` when it holds no store yet.
-    /// It changes nothing, and refuses a schema version other than [`SCHEMA_VERSION`], but for a
-    /// newer one that takes it ([`takes`]).
-    pub fn open_postgres_read_only(url: &str) -> Result<Option<Self>> {
+    /// Connects read-only to the Postgres database at `url`, as [`Self::open_at_read_only`]
+    /// does: a test's.
+    #[cfg(test)]
+    fn open_postgres_read_only(url: &str) -> Result<Option<Self>> {
         Self::postgres_read_only(url, None, None, None)
     }
 
-    /// [`Self::open_postgres`], with the store's tables in `schema` (made when it doesn't
+    /// [`Self::open_at`] on Postgres, with the store's tables in `schema` (made when it doesn't
     /// exist) when one is given: a test's store.
     fn postgres(
         url: &str,
@@ -1863,7 +1858,7 @@ impl Store {
 fn migrate_from(conn: &Connection, version: i64) -> Result<()> {
     for (to, schema) in (version + 1..).zip(&MIGRATIONS[version as usize..]) {
         conn.execute_batch(schema).context(migrating(to))?;
-        // A migration's version is its place in the list: none writes its own.
+        // A migration's version is its place in the list: those after `NUMBERED` write none.
         conn.execute_batch(&format!("PRAGMA user_version = {to}"))
             .context(migrating(to))?;
     }

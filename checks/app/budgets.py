@@ -2,8 +2,8 @@
 """The size budgets run before a merge (checks/README.md, "Which checks a change runs").
 
 `53.bundle` (the app's JavaScript and CSS) and `52.bundle` (the packages', and the WebAssembly of
-the page, the app's since the old page was removed) were measures, which run on main alone, so the
-app's JavaScript passed its limit without any change being told. This holds what fixed that: each
+the app's page) are budgets, not measures: a measure runs on main alone, and a bundle would pass
+its limit without any change being told. This holds that each
 is a check that a change runs before it merges, in an area of every path below (what the bundle is
 built from, and how), and what times something is still main's alone.
 
@@ -11,7 +11,7 @@ built from, and how), and what times something is still main's alone.
 the change that leaves one of the app's budgets under 2% of room, which `53.bundle` passes. In
 gate 53 it has to stay before the first measure: a check after one is main's alone.
 
-`53.bundle.once` (gate 53's checks/bundle-once.sh) runs with them too: it fails the change that
+`53.bundle.once` (gate 53's bundle-once.sh) runs with them too: it fails the change that
 puts a module of over 0.5 kB in two of the app's chunks, which is room a budget pays for twice.
 """
 
@@ -44,8 +44,7 @@ BUDGETS = {
         "web/packages/client/src/display/worker.ts", "web/packages/client/src/net/worker.ts",
         "web/packages/elements/src/index.ts", "web/scripts/build-package.mjs", "web/scripts/ghostty-wasm.ts",
         "web/scripts/const-tables.ts",
-        # web/vite.config.ts built the old page, which was removed: the page's
-        # WebAssembly is now the client's dist, which the app's build copies unchanged.
+        # The page's WebAssembly is the client's dist, which the app's build copies unchanged.
     ],
 }
 TIMED = ["52.embed", "53.app"]  # measures of time: alone, on main

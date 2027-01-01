@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::admin_api::{
-    admin_target_name, json_body, name_or_400, name_or_404, precondition, tagged,
+    admin_target_name, json_body, name_or_404, precondition, segment_or_400, tagged,
 };
 use crate::api::{ApiError, Code};
 use crate::app_api::{body_error, no_query};
@@ -139,7 +139,7 @@ pub(crate) async fn put(
     actor: String,
 ) -> Result<Response, ApiError> {
     let target = name_or_404(raw, admin_target_name, "target")?;
-    let name = name_or_400(raw_template, valid_secret_name, NAME_RULE)?;
+    let name = segment_or_400(raw_template, "template", valid_secret_name, NAME_RULE)?;
     no_query(uri, "admin_field_template_put")?;
     let approval = template_write(json_body(headers, body).await?)?;
     let precondition = precondition(headers, true)?;

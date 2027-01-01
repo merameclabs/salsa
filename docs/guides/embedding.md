@@ -97,7 +97,8 @@ those in your project: `npm install PATH/target/packages/salsa-*.tgz`
 ### 3. The page
 
 `index.html` loads the elements and gives the terminal a `tickets` function that asks its own
-backend. Put `<salsa-desktop>` in its place for a VNC or RDP target:
+backend. Put `<salsa-desktop>` in its place for a VNC target, and `<salsa-desktop protocol="rdp">`
+for an RDP one:
 
 <!-- snippet: web/examples/minimal/index.html -->
 ```html
@@ -298,7 +299,9 @@ def targets_list(self, q: str | None = None) -> tuple[int, object]:
 ```
 
 The page draws them in its own list, and opens one in the element of its kind: an ssh target in
-`<salsa-terminal>`, a vnc or rdp one in `<salsa-desktop>`:
+`<salsa-terminal>`, a vnc or rdp one in `<salsa-desktop>`, which is told which of the two it is
+(`protocol`: an rdp desktop opens at the element's size, with its sound and the person's keyboard
+layout):
 
 <!-- snippet: web/examples/plain/host.js -->
 ```js
@@ -309,6 +312,7 @@ function openTarget(target) {
     element.close();
   }
   element.target = target.name;
+  if (kind === 'desktop') element.protocol = target.kind === 'rdp' ? 'rdp' : 'vnc';
   byId(`host-${kind}-target`).textContent = target.name;
   element.connect();
   element.focus();
@@ -907,6 +911,8 @@ The panel does more when the host gives it what each needs:
 | `link` | a link that watches the run's session |
 | `moment` | each step's time, with a link to that moment |
 | `source.skills` (the backend's `skill_list`) | a choice of the person's skills over the task box, with the chosen one's inputs; `start` then gets `skill` and `inputs`, `run_create`'s |
+| `source.askAgain` (`run_ask_again`) | Ask again, on an action nobody confirmed in time |
+| `source.transcribe` (`speech_transcribe`), while the providers' list says `speech` | a microphone beside the task and the message box |
 
 Its `salsa-events` event says each read's new events, and its `watch` what a person watches of the
 run now: the session to `join()` in a `<salsa-desktop>`, as [Watching the run](#watching-the-run)
@@ -978,6 +984,7 @@ useEffect(() => {
   const element = ref.current;
   if (!['idle', 'closed', 'error'].includes(element.status.status)) element.close();
   element.target = opened.name;
+  if (kind === 'desktop') element.protocol = opened.protocol;
   element.connect();
   element.focus();
 }, [opened]);
@@ -1281,7 +1288,7 @@ tables on a raised surface, fields on a sunken one, and light lines between rows
 | `--salsa-color-accent-text` | lists, agent | `#ffffff` | a primary button's text |
 | `--salsa-color-accent-subtle` | agent | `#fbe9e0` | behind the person's own words in the agent's conversation |
 | `--salsa-color-danger` | lists, agent | `#b91c1c` | an error's border and words; Stop; a failed run's state and a failed step |
-| `--salsa-color-danger-text` | agent | `#ffffff` | Stop's words, on `--salsa-color-danger` |
+| `--salsa-color-danger-text` | no element | `#ffffff` | text on `--salsa-color-danger`, as Salsa's app has on its own danger buttons: it is among `TOKENS`, and the elements' Stop is in `--salsa-color-danger` itself |
 | `--salsa-color-danger-subtle` | agent | `#fde8e8` | behind a failed run's state |
 | `--salsa-color-success` | recordings | `#126b34` | a complete recording's state. A finished run's has the neutral colours: Done is what its agent says, which Salsa doesn't check |
 | `--salsa-color-success-subtle` | recordings | `#dff5e6` | behind it |

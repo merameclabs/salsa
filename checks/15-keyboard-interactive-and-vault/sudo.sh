@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Gate 15: sudo secrets from the vault, black-box, with gate 07's fake sudo.
-# - [secrets] is refused in both modes, naming `salsa secret set`.
+# - [secrets] is refused in both modes: it is no table of the config.
 # - In --dev, `salsa exec --sudo --sudo-secret-ref` answers with the vault's value, and the keys
 #   process logs `secrets released` for the target.
 # - In one session, a replaced value answers the next job; a secret set after the session opened
@@ -12,16 +12,16 @@ source "$REPO_ROOT/checks/15-keyboard-interactive-and-vault/lib.sh"
 trap cleanup14 EXIT
 FAKE=$REPO_ROOT/checks/07-files-and-sudo/fake-sudo.sh
 
-# [secrets] is gone, in both modes.
+# [secrets] is refused, in both modes.
 printf '[secrets]\ndev_file = "s.toml"\n' >"$W/secrets.toml"
 refused_config() { # NAME ARGS...
   local name=$1 rc=0 s
   shift
-  s=$(mktemp -d "${GATE_TMP:-/tmp}/phase15-state.XXXXXX")
+  s=$(mktemp -d "${GATE_TMP:-/tmp}/gate15-state.XXXXXX")
   timeout 15 "$SALSA_BIN" serve "$@" --state-dir "$s" --web-root "$REPO_ROOT/web/dist" \
     >"$W/$name.out" 2>"$W/$name.err" </dev/null || rc=$?
   [[ $rc != 0 && $rc != 124 ]] || fail "$name: salsa serve exited $rc with [secrets]; want a config error"
-  grep -qF 'salsa secret set' "$W/$name.err" || fail "$name: the error doesn't name salsa secret set: $(tail -c 400 "$W/$name.err")"
+  grep -qF 'unknown field `secrets`' "$W/$name.err" || fail "$name: the error doesn't refuse [secrets] as unknown: $(tail -c 400 "$W/$name.err")"
 }
 refused_config dev-secrets --dev --listen 127.0.0.1:0 --config "$W/secrets.toml"
 fake_oidc "$W/login-secrets.toml" "$(printf '[secrets]\ndev_file = "s.toml"')"

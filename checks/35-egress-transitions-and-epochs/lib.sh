@@ -10,8 +10,9 @@
 #                                fields are those of the moment the request reaches it, even when
 #                                the answer waits a second for a stopped salsa frame
 #   stats_wait                   waits for every stats_later, and fails if one did
-#   typed NAME FILE TEXT         points at testenv NAME's xterm, types `echo TEXT > FILE` and Enter,
-#                                and is true once FILE in the testenv's directory holds TEXT (5 s)
+#   typed NAME FILE TEXT SECONDS is true once FILE in testenv NAME's directory holds TEXT, within
+#                                SECONDS: the session's probe typed `echo TEXT > FILE` (--type,
+#                                at --type-at-ms), and the testenv's shell wrote it
 #   epochs_json FILE             a stats file's .video.epochs and the adapter's epoch counts, for a
 #                                failure's message
 #   ready TARGET WANT [ARGS...]  `salsa rdp probe TARGET --epoch --seconds 2 ARGS`, which stores the
@@ -33,12 +34,11 @@ stats_wait() {
   STATS_BG=()
 }
 
-typed() { # NAME FILE TEXT
+# The keys are the session's own: its probe types `echo TEXT > FILE` (--type, at --type-at-ms),
+# and the testenv's shell wrote the file.
+typed() { # NAME FILE TEXT SECONDS
   local dir_var="${1}_DIR"
-  x11 "$1" xdotool mousemove 100 100
-  x11 "$1" xdotool type --delay 20 "echo $3 > $2"
-  x11 "$1" xdotool key Return
-  wait_for 5 grep -qx -- "$3" "${!dir_var}/$2"
+  wait_for "$4" grep -qx -- "$3" "${!dir_var}/$2"
 }
 
 epochs_json() { # FILE

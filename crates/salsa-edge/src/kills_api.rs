@@ -111,16 +111,22 @@ async fn agent(
     raw: &str,
     killed_ok: bool,
 ) -> Result<(String, Option<String>), ApiError> {
+    // The id as decoded, when it is one and short enough to name.
+    let decoded = percent_decode(raw);
     let missing = || {
         ApiError::new(
             Code::NotFound,
             format!(
                 "no agent {}",
-                raw.get(..app_api::MAX_NAME).unwrap_or("of that id")
+                decoded
+                    .as_deref()
+                    .filter(|id| id.len() <= app_api::MAX_NAME)
+                    .unwrap_or("of that id")
             ),
         )
     };
-    let id = percent_decode(raw)
+    let id = decoded
+        .clone()
         .filter(|id| agent_form(id).is_some())
         .ok_or_else(missing)?;
     if killed_ok && state.kills.in_force(&id).is_some() {

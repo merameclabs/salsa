@@ -74,7 +74,7 @@ for id in "$ZERO" abc; do
   lines unknown "$id" "first=0&count=10"
   refused unknown 404 not_found
 done
-ar_open agent phase18-hist
+ar_open agent gate18-hist
 lines agent "$ASID" "first=0&count=10"
 refused agent 409 history_unavailable "agent session"
 term_run h2 '{"wait_prompt": true}' "$(ty "seq 1 50; printf 'Y-%s\n' DONE")" "$(waitfor Y-DONE)" "$(ty exit)" \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Gate 14: no static key is left.
-# - private_key_file in --dev's config is refused, naming `salsa ca show`; `salsa target add --key`
+# - private_key_file in --dev's config is refused as an unknown key; `salsa target add --key`
 #   is a usage error.
 # - `salsa target list --json`'s exact shape, with principal and host_ca (and the later fields), and
 #   its PRINCIPAL column (and TAGS).
@@ -24,8 +24,7 @@ PIN="SHA256:R5rP/6FhSz8C0UPf7ZfNM2/KxLPVSQBgzSlJvvO4kIg"
 printf '[[target]]\nname = "old"\nkind = "ssh"\nhost = "127.0.0.1"\nport = 22\nuser = "u"\nprivate_key_file = "/k"\nhost_key_sha256 = "%s"\n' \
   "$PIN" >"$W/old.toml"
 serve_rc old --dev --listen 127.0.0.1:0 --config "$W/old.toml"
-want_err old 1 private_key_file
-grep -qF 'salsa ca show' "$W/old.err" || fail "the private_key_file error doesn't point at salsa ca show: $(cat "$W/old.err")"
+want_err old 1 'unknown field `private_key_file`'
 STATE=$W/cli
 tcli key target add a --host 10.9.8.7 --port 22 --user alice --key /k --host-key "$PIN"
 want_rc key 2

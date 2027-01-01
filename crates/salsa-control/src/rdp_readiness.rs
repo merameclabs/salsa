@@ -1,8 +1,7 @@
 //! What `salsa rdp probe`, or a test of the target's connection from the app
 //! (`admin_target_test`, a Video probe), learnt of an rdp target's host: its
 //! stored readiness data, from which the edge picks a person's session's GFX profile and whether
-//! it may force an `Epoch` (PLAN §5.2; `design/display-and-media.md` §2.2 and §7.3). Before,
-//! `[rdp] profile` and `[rdp] epochs` chose for the whole server.
+//! it may force an `Epoch` (PLAN §5.2; `design/display-and-media.md` §2.2 and §7.3).
 //!
 //! - **One row a target, for the address it probed.** A probe adds what it saw to what earlier
 //!   probes of the same host and port saw: a Video probe says whether the host allows AVC and
@@ -10,7 +9,7 @@
 //!   in-channel. A probe of another address (the target was edited) starts the row again, and
 //!   the edge ignores a row whose address isn't the target's.
 //! - **What no probe asked is `None`,** and counts as no: a target never probed gets the Text
-//!   profile and no forced `Epoch`, as a server without `[rdp]` did.
+//!   profile and no forced `Epoch`.
 //! - **Whether the host draws without the graphics pipeline** (xrdp hosts; Legacy RDP hosts) is
 //!   kept apart, in `rdp_legacy`: a probe learns it, and so does a lean session's open that met
 //!   such a host. A lean target whose host is legacy opens full, since only `salsa frame` draws
@@ -125,7 +124,8 @@ impl Readiness {
 
     /// Whether a re-advertise asked as this profile resets in-channel: the hub may force an
     /// `Epoch` in a session of that profile (`"in-channel"`).
-    pub fn resets(&self, video: bool) -> bool {
+    #[cfg(test)]
+    fn resets(&self, video: bool) -> bool {
         self.reset(video) == Some(true)
     }
 

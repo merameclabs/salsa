@@ -11,8 +11,8 @@
 //!   space, the key names, the text and the total wait. An act that fails any check runs nothing.
 //!   What passes becomes a [`Plan`]: the inputs in screen pixels, the waits, its policy class and
 //!   its summary.
-//! - **Running** ([`Desk::act`]): one act at a time per session, in arrival order, whatever its
-//!   lane, in a task of its own. What the act holds (keys from `key_down`, buttons from `down`)
+//! - **Running** ([`Desk::act_with`]): one act at a time per session, in arrival order, whatever
+//!   its lane, in a task of its own. What the act holds (keys from `key_down`, buttons from `down`)
 //!   is released in reverse order at its end, and when it ends early: its client went (the call
 //!   was dropped), a kill, a close or shutdown. Nothing is held between acts.
 //! - **The screen it returns** waits for the screen to settle first
@@ -2332,6 +2332,43 @@ struct Here {
     unwritten: bool,
 }
 
+/// A typing's blank while the store writes it ([`Desk::unread_blank`]). Dropped before the write
+/// was awaited to its end, its call was dropped and nothing will be typed: once written, the
+/// blank is taken out again, and the field's earlier blanks are as they were.
+struct Unread {
+    blanks: Blanks,
+    typing: u64,
+    /// The write, which gives the field's blanks as they were before it; none once it was
+    /// awaited.
+    write: Option<tokio::task::JoinHandle<Vec<Blank>>>,
+}
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        let (Some(write), Ok(runtime)) = (self.write.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let (blanks, typing) = (self.blanks.clone(), self.typing);
+        runtime.spawn(async move {
+            let Ok(earlier) = write.await else {
+                return;
+            };
+            blanks
+                .change(move |blanks| {
+                    blanks.retain(|b| b.typing != typing);
+                    for (at, was) in earlier.iter().enumerate() {
+                        match blanks.iter_mut().find(|b| b.typing == was.typing) {
+                            Some(b) => *b = was.clone(),
+                            None => blanks.insert(at.min(blanks.len()), was.clone()),
+                        }
+                    }
+                })
+                .await;
+        });
+    }
+}
+
 /// What [`DesktopBlanks`] keeps in the store.
 #[derive(Serialize, Deserialize)]
 struct KeptBlanks {
@@ -2845,17 +2882,36 @@ impl Desk {
             moved: (0, 0),
             inks: Vec::new(),
         };
-        self.blanks
-            .change(move |blanks| {
-                for b in blanks.iter_mut().filter(|b| b.field == field) {
-                    // The field's earlier value's echo, wherever it is, stays blanked: no longer
-                    // as its field.
-                    b.pinned = false;
-                }
-                blanks.retain(|b| b.pinned || !b.inks.is_empty());
-                blanks.push(blank.clone());
-            })
-            .await;
+        // Written by a task of its own, which a dropped call doesn't stop part-way: [`Unread`]
+        // takes the blank out again then, as nothing was typed.
+        let blanks = self.blanks.clone();
+        let mut unread = Unread {
+            blanks: self.blanks.clone(),
+            typing,
+            write: Some(tokio::spawn(async move {
+                blanks
+                    .change(move |blanks| {
+                        let earlier: Vec<Blank> = blanks
+                            .iter()
+                            .filter(|b| b.field == field)
+                            .cloned()
+                            .collect();
+                        for b in blanks.iter_mut().filter(|b| b.field == field) {
+                            // The field's earlier value's echo, wherever it is, stays blanked:
+                            // no longer as its field.
+                            b.pinned = false;
+                        }
+                        blanks.retain(|b| b.pinned || !b.inks.is_empty());
+                        blanks.push(blank.clone());
+                        earlier
+                    })
+                    .await
+            })),
+        };
+        if let Some(write) = unread.write.as_mut() {
+            let _ = write.await;
+        }
+        unread.write = None;
         {
             // As the players have it: one more than MAX_BLANKS ends the oldest.
             let mut greyed = lock(&self.greyed);
@@ -2875,6 +2931,12 @@ impl Desk {
     #[cfg(test)]
     pub(crate) fn blanks(&self) -> Vec<Blank> {
         lock(&self.blanks.here).list.clone()
+    }
+
+    /// The fields blanked, as the store has them now: the tests'.
+    #[cfg(test)]
+    pub(crate) async fn blanks_read(&self) -> Vec<Blank> {
+        self.blanks.read().await
     }
 
     /// The refusal of an act while the recording has frozen input.
@@ -3311,7 +3373,7 @@ impl Desk {
         let image = image_of(screen, self.profile);
         let cursor = s
             .pointer
-            .filter(|_| o.width > 0 && o.height > 0)
+            .filter(|_| pictured)
             .map(|p| screen_to_image(p, image, screen));
         let sha256 = o
             .image
@@ -3379,7 +3441,7 @@ impl Desk {
             .await
     }
 
-    /// [`Desk::act`], checked against `base` at its turn when given (an
+    /// [`Desk::act`], checked against `sight`'s base at its turn when given (an
     /// MCP lane's), calling `started` once its turn has come and it isn't stale, just before its
     /// inputs may go: from then on the act may have acted, even if the call goes away or its
     /// screen fails. A stale act fails with `stale_observation` having sent nothing. With
@@ -4048,7 +4110,7 @@ impl Desk {
             let mut composed = self.composed();
             crate::settle::drain(&self.screen, &mut composed, &moving, turn).await;
             // The hashes alone: no image fits in no bytes. No answer is no reason to stop: the
-            // press goes, as it did.
+            // press goes.
             let request = ObserveRequest {
                 id: 0,
                 region: Some(Rect {

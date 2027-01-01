@@ -37,7 +37,9 @@ ready dev-rdp-r 'epoch as text: reset in-channel'
 BACK='["passthrough", "v", "passthrough"]'
 
 # --- R: away and back, then a drop ------------------------------------------------------------------------
-pt_hold A dev-rdp-r 10000 --away-at-ms 1000 --show-at-ms 3000 --drop-at-ms 6000
+# The probe types at 10 s, through the session: after the return, and after the drop's resume.
+pt_hold A dev-rdp-r 12000 --away-at-ms 1000 --show-at-ms 3000 --drop-at-ms 6000 \
+  --scancodes --type 'echo typed-after-the-return > a.txt' --type-at-ms 10000
 away() { stats_at a0 "$A_SID" && jq_at "$W/a0.json" '.video.primary.lapsed == true and .video.epochs.forced == 0'; }
 wait_for 4 away || fail "R, away: the primary didn't lapse: $(epochs_json "$W/a0.json")"
 returned() {
@@ -49,7 +51,7 @@ returned() {
 wait_for 7 returned || fail "R, back: no return to passthrough at a forced Epoch: $(epochs_json "$W/a1.json")"
 resumed() { stats_at a2 "$A_SID" && jq_at "$W/a2.json" '.video.primary.resumes == 1 and .video.primary.attached == true'; }
 wait_for 6 resumed || fail "R, the drop after the return didn't resume over passthrough: $(epochs_json "$W/a2.json")"
-typed R a.txt typed-after-the-return || fail "R: typing after the return didn't reach the shell"
+typed R a.txt typed-after-the-return 9 || fail "R: typing after the return didn't reach the shell"
 probe_done A 30 || fail "probe A didn't end"
 jq_at "$W/A.json" ".error == null and .egresses == $BACK and .epochs == 3 and .closed == \"client_closed\"
     and .resumed.egress == \"passthrough\" and (.resumed.display_seq | type == \"number\")" ||
@@ -89,7 +91,8 @@ probe_done V 30 || fail "probe V didn't end"
 jq_at "$W/V.json" '.error == null and .egresses == ["v"]' || fail "V: $(head -c 1000 "$W/V.json")"
 
 # --- S, never probed: nothing to ask it for an Epoch, so the primary stays on V ----------------------------
-pt_hold N dev-rdp-s 10000 --away-at-ms 1000 --show-at-ms 3000
+pt_hold N dev-rdp-s 10000 --away-at-ms 1000 --show-at-ms 3000 \
+  --scancodes --type 'echo typed-on-a-stock-host > n.txt' --type-at-ms 8000
 away() { stats_at n0 "$N_SID" && jq_at "$W/n0.json" '.video.primary.lapsed == true'; }
 wait_for 4 away || fail "S, away: the primary didn't lapse: $(epochs_json "$W/n0.json")"
 # Shown at 3 s: R's forced Epoch came within about 2 s of that.
@@ -99,14 +102,16 @@ jq_at "$W/n1.json" '.video.epochs.mode == "off" and .video.epochs.capable == nul
     and .video.epochs.returning == true and .video.primary == null and .gfx.readvertises == 0
     and .gfx.reconnects == 0' ||
   fail "S, never probed: it was asked for an Epoch, or the primary didn't stay on V: $(epochs_json "$W/n1.json")"
-typed S n.txt typed-on-a-stock-host || fail "S: typing over V didn't reach the shell"
+typed S n.txt typed-on-a-stock-host 6 || fail "S: typing over V didn't reach the shell"
 probe_done N 30 || fail "probe N didn't end"
 jq_at "$W/N.json" '.error == null and .egresses == ["passthrough", "v"] and .keyframes >= 1' ||
   fail "N: $(head -c 1000 "$W/N.json")"
 
 # --- S, probed: no in-channel reset, so a forced Epoch reconnects by ARC ----------------------------------
 ready dev-rdp-s 'epoch as text: no in-channel reset'
-pt_hold T dev-rdp-s 10000 --away-at-ms 1000 --show-at-ms 3000
+# The probe types at 11 s: the reconnect is over by 8 s (the wait below fails otherwise).
+pt_hold T dev-rdp-s 13000 --away-at-ms 1000 --show-at-ms 3000 \
+  --scancodes --type 'echo typed-after-a-reconnect > t.txt' --type-at-ms 11000
 away() { stats_at t0 "$T_SID" && jq_at "$W/t0.json" '.video.primary.lapsed == true and .video.epochs.forced == 0'; }
 wait_for 4 away || fail "S probed, away: the primary didn't lapse: $(epochs_json "$W/t0.json")"
 reconnected() {
@@ -117,7 +122,7 @@ reconnected() {
       and .gfx.reconnects == 1 and .gfx.readvertises == 0'
 }
 wait_for 7 reconnected || fail "S probed, back: no return to passthrough at an ARC reconnect: $(epochs_json "$W/t1.json")"
-typed S t.txt typed-after-a-reconnect || fail "S: typing after the reconnect didn't reach the shell"
+typed S t.txt typed-after-a-reconnect 9 || fail "S: typing after the reconnect didn't reach the shell"
 probe_done T 30 || fail "probe T didn't end"
 jq_at "$W/T.json" ".error == null and .egresses == $BACK" || fail "T: $(head -c 1000 "$W/T.json")"
 wait_for 5 adapters_are 0 || fail "an adapter is left after the probes closed"

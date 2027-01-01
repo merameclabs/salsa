@@ -100,8 +100,9 @@ impl Store {
     }
 
     /// `principal`'s sessions and opens in progress on the nodes other than this connection's
-    /// that are up.
-    pub fn agent_sessions_on_others(&self, principal: &str) -> Result<u32> {
+    /// that are up: what [`Self::claim_agent_session`] counts, for its tests.
+    #[cfg(test)]
+    pub(crate) fn agent_sessions_on_others(&self, principal: &str) -> Result<u32> {
         let me = self.node.clone().unwrap_or_default();
         Self::agent_sessions_elsewhere(&self.conn, principal, self.up_since()?, &me)
     }

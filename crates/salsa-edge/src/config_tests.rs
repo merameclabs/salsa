@@ -7,8 +7,8 @@ const TARGET: &str = "[[target]]\nname = \"dev-ssh\"\nkind = \"ssh\"\nhost = \"1
 
 /// Per target: forced `Epoch`s are off for a target
 /// no probe found resetting, and in-channel for one whose probe did, asked as the session's
-/// profile (`hub::rdp_profile`); `[rdp] epochs`, the whole server's switch, is refused with
-/// where it went, whatever its value, and an unknown `[rdp]` key still names the keys.
+/// profile (`hub::rdp_profile`); `[rdp]` has no `epochs` (refused, whatever its value), and an
+/// unknown `[rdp]` key names the keys.
 #[test]
 fn rdp_epochs_is_off_by_default_and_takes_in_channel() {
     use crate::epochs::RdpEpochs;
@@ -31,12 +31,7 @@ fn rdp_epochs_is_off_by_default_and_takes_in_channel() {
                 "{:#}",
                 parse(&format!("[rdp]\nepochs = {value}")).unwrap_err()
             );
-            assert_eq!(
-                e,
-                "[rdp] epochs was removed: the hub forces an Epoch in a target's sessions \
-                 when salsa rdp probe --epoch found that its host resets in-channel",
-                "{mode:?}"
-            );
+            assert!(e.contains("unknown field `epochs`"), "{mode:?}: {e}");
         }
         let e = format!("{:#}", parse("[rdp]\nepoch = \"off\"").unwrap_err());
         assert!(

@@ -1,7 +1,10 @@
-//! The target inventory: today's config targets, plus roles, in the store.
+//! The target inventory: the targets and their roles, in the store.
 //!
-//! - `salsa target` adds, replaces and removes targets (`source = 'cli'`).
+//! - `salsa target` adds, replaces and removes targets (`source = 'cli'`), and so does the admin
+//!   API (`source = 'api'`).
 //! - In `--dev`, the edge provisions the config's `[[target]]` tables (`source = 'config'`).
+//! - An agent registers its sandbox targets (`source = 'agent'`), and a sign-in by Guacamole's
+//!   encrypted JSON brings its connections (`source = 'guacamole_json'`).
 //! - The edge reads it for every request, and the dialer for every `Dial`.
 //!
 //! A target's terminal policy lives in its row: there is no inventory-wide default. Its host trust
@@ -21,12 +24,12 @@
 //! `host_ca` `''`, and `password_ref` the vault secret for its password. Its other SSH columns
 //! hold their defaults, unused.
 //!
-//! An ssh or vnc target may be reached over WebSocket ([`WebSocket`], schema 13's
+//! An ssh or vnc target may be reached over WebSocket ([`WebSocket`], the
 //! `ws_*` columns): its `host` and `port` are its URL's, which the dialer dials as any target's.
 //! An agent's sandbox target ([`Sandbox`], `source = 'agent'`) has an `owner` and an `expires_at`;
 //! every other row has `''` and 0.
 //!
-//! An rdp target also has a login ([`RdpLogin`], schema 12's seven `rdp_*`
+//! An rdp target also has a login ([`RdpLogin`], the seven `rdp_*`
 //! columns): Kerberos unless it opts in to NTLM, the vault's credentials or the person's who opens
 //! it, and Restricted Admin or delegation. A prompt target's `user` and `password_ref` are `''`.
 //! An ssh or vnc row holds the defaults, unused.
@@ -157,7 +160,8 @@ impl TargetQuery<'_> {
     }
 }
 
-/// One target. Only `name`, `kind` and `host` are ever shown to the browser ([`UsableTarget`]).
+/// One target. Whoever may use it is shown only what [`UsableTarget`] holds; an admin reads all
+/// of it ([`crate::settings::document`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub name: String,
@@ -210,8 +214,8 @@ pub struct Target {
     pub rdp_audio: RdpAudio,
 }
 
-/// An rdp target's class (for the whole server before):
-/// kept in the store's `target_rdp_class`, whose row a target has only when it is `Lean`.
+/// An rdp target's class: kept in the store's `target_rdp_class`, whose row a target has only
+/// when it is `Lean`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RdpClass {
     /// Every session runs `salsa frame` and `salsa encode`. The default.
@@ -540,15 +544,6 @@ impl TargetKind {
             Self::Ssh => "ssh",
             Self::Vnc => "vnc",
             Self::Rdp => "rdp",
-        }
-    }
-
-    /// The kind with its article, for messages: "an ssh", "a vnc", "an rdp".
-    pub fn with_article(self) -> &'static str {
-        match self {
-            Self::Ssh => "an ssh",
-            Self::Vnc => "a vnc",
-            Self::Rdp => "an rdp",
         }
     }
 
@@ -1835,7 +1830,7 @@ pub(crate) fn usable_condition(principal: &Principal) -> (String, Vec<Value>) {
 }
 
 /// The statement of the page `query` asks for of the targets `principal` may use, in
-/// [`USABLE_COLUMNS`], and its parameters.
+/// [`usable_columns`]' columns, and its parameters.
 pub(crate) fn usable_page_sql(
     principal: &Principal,
     query: &TargetQuery<'_>,
@@ -2758,8 +2753,9 @@ impl Store {
     }
 
     /// Removes the target `name`, unbinding no vault secret: false if there is no target named
-    /// `name`. For a store with no vault beside it (tests); `salsa target remove` and the admin
+    /// `name`. For a test's store, with no vault beside it; `salsa target remove` and the admin
     /// API call [`Store::remove_target_with`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remove_target(&mut self, name: &str) -> Result<bool> {
         Ok(self
             .remove_target_with(name, || Ok(Unbound::default()))?
@@ -3272,7 +3268,7 @@ impl Store {
     }
 
     /// The host and port of the target `name`, with its owner and expiry if it is a sandbox
-    /// target: the dialer's one read.
+    /// target: what the dialer reads for every `Dial`.
     pub fn target_address(&self, name: &str) -> Result<Option<Address>> {
         let row: Option<(String, i64, String, i64, bool)> = self
             .conn

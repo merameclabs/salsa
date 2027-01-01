@@ -68,6 +68,7 @@ targets.addEventListener('salsa-open', ({ detail: { target } }) => {
   other.hidden = true;
   shown.hidden = false;
   shown.target = target.name;
+  if (shown === desktop) desktop.protocol = target.kind === 'rdp' ? 'rdp' : 'vnc';
   shown.connect();
   shown.focus();
 });

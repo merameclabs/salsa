@@ -10,13 +10,15 @@
 //! - **Routes:** `GET` and `POST /sessions`, `DELETE /sessions/{handle}`,
 //!   `POST /sessions/{handle}/jobs` (`shell_run`), `POST /sessions/{handle}/jobs/{job}`
 //!   (`shell_write`), `POST /sessions/{handle}/fs/read` and `…/fs/write`,
-//!   `…/observe` and `…/act`, `…/wait` (`wait_event`'s lease form) and
-//!   `…/request-human` (`request_human`), and `GET /openapi.json`, the
+//!   `…/observe` and `…/act`, `…/wait` (`wait_event`'s lease form),
+//!   `…/request-human` (`request_human`) and `…/annotate`; `POST /targets` and
+//!   `DELETE /targets/{name}` (agents' sandbox targets); `POST /embed/tickets`, `/embed/playback`
+//!   and `/embed/files` and `GET /embed/events` ([`crate::embed`]); and `GET /openapi.json`, the
 //!   API's OpenAPI document ([`OPENAPI`]).
 //! - **Errors:** every non-2xx response of these operations, and an unknown path's, is
 //!   `{"error":{"code","message","retryable"}}`. The operations under the conventions
-//!   (`me`, `target_list`, `target_get`, `launch_create` and `ticket_redeem`) are
-//!   [`crate::app_api`]'s, found first, and answer problem details.
+//!   (`me`, `target_list`, `launch_create`, the admin's, the recordings' and the rest:
+//!   [`crate::app_api::Op`]) are [`crate::app_api`]'s, found first, and answer problem details.
 //! - Each request is validated completely before anything happens. The adapter does the jobs and
 //!   the file requests.
 //! - **Logs** never hold a token or a proof, `env` values, `chars`, secrets, file content or edit
@@ -262,7 +264,8 @@ pub(crate) enum Format {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limited {
     pub(crate) retry_after: u64,
-    /// `calls_per_minute`, `sessions` or `jobs`; or the frame budget's `desktops`.
+    /// `calls_per_minute`, `sessions`, `jobs` or `speech_per_minute`; the frame budget's
+    /// `desktops`; or `approvals`, an agent's pending confirmations.
     pub(crate) limit: &'static str,
 }
 
@@ -2603,10 +2606,14 @@ mod tests {
         }
     }
 
+    /// The file, beside an [`exec_adapter`]'s log, of when each `OpenExec` reached an adapter: a
+    /// line an open, the Unix time in nanoseconds.
+    const OPENS: &str = "opens.log";
+
     /// A stand-in exec adapter: it logs every datagram as [`recording_adapter`] does, answers
-    /// `OpenExec` with `Opened`, every job request with `RecordingBehind` ("held") and every file
-    /// request with `PermissionDenied` ("no"): at once, or after 3.5 s for a job request that
-    /// says `slow`.
+    /// `OpenExec` with `Opened` (noting when it came in [`OPENS`]), every job request with
+    /// `RecordingBehind` ("held") and every file request with `PermissionDenied` ("no"): at once,
+    /// or after 3.5 s for a job request that says `slow`.
     fn exec_adapter(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         let python = salsa_devkit::testenv::which("python3").expect("python3 is in the dev shell");
         let log = dir.join("received.log");
@@ -2615,7 +2622,7 @@ mod tests {
             &script,
             format!(
                 "#!{python} -I\n\
-                 import socket, threading\n\
+                 import socket, threading, time\n\
                  ipc = socket.socket(fileno=3)\n\
                  ipc.send(bytes([0, {version}]))\n\
                  def varint(b, i):\n\
@@ -2640,6 +2647,8 @@ mod tests {
                  \x20   if datagram == bytes([0, {version}]):\n\
                  \x20       continue\n\
                  \x20   if datagram[:2] == bytes([0, {open_exec}]):\n\
+                 \x20       with open({opens:?}, 'a') as f:\n\
+                 \x20           f.write(str(time.time_ns()) + '\\n')\n\
                  \x20       ipc.send(bytes([0, {opened}]))\n\
                  \x20   elif datagram[:2] == bytes([0, {job}]):\n\
                  \x20       wait = 3.5 if b'slow' in datagram else 0\n\
@@ -2655,6 +2664,7 @@ mod tests {
                 fs = salsa_ipc::tag::<ToAdapter>("Fs"),
                 fs_reply = salsa_ipc::tag::<FromAdapter>("Fs"),
                 log = log.display().to_string(),
+                opens = dir.join(OPENS).display().to_string(),
             ),
         )
         .unwrap();
@@ -3128,9 +3138,8 @@ mod tests {
                 .as_nanos()
         };
         let open = r#"{"target": "dev-ssh"}"#;
-        let sent = now();
+        let rest_sent = now();
         let (status, opened) = rest("/api/v1/sessions".into(), open, None).await;
-        let rest_open = (sent, now());
         assert_eq!(status, 201, "{opened}");
         let h = opened["handle"].as_str().unwrap().to_owned();
         let jobs = format!("/api/v1/sessions/{h}/jobs");
@@ -3169,7 +3178,7 @@ mod tests {
         stream.frame().await.unwrap().unwrap();
         drop(stream);
         // A named run: its open and a call on another of its lanes.
-        let sent = now();
+        let mcp_sent = now();
         let (_, response) = mcp_call(
             &app,
             &agent,
@@ -3180,7 +3189,6 @@ mod tests {
         )
         .await;
         let reply = response.into_body().collect().await.unwrap().to_bytes();
-        let mcp_open = (sent, now());
         let opened: Value = serde_json::from_slice(&reply).unwrap();
         let h2 = opened["result"]["structuredContent"]["handle"]
             .as_str()
@@ -3285,16 +3293,19 @@ mod tests {
             assert!(id.len() == 16 && ids.insert(id.to_owned()), "{span}");
         }
         // An open's span is the open's whole time, REST's and MCP's: it starts when the request
-        // arrives, nearer its sending than its answer, not once the session is open.
-        for (i, (sent, answered)) in [(0, rest_open), (5, mcp_open)] {
+        // arrives, before the adapter is asked to open, not once the session is open.
+        let opens = std::fs::read_to_string(dir.path().join(OPENS)).unwrap();
+        let opens: Vec<u128> = opens.lines().map(|at| at.parse().unwrap()).collect();
+        assert_eq!(opens.len(), 2, "an adapter a session");
+        for (i, sent, asked) in [(0, rest_sent, opens[0]), (5, mcp_sent, opens[1])] {
             let start: u128 = spans[i]["startTimeUnixNano"]
                 .as_str()
                 .unwrap()
                 .parse()
                 .unwrap();
             assert!(
-                sent <= start && start - sent < (answered - sent) / 2,
-                "sent {sent}, answered {answered}: {}",
+                sent <= start && start <= asked,
+                "sent {sent}, the adapter asked to open at {asked}: {}",
                 spans[i]
             );
         }
@@ -4084,8 +4095,7 @@ mod tests {
         // the invitations' three on two, and a grant to an email on one. Home's
         // recent targets, one on one. Skills, four on two. A
         // skill's draft from a demonstration, one on one. A
-        // person's browsers' push subscriptions, three on two. A person's
-        // Microsoft Teams link, three on two. A person's links in chats,
+        // person's browsers' push subscriptions, three on two. A person's links in chats,
         // three on two. A client target's enrolment code,
         // one on one. The events stream an embedder follows,
         // one on one. A person's own terminal session's files,
@@ -4110,7 +4120,7 @@ mod tests {
         // A skill's earlier versions, one on one.
         // What a service principal still needs for a target, one on one.
         // A run's action that nobody confirmed in time, asked for again, one on one.
-        assert_eq!(paths.len(), 127, "{:?}", paths.keys());
+        assert_eq!(paths.len(), 125, "{:?}", paths.keys());
         let mut documented = 0;
         for (template, item) in paths {
             let path = format!(
@@ -4159,7 +4169,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(documented, 162, "the hundred and sixty-two operations");
+        assert_eq!(documented, 159, "the hundred and fifty-nine operations");
         // The document itself, byte for byte, as JSON.
         let response = send(&app, "GET", "/api/v1/openapi.json", Auth::Agent(&agent), "").await;
         assert_eq!(response.status(), StatusCode::OK);

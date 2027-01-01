@@ -434,8 +434,8 @@ const refusal = (id: string, of = id) => h('span', { className: 'field-error', i
 
 /**
  * `<salsa-agent>`: an agent on `target`, through `source`. Attributes: `target`, and `run` (the run
- * followed: set it to follow a run already going). Properties: `source`, `messages`, `link` and
- * `takeOver`. Focusing the element focuses its task, or its heading when a run is there.
+ * followed: set it to follow a run already going). Properties: `source`, `messages`, `link`,
+ * `takeOver` and `moment`. Focusing the element focuses its task, or its heading when a run is there.
  *
  * Its parts (`::part()`): `head`, and in it `heading`, `state` (the pill that says the run's state
  * in a word), `run` (its provider and target), `actions` (`wake`, `stop`, `again`) and the
@@ -1740,7 +1740,7 @@ summary:hover { background: var(--_sunken); }
       // Salsa's sentence for its code first, then the server's words; the code itself is on
       // `data-code`, not in the words.
       if (s.code !== '') li.dataset['code'] = s.code;
-      const why = s.text === '' ? [] : [' ', h('span', { className: 'why' }, s.text[0]!.toUpperCase() + s.text.slice(1))];
+      const why = s.text === '' ? [] : [' ', h('span', {}, s.text[0]!.toUpperCase() + s.text.slice(1))];
       words.push(' ', h('span', { className: 'text' }, m.failure(s.code), ...why));
     } else if (text !== '') {
       // The model's words, and a run's end (its summary, in the model's words), are its Markdown.

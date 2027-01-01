@@ -1,14 +1,14 @@
 // Host trust from the app: under an ssh target's host key pin and an rdp target's
-// certificate pin, "Fetch from the host" asks the server for what the host presents
+// certificate pin, Fetch the key (or the certificate) from the host asks the server for what the host presents
 // (`admin_host_fetch`, through the dialer and a sandboxed adapter, audited), shows it, and pins it
-// only when the admin chooses "Pin it": nothing is trusted on first use.
+// only when the admin chooses Pin this key (or certificate): nothing is trusted on first use.
 //
 // - The fetch is of the form's host and port as they are now. Changing either (or the kind)
 //   drops what was fetched, so a pin is never taken from another address. A fetch still in flight
 //   then is dropped too, as is any fetch a later one replaced: only the latest fetch of the form's
 //   address as it is now may answer.
 // - What the host presented: an SSH key's algorithm and fingerprint; a certificate's subject,
-//   issuer, validity and SHA-256. "Pin it" puts the fingerprint or SHA-256 in the field, and the
+//   issuer, validity and SHA-256. Pin puts the fingerprint or SHA-256 in the field, and the
 //   save checks it as any pin; a field that already holds it says so.
 // - A refusal says why in words, with the server's detail: the destination policy, or a host that
 //   didn't answer as an SSH (or RDP) server.

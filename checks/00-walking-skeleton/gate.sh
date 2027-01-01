@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Gate 00: walking skeleton and dev loop. Run with `just gate`.
-# This gate is also the global quality bar: it runs every Rust and web test, and the whole e2e
-# suite, for all gates.
+# This gate is also the global quality bar: it runs every Rust test and every web unit test, for
+# all gates. Its builds are setup steps, and each line's areas and needs are in
+# tools/checks/discover.py (GATE_00). The browser suite is the checks `e2e` and `e2e.changed`
+# (tools/checks/e2e.sh).
 # shellcheck source=../../tools/checks/gatelib.sh
 source "$REPO_ROOT/tools/checks/gatelib.sh"
 C="$GATE_DIR"
@@ -70,9 +72,7 @@ check web.unit.junit -- bash "$C/web-unit.sh"
 check web.unit -- bash "$C/require-web-tests.sh" --all
 check swp.vectors -- bash "$C/vectors.sh"
 
-built
 check serve.blackbox -- bash "$C/serve.sh"
-check e2e --timeout 1800 -- npm --prefix web run e2e -- --repeat-each=3 --retries=0 --forbid-only --workers=3
 check e2e.skeleton-test -- grep -q "connects and shows the negotiated protocol" web/tests/e2e/skeleton.spec.ts
 
 measure perf --timeout 300 -- bash "$C/perf.sh"

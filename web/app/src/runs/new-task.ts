@@ -1,5 +1,5 @@
-// Runs' New task, the page header's main action and its empty state's: the focus
-// to the first field of the form under the lists (runs/views.tsx's `app-runs-new`), which brings
+// Runs' New task, the page header's main action: the focus
+// to the first field of the form over the lists (runs/new-run.tsx's `app-runs-new`), which brings
 // it into view. A module of the entry's, so that the shell's header and the runs view's chunk share
 // it.
 

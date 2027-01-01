@@ -1,5 +1,5 @@
-// Hosted clients: every hosted MCP client, registered or CIMD, with how
-// many people allowed each (`admin_client_list`); Pre-register a client (the page header's action,
+// Apps: every hosted MCP client, registered or CIMD, with how
+// many people allowed each (`admin_client_list`); Pre-register an app (the page header's action,
 // which asks this view for its dialog: its client ID, name and redirect
 // URIs, `admin_client_put` with `If-None-Match: *`); Remove (a dialog, Cancel
 // focused: `admin_client_delete` by the tag the list read, every person's consent with it). Under
@@ -22,9 +22,10 @@ import { EmptyState } from '../ds/empty-state.tsx';
 import { plug, plus } from '../ds/icons.ts';
 import { Table } from '../ds/table.tsx';
 import { t } from '../messages/index.ts';
+import { NAME, splitOnce } from '../names.ts';
 import { loadText } from '../mine/model.ts';
 import { Unread } from '../views/states.tsx';
-import { CLIENT_ID, MAX_REDIRECT_URIS, grantRows, urisOf } from './admin-views.ts';
+import { MAX_REDIRECT_URIS, grantRows } from './admin-views.ts';
 import { AgentsNav } from './nav.tsx';
 import { RowActions, killState, part, timeOf, useRows } from './parts.tsx';
 
@@ -37,7 +38,7 @@ export function ClientsView() {
   });
   const [removing, setRemoving] = useState<AdminClient | null>(null);
   const [adding, setAdding] = useState(false);
-  // The page header's Pre-register a client.
+  // The page header's Pre-register an app.
   useAsked('client', () => setAdding(true));
 
   const grants = ready === null ? [] : grantRows(ready.clients);
@@ -165,7 +166,7 @@ export function ClientsView() {
   );
 }
 
-/** Pre-register a client: its client ID, name and redirect URIs; the client ID has the focus. */
+/** Pre-register an app: its client ID, name and redirect URIs; the client ID has the focus. */
 function AddDialog({ open, onClose, onAdded }: {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -176,9 +177,9 @@ function AddDialog({ open, onClose, onAdded }: {
   const save = () => {
     const { client, name, uris } = form.values;
     const id = client.trim();
-    const redirects = urisOf(uris);
+    const redirects = splitOnce(uris);
     const right = form.check({
-      ...(CLIENT_ID.test(id) ? {} : { client: t('clients.new.client-invalid') }),
+      ...(NAME.test(id) ? {} : { client: t('clients.new.client-invalid') }),
       ...(redirects.length === 0 || redirects.length > MAX_REDIRECT_URIS ? { uris: t('clients.new.uris-required') } : {}),
     });
     if (!right) return;

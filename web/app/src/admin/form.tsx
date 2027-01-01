@@ -178,24 +178,31 @@ export function FormDialog<K extends string>({ form, buttons = form.id, onSubmit
   );
 }
 
-/** What is made and shown once: read-only, with Copy, which says whether it copied. */
-export function Once({ id, label, value }: { readonly id: string; readonly label: string; readonly value: string }) {
+/** Puts `text` on the clipboard: whether it went. */
+export function copyText(text: string): Promise<boolean> {
+  return navigator.clipboard.writeText(text).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Copy, which takes `text` and says in its own words whether it copied. */
+export function CopyButton({ testId, text }: { readonly testId: string; readonly text: string }) {
   const [copied, setCopied] = useState<MessageKey>('form.once.copy');
+  return (
+    <Button testId={testId} onClick={() => void copyText(text).then((ok) => setCopied(ok ? 'form.once.copied' : 'form.once.copy-failed'))}>
+      {t(copied)}
+    </Button>
+  );
+}
+
+/** What is made and shown once: read-only, with Copy. */
+export function Once({ id, label, value }: { readonly id: string; readonly label: string; readonly value: string }) {
   return (
     <>
       <Field id={id} label={label} value={value} readOnly />
       <p>
-        <Button
-          testId={`${id}-copy`}
-          onClick={() => {
-            navigator.clipboard.writeText(value).then(
-              () => setCopied('form.once.copied'),
-              () => setCopied('form.once.copy-failed'),
-            );
-          }}
-        >
-          {t(copied)}
-        </Button>
+        <CopyButton testId={`${id}-copy`} text={value} />
       </p>
     </>
   );

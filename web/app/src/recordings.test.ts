@@ -5,7 +5,7 @@ process.env.TZ = 'Asia/Kolkata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { backwards, elsewhereNode, filterOf, filterQuery, firstView, isDay, length, listQuery, NO_FILTER, removedNode, runOf, taskLine, today } from './recordings.ts';
+import { backwards, elsewhereNode, filterOf, filterQuery, firstView, length, listQuery, NO_FILTER, removedNode, runOf, taskLine, today } from './recordings.ts';
 
 test("a recordings filter becomes the list's query, its days local midnights", () => {
   // Kolkata is UTC+05:30: its midnight is 18:30 UTC the day before.
@@ -29,8 +29,6 @@ test("a recordings filter becomes the list's query, its days local midnights", (
   // No filter, and what isn't one: an unknown kind, a day that isn't one.
   assert.deepEqual(listQuery(NO_FILTER), {});
   assert.deepEqual(listQuery({ ...NO_FILTER, kind: 'nope', from: '2026-02-30', to: 'today' }), {});
-  assert.equal(isDay('2026-02-28'), true);
-  assert.equal(isDay('2026-02-29'), false);
   // Empty values are no filter; the URL's query round-trips.
   assert.deepEqual(filterOf(new URLSearchParams('q=&kind=agent')), { ...NO_FILTER, kind: 'agent' });
   assert.equal(filterQuery(filter), 'q=alice&principal=u-1&target=dev-ssh&kind=terminal&from=2026-11-23&to=2026-11-24');

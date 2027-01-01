@@ -3,12 +3,12 @@
 // §6b, §7, §7a). The net worker owns it.
 //
 // A desktop session's main channel is 16: from its `Opened`, `Joined` or `Resumed`, the
-// client takes channels 1 (notices), 4 (the cursor), 16 (the display) and 17 (the gateway's H.264),
+// client takes channels 1 (notices), 4 (the cursor), 16 (the display) and 17 (the gateway's video),
 // each reassembled up to its limit, and sends the controller's `Pointer` and `KeySym` on
 // 1. Channel 6 is the desktop's clipboard: the controller's `Text` at a paste, and the
 // text copied on the target, which only the controller is sent. Its text is never logged. Display and video payloads go to the display worker untouched, between a `begin` at each
-// attachment and an `end` when it ends; this worker decodes no pixels. The page's egress (`v` or
-// `rects`) goes with a desktop's `Open`, and with every `Join` and `Resume`.
+// attachment and an `end` when it ends; this worker decodes no pixels. The page's egress
+// goes with a desktop's `Open`, and with every `Join` and `Resume`.
 //
 // It connects nowhere until it launches. Each attachment, an `Open`, a
 // `Join` or a resume, gets a ticket of its own from the host's `TicketSource`,
@@ -574,7 +574,11 @@ export class SwpConnection {
         issued = checkTicket(await early.issued);
       }
     } catch (e) {
-      if (launch === this.#launches) this.#launchFailed(pending, ticketFailure(e));
+      if (launch === this.#launches) {
+        // The request is over: the next `launchAhead` isn't held back by it.
+        this.#ticketAbort = null;
+        this.#launchFailed(pending, ticketFailure(e));
+      }
       return;
     }
     if (launch !== this.#launches) return;
@@ -1287,8 +1291,6 @@ export class SwpConnection {
   ack(seq: number): void {
     this.#sendTerminal({ type: 'Ack', seq });
   }
-
-
 
   /** Answers the session's prompt of `round`, one answer per prompt; the session is then
    * connecting again until the target answers. */

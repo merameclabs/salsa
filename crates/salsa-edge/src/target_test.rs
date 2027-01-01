@@ -649,13 +649,21 @@ async fn prompt_rdp(state: &AppState, target: &Target) -> Outcome {
         Ok(HostIdentity::SshKey { .. }) => {
             Outcome::before("internal", "the fetch answered with an SSH key")
         }
-        Err(e) => match e.code {
-            Code::TargetDenied => reach_failed(FailCode::TargetDenied.as_str(), e.message),
-            Code::TargetUnavailable => {
-                reach_failed(FailCode::TargetUnreachable.as_str(), e.message)
+        Err((code @ (FailCode::TargetDenied | FailCode::TargetUnreachable), message)) => {
+            reach_failed(code.as_str(), message)
+        }
+        // It answered, but not as an RDP server with NLA does: reached, and nothing checked.
+        Err((code @ (FailCode::TargetUnsupported | FailCode::TargetProtocol), message)) => {
+            Outcome {
+                reach: Step::Passed,
+                trust: Step::Untried,
+                sign_in: Step::Untried,
+                code: Some(code.as_str()),
+                why: None,
+                message,
             }
-            _ => Outcome::before("internal", e.message),
-        },
+        }
+        Err((_, message)) => Outcome::before("internal", message),
     }
 }
 

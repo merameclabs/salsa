@@ -206,17 +206,18 @@ pub(crate) async fn gate_act(
         }
         // One made for another decider (the policy changed since: approver role) isn't this
         // hold's.
+        // Nor is a pending grace hold, which the call that made it waits out: another lane's
+        // call with the same arguments, or this lane's at another step, holds its own.
         None => match state
             .approvals
             .find(&binding(ctx, asked))
             .filter(|a| a.approver == approver)
-        {
+            .filter(|a| {
+                !(a.status == Status::Pending && a.grace_ms.is_some() && decided.grace_ms.is_some())
+            }) {
             Some(a) if a.status == Status::Confirmed => run(ctx, asked, &decided, &a.id)?,
             Some(a) if a.status == Status::Declined => {
                 return Err(declined(ctx, asked, &decided, &a.id));
-            }
-            Some(a) if a.grace_ms.is_some() && decided.grace_ms.is_some() => {
-                grace(ctx, asked, &decided, a, act).await?
             }
             Some(a) => return Err(hold(ctx, asked, &decided, &a)),
             None => {
@@ -258,7 +259,7 @@ async fn make(
     // An agent at its cap gets no approval, and so no screen is taken for one.
     if act.is_some() && state.approvals.full(ctx.principal.id()) {
         policy::record(state, asked, decided, Outcome::Held, None);
-        return Err(full().into());
+        return Err(full(ctx).into());
     }
     // An act's screen, step and binding, before the approval is made: no approval if salsa frame
     // doesn't answer.
@@ -309,7 +310,7 @@ async fn make(
         }
         Err(approvals::NotMade::Full) => {
             policy::record(state, asked, decided, Outcome::Held, None);
-            Err(full().into())
+            Err(full(ctx).into())
         }
         Err(approvals::NotMade::Store) => {
             policy::record(state, asked, decided, Outcome::Held, None);
@@ -318,14 +319,20 @@ async fn make(
     }
 }
 
-/// The refusal of a hold whose agent already has [`approvals::MAX_PENDING_APPROVALS`] pending.
-fn full() -> ApiError {
-    ApiError::new(
-        Code::RateLimited,
+/// The refusal of a hold whose agent already has [`approvals::MAX_PENDING_APPROVALS`] pending:
+/// `rate_limited`, to be tried again when the first of them expires, if no one decides one sooner.
+fn full(ctx: &Ctx) -> ApiError {
+    let retry_after = ctx.state.approvals.frees_in_s(ctx.principal.id());
+    ApiError::limited(
         format!(
-            "{} actions of this agent already wait for confirmation",
+            "{} actions of this agent already wait for confirmation: wait for one to be decided \
+             (wait_event with its approval_id), or retry after {retry_after} s",
             approvals::MAX_PENDING_APPROVALS
         ),
+        crate::api::Limited {
+            retry_after,
+            limit: "approvals",
+        },
     )
 }
 

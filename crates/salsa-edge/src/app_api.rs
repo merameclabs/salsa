@@ -1,6 +1,7 @@
-//! The operations under the API's conventions: `me`,
-//! `target_list`, `target_get`, `launch_create` and `ticket_redeem`, with the `session` security
-//! scheme a browser's sign-in calls them by.
+//! The operations under the API's conventions ([`Op`]): `me`, `target_list`, `target_get`,
+//! `launch_create` and `ticket_redeem` here, and the admin's, the recordings', the runs' and the
+//! rest in their own modules, with the `session` security scheme a browser's sign-in calls them
+//! by.
 //!
 //! - **Errors** are RFC 9457 problem details ([`problem`]), `application/problem+json`, with the
 //!   envelope's `code` and `retryable`, and `errors` naming each parameter or member that broke its
@@ -14,11 +15,11 @@
 //!     cross-site), and in `--dev` is the dev user;
 //!   - with none, `ticket_redeem` (security `[]`) needs `Sec-Fetch-Site: same-origin` in login
 //!     mode: its code is the credential.
-//!   - `Authorization: Playback GRANT` is a playback grant's, which
-//!     `recording_records` and `recording_cast` alone take, for its recording; `Authorization:
+//!   - `Authorization: Playback GRANT` is a playback grant's, which `recording_records`,
+//!     `recording_checkpoint` and `recording_cast` alone take, for its recording; `Authorization:
 //!     Files GRANT` (embed-terminal-files) a file grant's, which `session_file_download` and
 //!     `session_file_upload` alone take, for its session. A request from an origin `[embed]`
-//!     lists (which `api::handle` lets through to those four) takes nothing else.
+//!     lists (which `api::handle` lets through to those five) takes nothing else.
 //!   - `Authorization: Guacamole SESSION` is a sign-in by
 //!     Guacamole's encrypted JSON, from the iframe page at `/guacamole/`, which holds its session
 //!     where a browser holds the cookie: `launch_create` alone takes it.
@@ -58,7 +59,7 @@ pub const MAX_CURSOR: usize = 512;
 /// The longest `q`, a target's name in a path, and a launch's or a redeem's values, in bytes.
 pub const MAX_NAME: usize = 128;
 
-/// One of the five operations, found by its method and path under `/api/v1`.
+/// One of the operations, found by its method and path under `/api/v1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Op {
     Me,
@@ -69,7 +70,7 @@ pub(crate) enum Op {
     TargetGet(String),
     LaunchCreate,
     TicketRedeem,
-    /// One of the admin's seven, under `/api/v1/admin/`.
+    /// One of the admin's, under `/api/v1/admin/`.
     Admin(crate::admin_api::AdminOp),
     /// The caller's preferences.
     PreferencesGet,
@@ -129,7 +130,7 @@ impl Op {
             return crate::push_api::PushOp::find(method, push).map(Self::Push);
         }
         if let Some(chat) = rest.strip_prefix("me/")
-            && (chat == "teams" || chat.starts_with("teams/") || chat.starts_with("chats/"))
+            && chat.starts_with("chats/")
         {
             return crate::chat_api::ChatOp::find(method, chat).map(Self::Chat);
         }
@@ -285,7 +286,7 @@ enum Caller {
     DevBrowser,
     /// No credentials at all: `ticket_redeem`, whose code is the credential.
     Code,
-    /// A playback grant: `recording_records` or `recording_cast` of
+    /// A playback grant: `recording_records`, `recording_checkpoint` or `recording_cast` of
     /// the grant's recording, as the principal that asked for it; or a file grant
     /// (embed-terminal-files): `session_file_download` or `session_file_upload` of its session.
     Grant(Principal),
@@ -311,7 +312,7 @@ impl Caller {
     }
 }
 
-/// One of the five operations, after `api::handle`'s `Origin` check: `cross` when the request
+/// One of the operations, after `api::handle`'s `Origin` check: `cross` when the request
 /// comes from an origin `[embed]` lists, which only a playback or a file grant may make.
 pub(crate) async fn handle(
     state: &AppState,
@@ -349,7 +350,7 @@ async fn authenticate(
     headers: &HeaderMap,
     cross: bool,
 ) -> Result<Caller, Box<Response>> {
-    // A playback grant reads its recording's records or cast, and
+    // A playback grant reads its recording's records, checkpoint or cast, and
     // nothing else; from an origin `[embed]` lists, it is the only credential taken.
     if let Some(secret) = crate::embed::playback::sent(headers) {
         let Some(id) = (match op {
@@ -465,7 +466,7 @@ async fn authenticate(
         }
         // `--dev`'s browser: a browser's request names its site, and one from another
         // site is refused as in login mode; a request without the header (a tool's) is the dev
-        // user, as before.
+        // user.
         let site = headers.get(crate::http::SEC_FETCH_SITE);
         if site.is_some() && !crate::http::site_allowed(rule, headers) {
             return Err(forbidden());
@@ -934,7 +935,7 @@ pub(crate) fn list_query(uri: &Uri, op: &str) -> Result<ListQuery, ApiError> {
         }
     }
     (query.limit, query.after) = match (get("group"), get("role")) {
-        // A folder's or a role's cursor belongs to it too; one of neither is as it was before.
+        // A folder's or a role's cursor belongs to it too; one of neither, to `q` and `kind` alone.
         (None, None) => paging(get, q, kind_text, &mut errors),
         (group, role) => paging_for(
             get,
@@ -1024,8 +1025,7 @@ impl ListQuery {
         }
     }
 
-    /// What a cursor of a folder's or a role's list belongs to: its filters, a folder's as they
-    /// were before roles were (a role's is a fifth).
+    /// What a cursor of a folder's or a role's list belongs to: its filters, a role's a fifth.
     fn filters(
         &self,
         q: Option<&str>,

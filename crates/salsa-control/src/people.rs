@@ -360,18 +360,9 @@ fn holders_sql((from, name): &(&str, &str), roles: usize) -> String {
     )
 }
 
-/// SQL `LIKE`'s escape of `q`, with `\`.
+/// A `LIKE` pattern for the text that holds `q`, escaped with `\`.
 pub(crate) fn like(q: &str) -> String {
-    let mut out = String::with_capacity(q.len() + 2);
-    out.push('%');
-    for c in q.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
+    format!("%{}%", crate::audit::like_escape(q))
 }
 
 impl Store {

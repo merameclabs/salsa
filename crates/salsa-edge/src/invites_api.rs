@@ -258,7 +258,9 @@ fn not_found(raw: &str) -> ApiError {
         Code::NotFound,
         format!(
             "no pending invitation {}",
-            raw.get(..app_api::MAX_NAME).unwrap_or("of that id")
+            Some(raw)
+                .filter(|id| id.len() <= app_api::MAX_NAME)
+                .unwrap_or("of that id")
         ),
     )
 }
