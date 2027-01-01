@@ -1,4 +1,4 @@
-//! `salsa keys`: the keys compartment's v0. It alone holds Salsa's SSH user
+//! `salsa keys`: the keys compartment. It alone holds Salsa's SSH user
 //! CA. The edge, the dialer, the supervisor and the adapters never read the CA's key: the edge asks
 //! this process for certificates over a socketpair, and it builds every one from one template
 //! ([`template`]).
@@ -70,7 +70,7 @@ pub struct Options {
 }
 
 /// A keys service in this process, for an edge that runs in-process as tests run it: the CA, the
-/// vault, the recording key and the anchor key in `state_dir`'s `keys/`, served on a new socket pair in a task of
+/// vault and the other keys in `state_dir`'s `keys/`, served on a new socket pair in a task of
 /// its own. Returns the edge's end.
 pub fn in_process(state_dir: &std::path::Path) -> Result<salsa_ipc::IpcSocket, String> {
     let (store, _) = FileKeyStore::open(state_dir)?;

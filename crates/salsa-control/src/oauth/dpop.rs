@@ -3,7 +3,7 @@
 //!
 //! The checks run in the table's order and the first failure is the reason. The replay set,
 //! keyed by (thumbprint, `jti`), is checked and marked together, and only after every other check
-//! passed; an entry is kept until its `iat` + 60 s.
+//! passed; an entry is kept until its `iat` + 61 s, the first second its `iat` fails.
 
 use std::sync::Arc;
 
@@ -190,7 +190,7 @@ impl Proofs {
         })
     }
 
-    /// Forgets the proofs whose `iat` + 60 s has passed: they would fail `iat` now anyway.
+    /// Forgets the proofs whose `iat` + 61 s has come: they would fail `iat` now anyway.
     pub fn tidy(&self) {
         self.seen.tidy(self.clock.now());
     }

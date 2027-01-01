@@ -937,8 +937,18 @@ impl Client {
     }
 
     /// Reads the answers to what was sent, up to the next `ReadyForQuery`. `columns` are the
-    /// types of the rows expected (none for a simple query, whose rows are dropped).
+    /// types of the rows expected (none for a simple query, whose rows are dropped). An answer
+    /// this client can't read loses the connection: the rest of it is still to come, and would
+    /// be read as the next statement's.
     fn round(&mut self, columns: &[u32]) -> Result<Round> {
+        let round = self.read_round(columns);
+        if round.is_err() {
+            self.broken = true;
+        }
+        round
+    }
+
+    fn read_round(&mut self, columns: &[u32]) -> Result<Round> {
         let mut round = Round::default();
         loop {
             match self.read_message()? {
@@ -994,10 +1004,7 @@ impl Client {
                 | Message::NoticeResponse(_)
                 | Message::ParameterStatus(_)
                 | Message::NotificationResponse(_) => {}
-                _ => {
-                    self.broken = true;
-                    return Err(out_of_step());
-                }
+                _ => return Err(out_of_step()),
             }
         }
     }
@@ -1688,6 +1695,57 @@ mod tests {
             "{e:?}"
         );
         drop(listener);
+    }
+
+    /// An answer the client can't read (here a row wider than the statement's description) loses
+    /// the connection: what is left of that answer is never read as the next statement's.
+    #[test]
+    fn an_answer_that_can_t_be_read_loses_the_connection() {
+        fn message(tag: u8, body: &[u8]) -> Vec<u8> {
+            let mut m = vec![tag];
+            m.extend_from_slice(&(body.len() as u32 + 4).to_be_bytes());
+            m.extend_from_slice(body);
+            m
+        }
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let (config, server) = fake_postgres(move |mut stream| {
+            let mut asked = [0u8; 4096];
+            // Parse, Describe, Sync: the statement has no parameter and one int4 column.
+            assert!(stream.read(&mut asked).unwrap() > 0);
+            let mut described = vec![0, 1, b'x', 0];
+            described.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+            described.extend_from_slice(&INT4.to_be_bytes());
+            described.extend_from_slice(&[0, 4, 0xff, 0xff, 0xff, 0xff, 0, 1]);
+            let mut answer = message(b'1', &[]);
+            answer.extend(message(b't', &[0, 0]));
+            answer.extend(message(b'T', &described));
+            answer.extend(message(b'Z', b"I"));
+            stream.write_all(&answer).unwrap();
+            // Bind, Execute, Sync: a row of two columns, and the rest of a good answer.
+            assert!(stream.read(&mut asked).unwrap() > 0);
+            let mut answer = message(b'2', &[]);
+            answer.extend(message(
+                b'D',
+                &[0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2],
+            ));
+            answer.extend(message(b'C', b"SELECT 1\0"));
+            answer.extend(message(b'Z', b"I"));
+            stream.write_all(&answer).unwrap();
+            let _ = wait.recv();
+        });
+        let mut client = Client::connect(&config).unwrap();
+        assert!(matches!(
+            client.query("SELECT 1", &[]),
+            Err(Error::Connection(_))
+        ));
+        // The next call is refused as lost: it doesn't take what the first left as its answer.
+        let e = client.query("SELECT 1", &[]).unwrap_err();
+        assert!(
+            matches!(&e, Error::Connection(m) if m == "the connection to Postgres is lost"),
+            "{e:?}"
+        );
+        done.send(()).unwrap();
+        server.join().unwrap();
     }
 
     /// A connection the server closed while it sat idle (a restart: a `FATAL`, then EOF) is lost

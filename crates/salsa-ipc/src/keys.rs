@@ -11,29 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Message, NamedSecret, Secret};
 
-/// The edge ⇄ keys channel's version. Version 2 added `Secrets`. Version 3
-/// added `NewRecordingKey`, `OpenRecordingKey` and `RecordingKey`. Version 4 added
-/// `SignAnchor` and `AnchorSigned`. Version 5 added the vault's writes: `ListSecrets`,
-/// `PutSecret` and `RemoveSecret`, and their answers. Version 6 (Agents in the app) added LLM providers'
-/// keys: `ProviderKey`, `PutProviderKey` and `RemoveProviderKey`, and their answers. Version 7
-/// added `SignPush` and `PushSigned`: Web Push's VAPID key. Version 8
-/// added the app's mail server's password:
-/// `MailPassword`, `PutMailPassword` and `RemoveMailPassword`, answered as a provider's key is.
-/// Version 9 added `TypeSecret`, and `SecretInfo`'s `typeable`
-/// and `typed_at`. Version 10 added the vault's files sealed under the instance key,
-/// which the edge carries to and from the store: `VaultExport`, `VaultImport`, and their answers.
-/// Version 11 added the node's own key: `NodeKey`, `SignHello`, and their
-/// answers.
-/// Version 12 added `EdgeKey`: the key every node's edge seals with alike.
-/// Version 13 added `AnchorKey` and its answer: the anchor key's public key,
-/// which a node gives with its anchor log to another node's `salsa recording`.
-/// Version 14 added `UnbindTarget` and `TargetUnbound`:
-/// a target's removal unbinds its secrets.
-/// Version 15 added `RenameTarget` and `TargetRenamed`: a target's rename binds
-/// its secrets to its new name.
-/// Version 16 added `SignClientCertificate` and `ClientCertificateSigned`: the certificate a Salsa
-/// client is to trust from now on.
-/// Version 17 added `SignClientBuild`: the Salsa client's builds that came with this salsa.
+/// The edge ⇄ keys channel's version.
 pub const KEYS_IPC_VERSION: u32 = 17;
 /// A VAPID token's signing input starts with its header, `{"typ":"JWT","alg":"ES256"}` in
 /// base64url, and a dot, as the edge writes it: the keys process signs nothing

@@ -13,7 +13,8 @@
 //! - Every text column is `COLLATE "C"`: it sorts and compares by its bytes, as SQLite's does,
 //!   whatever the database's own collation.
 //! - `targets.user` is `"user"`, a reserved word here (the seam quotes it in every statement).
-//! - `kills.seq`, the one key SQLite assigns, is an identity column. Kills are written one at a
+//! - `kills.seq`, a key SQLite assigns, is an identity column, as `approvals.seq` and
+//!   `client_events.seq` are. Kills are written one at a
 //!   time on both stores (the seam's writer lock), so a later kill has a higher `seq`.
 //! - `rowid`, which SQLite gives every row and four modules order by (the order rows were
 //!   written in, within one second), is an identity column of those tables here:

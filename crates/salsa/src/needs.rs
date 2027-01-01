@@ -46,7 +46,7 @@ fn how(
 ) -> String {
     match mend {
         Mend::AddPrincipal => format!(
-            ". In the app: Agents, Add a service principal. Here: salsa principal keygen {name}.pem \
+            ". In the app: Agents, Add an agent. Here: salsa principal keygen {name}.pem \
              >{name}.jwk, then salsa principal add {name} --jwk {name}.jwk{state}"
         ),
         Mend::AddTarget => format!(

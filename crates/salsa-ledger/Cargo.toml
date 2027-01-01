@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
 base64.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
@@ -48,6 +47,8 @@ salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 test-support = ["dep:salsa-devkit", "dep:salsa-keys", "dep:tempfile"]
 
 [dev-dependencies]
+# A stand-in witness and SIEM receiver for the tests.
+axum.workspace = true
 salsa-control = { workspace = true, features = ["test-support"] }
 salsa-devkit.workspace = true
 salsa-keys.workspace = true

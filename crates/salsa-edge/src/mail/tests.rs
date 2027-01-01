@@ -168,6 +168,29 @@ fn text_in(data: &[String]) -> String {
     String::from_utf8(STANDARD.decode(body).unwrap()).unwrap()
 }
 
+/// The mail of the server's disk goes to its admins whatever they chose: it doesn't say they
+/// chose it.
+#[test]
+fn a_mail_of_the_server_s_disk_says_why_an_admin_gets_it() {
+    let note = |kind| Note {
+        kind,
+        title: "The disk is nearly full".into(),
+        body: "2 GB left.".into(),
+        url: "/app/admin/operations".into(),
+        tag: "disk:n1".into(),
+    };
+    let chosen = text_of(&note("run"), "https://salsa.example");
+    assert!(chosen.ends_with(
+        "-- \nSalsa mails you this because you chose it in Preferences, and no browser of yours \
+         has notifications on.\n"
+    ));
+    let server = text_of(&note("server"), "https://salsa.example");
+    assert!(!server.contains("you chose it"), "{server}");
+    assert!(
+        server.ends_with("-- \nSalsa mails you this because you are an admin of this server.\n")
+    );
+}
+
 #[test]
 fn a_mail_is_plain_text_with_the_note_and_its_link() {
     let note = Note {

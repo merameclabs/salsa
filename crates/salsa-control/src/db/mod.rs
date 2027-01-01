@@ -81,8 +81,8 @@ pub enum Error {
     /// The store refused the statement: what kind of refusal, and its own words.
     Database(ErrorKind, String),
     /// SQLite refused the statement: what kind of refusal, its message, and beneath it (the
-    /// error's source) its result code's text, so that an error's chain reads as it did when the
-    /// modules held rusqlite's own error.
+    /// error's source) its result code's text, so that an error's chain reads as rusqlite's own
+    /// error's does.
     Sqlite(ErrorKind, String, Cause),
     /// The connection to Postgres failed, or was refused.
     Connection(String),

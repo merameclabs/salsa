@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::Value;
 
-/// The longest `sub`, `email` and `name` (in characters) the store keeps.
+/// The longest `sub` and `email` (in bytes) and `name` (in characters) the store keeps.
 pub const MAX_SUB: usize = 255;
 pub const MAX_EMAIL: usize = 254;
 pub const MAX_NAME_CHARS: usize = 128;

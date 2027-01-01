@@ -529,14 +529,7 @@ fn check_ssh(ssh: &str) -> Result<()> {
 
 /// This computer's host name, as Salsa takes it: letters, digits, `.`, `-` and `_`.
 fn hostname() -> String {
-    let name = std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|_| cfg!(windows))
-        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .unwrap_or_default();
-    let clean: String = name
-        .trim()
+    let clean: String = raw_hostname()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .take(253)

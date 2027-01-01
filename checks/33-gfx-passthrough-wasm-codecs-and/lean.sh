@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Gate 33: `lean`, black-box, with `salsa-dev testenv rdp` (Planar) and `salsa-dev probe desktop
 # --egress passthrough` as the client.
-# - Config: a target's `class` refuses a value that isn't full or lean; `[rdp] class`, once the
-#   whole server's, is refused with where it went; an unknown key is refused; `[cgroups.lean]` keeps
+# - Config: a target's `class` refuses a value that isn't full or lean; `[rdp] class` is refused (a
+#   target has its own, `[rdp]` none); an unknown key is refused; `[cgroups.lean]` keeps
 #   `[cgroups.full]`'s ranges.
 # - A lean target (`class = "lean"` in its [[target]]): a passthrough open runs only its adapter (no
 #   salsa frame, no salsa encode), logs `adapter started` with class lean, types into the shell, and
@@ -34,7 +34,7 @@ refused() { # NAME TOML REGEX: salsa serve stops, naming the problem
   [[ $RC != 0 && $RC != 124 ]] || fail "$name: salsa serve exited $RC, want it to refuse its config"
   grep -Eq -- "$3" "$W/$name.err" || fail "$name: stderr doesn't match /$3/: $(tail -c 500 "$W/$name.err")"
 }
-refused rdp-class $'[rdp]\nclass = "lean"\n' '\[rdp\] class was removed: a target has a class of its own'
+refused rdp-class $'[rdp]\nclass = "lean"\n' 'unknown field `class`'
 rdp_start A
 refused class-medium "$(rdp_toml dev-rdp "$A_PORT" "$A_CERT" rdp-pw "$A_USER" | sed '$d'; printf 'class = "medium"\n')" \
   'target "dev-rdp": class must be one of full, lean; got "medium"'

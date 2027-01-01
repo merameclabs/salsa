@@ -67,7 +67,7 @@ pub struct ClientState {
     /// Whether it waits for an admin to admit it (a key's admission): nobody opens it until then.
     pub waiting: bool,
     /// Its client's version and build (its program's SHA-256), as its link last said them:
-    /// none from a client before updates, or one not linked since.
+    /// none from a client whose link didn't say them, or one not linked since.
     pub build: Option<(String, String)>,
 }
 

@@ -1,4 +1,4 @@
-//! `salsa store copy` (store-copy): an instance's whole store, from its SQLite file into an empty
+//! `salsa store copy`: an instance's whole store, from its SQLite file into an empty
 //! Postgres database, so that one machine can become a cluster without starting over.
 //!
 //! - **With the server stopped.** A node of the store that is up (its row seen within

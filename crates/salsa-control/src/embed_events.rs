@@ -18,7 +18,7 @@
 //!   has as the mark `started`, the newest restart's. Its restart lost what its memory held: the
 //!   ends of its sessions, if it stopped unclean, and the confirmations held on it, which it
 //!   forgets with no event of their own (`approvals_forget_node`). So an `after` below `started`
-//!   is `missed`, as one server's restart's always was. A node's first start loses nothing and
+//!   is `missed`. A node's first start loses nothing and
 //!   says nothing, but a store's first start is its `started`.
 //! - **Bodies** are the edge's, sealed: a held command is the agent's words.
 

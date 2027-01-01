@@ -1,5 +1,4 @@
-//! Hosted MCP clients, their grants and the grants' refresh tokens, in the store
-//! (store version 7).
+//! Hosted MCP clients, their grants and the grants' refresh tokens, in the store.
 //!
 //! - **A client** is `registered` (by `salsa client add`: its `client_id` is a name, its redirect
 //!   URIs the admin's) or `cimd` (its `client_id` an HTTPS URL whose document is fetched at each
@@ -341,7 +340,6 @@ fn client_grants(conn: &crate::db::Connection, id: &str) -> Result<Vec<Grant>> {
         .collect::<crate::db::Result<_>>()?)
 }
 
-/// The grant `?1`, with its client.
 /// Deletes grant `grant` (its refresh tokens go with it) and audits it, on a connection inside a
 /// write transaction: the client principal for a replay, else the user, is the actor.
 pub(crate) fn delete_grant(

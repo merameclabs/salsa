@@ -56,7 +56,7 @@ for id in nope "sp-xyz" "$AU" "mc-000000000000000000000000" "ct-0000000000000000
   n=$((n + 1))
   tcli "bad$n" agent kill "$id"
   want_rc "bad$n" 1
-  err_is "bad$n" "salsa agent: $id isn't an agent: dev, sp-…, mc-…/for:u-… or ct-…/for:u-…"
+  err_is "bad$n" "salsa agent: $id isn't an agent: dev, sp-…, mc-…/for:u-…, ct-…/for:u-… or ru-…/for:u-…"
 done
 for id in sp-000000000000000000000000 "mc-000000000000000000000000/for:$AU" "ct-000000000000000000000000/for:$AU" \
   "$(tp "${TAP%%/*}" u-000000000000000000000000)"; do

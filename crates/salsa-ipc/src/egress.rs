@@ -1,8 +1,10 @@
 //! The edge's egress: the edge ⇄ dialer channel
-//! ([`Channel::Egress`](crate::Channel::Egress)), the edge's fd 6. The dialer is the egress proxy
-//! for the authorization server's fetches of Client ID Metadata Documents: the edge names a host
-//! and a port, and the dialer resolves, checks every address against the special-use table,
-//! connects to a checked one, and sends the connected socket back. TLS and HTTP run in the edge.
+//! ([`Channel::Egress`](crate::Channel::Egress)), the edge's fd 6. The dialer is the edge's egress
+//! proxy. For the authorization server's fetches of Client ID Metadata Documents the edge names a
+//! host and a port, and the dialer resolves, checks every address against the special-use table,
+//! connects to a checked one, and sends the connected socket back. The other requests name what
+//! an admin or the operator set (an LLM provider, a push service, a chat platform, the mail
+//! server, a node), each checked as its variant says. TLS and HTTP run in the edge.
 //!
 //! The edge sends one [`EgressRequest`] at a time on its socket, and waits for its reply.
 
@@ -28,7 +30,7 @@ pub enum EgressRequest {
     /// provider is (the operator named it); any other as `Dial` is, with a rate limit of its own.
     Chat { host: String, port: u16 },
     /// The client streams' channel's dialer end, its one fd: the dialer asks
-    /// the edge on it for a Salsa client's streams ([`crate::salsa_client`]). Sent once, at the edge's
+    /// the edge on it for a Salsa client's streams ([`crate::clients`]). Sent once, at the edge's
     /// start; answered [`EgressReply::Clients`].
     Clients,
     /// Dial the mail server: the dialer dials the host and port its config's

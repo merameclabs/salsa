@@ -101,7 +101,7 @@ pub enum SessionClass {
     /// A desktop session: its adapter, and its `salsa frame` and
     /// `salsa encode`, each in a cgroup of its own.
     Full,
-    /// A person's rdp desktop over passthrough under `[rdp] class = "lean"`.
+    /// A person's rdp desktop over passthrough, on a target whose `class` is `lean`.
     /// Its adapter only, under `[cgroups.lean]`: no `salsa frame` and no `salsa encode`.
     Lean,
 }
@@ -125,7 +125,7 @@ pub enum ProcessKind {
     Adapter,
     /// `salsa frame`: a `full` session's decoded picture.
     Frame,
-    /// `salsa encode`: a `full` session's H.264 encoder.
+    /// `salsa encode`: a `full` session's video encoder.
     Encode,
     /// `salsa broker`: the GPU encode broker, which encodes the session instead of a
     /// `salsa encode` of its own.
@@ -138,7 +138,8 @@ pub enum ProcessKind {
 }
 
 impl ProcessKind {
-    /// `adapter`, `frame`, `encode` or `broker`: its subcommand, and the log's name.
+    /// `adapter`, `frame`, `encode`, `broker`, `agent-run` or `replay`: its subcommand, and the
+    /// log's name.
     pub fn name(self) -> &'static str {
         match self {
             Self::Adapter => "adapter",
@@ -223,8 +224,7 @@ pub struct Classes {
 }
 
 impl Default for Classes {
-    /// The defaults, from S7's measurements: each at least twice the peaks the
-    /// density bench measures.
+    /// The defaults: each at least twice the peaks the density bench measures.
     fn default() -> Self {
         Self {
             terminal: ClassLimits {
@@ -329,7 +329,7 @@ pub struct GpuConfig {
     pub sessions: u32,
 }
 
-/// `[gpu] preset`'s default for nvenc, and `salsa gpu`'s: S9's record's default preset.
+/// `[gpu] preset`'s default for nvenc, and `salsa gpu`'s.
 pub const GPU_PRESET: &str = "p1";
 
 /// `[gpu] backend`.
@@ -559,8 +559,7 @@ mod tests {
     async fn spawn_asks_for_the_gpu() {
         // Spawn says whether the session is a person's desktop the
         // broker may encode; DisplayPids which encoder it got; a broker session's end is the
-        // broker's: version 6's. (`ipc_channels_check_versions` pins the version itself.)
-        const { assert!(crate::CONTROL_IPC_VERSION >= 6) };
+        // broker's.
         let (a, b) = crate::IpcSocket::pair().unwrap();
         let b = crate::IpcSocket::from_owned(b).unwrap();
         for gpu in [true, false] {

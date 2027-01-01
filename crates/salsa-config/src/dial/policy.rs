@@ -140,6 +140,7 @@ impl Policy {
     /// A sandbox target's addresses, resolved from `host`: each passes the six rules and then the
     /// allow-list's four, or the first denied address and its rule. One
     /// denied address denies them all.
+    #[cfg(test)]
     pub fn check_sandbox_all_with(
         &self,
         name: &str,
@@ -149,8 +150,10 @@ impl Policy {
         Self::check_listed(self, &self.sandboxes, name, addrs, host)
     }
 
-    /// A target with an owner, as [`Self::check_sandbox_all_with`] checks a sandbox's: an agent's
-    /// by `[sandboxes]`, a JSON sign-in's (its owner `gj-…`) by `[guacamole_json]`'s lists.
+    /// A target with an owner, its addresses resolved from `host`: each passes the six rules and
+    /// then its allow-list's four (an agent's by `[sandboxes]`, a JSON sign-in's, its owner `gj-…`,
+    /// by `[guacamole_json]`'s lists), or the first denied address and its rule. One denied address
+    /// denies them all.
     pub fn check_owned_all_with(
         &self,
         owner: &str,

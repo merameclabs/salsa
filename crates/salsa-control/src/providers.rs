@@ -332,7 +332,8 @@ pub enum Refusal {
     Exists,
     NotFound,
     Stale,
-    /// The base URL changes and no key was written: the kept key isn't sent to a new address.
+    /// The base URL or the CA certificates change and no key was written: the kept key isn't
+    /// sent to a new address, or to whoever a new CA vouches for.
     KeyRequired,
 }
 

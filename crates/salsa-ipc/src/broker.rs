@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
-/// The supervisor ⇄ broker channel's version. Version 2
-/// added `FromBroker::Usage`.
+/// The supervisor ⇄ broker channel's version.
 pub const BROKER_IPC_VERSION: u32 = 2;
 
 /// Supervisor → broker.

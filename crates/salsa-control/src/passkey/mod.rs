@@ -41,7 +41,7 @@ pub use store::PasskeyInfo;
 
 /// How long a ceremony lives, in seconds: webauthn-rs's `timeout`.
 pub const CEREMONY_TTL_S: i64 = 300;
-/// The most ceremonies live at once, both kinds together.
+/// The most ceremonies live at once, every kind together.
 pub const MAX_CEREMONIES: usize = 10_000;
 /// How old a login session may be to add a passkey, in seconds.
 pub const REGISTER_WINDOW_S: i64 = 600;
@@ -82,7 +82,7 @@ enum Kind {
     },
 }
 
-/// First run's account, before it exists.
+/// A local account before it exists: first run's, or an invitation's.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     /// Lowercased.

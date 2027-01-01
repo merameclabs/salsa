@@ -21,7 +21,7 @@ use crate::rdp_login::{Auth, Credentials, Field, RdpLoginInput, Refusal, Style};
 
 /// The most bytes of a `TargetSettings` body.
 pub const MAX_BODY: usize = 65_536;
-/// The most tags, and the most `osc8_schemes` (the schema's `maxItems`).
+/// The most tags (the schema's `maxItems`).
 pub const MAX_TAGS: usize = crate::validate::MAX_TAGS;
 /// The most headers of a WebSocket address.
 pub const MAX_HEADERS: usize = salsa_ipc::ws::MAX_HEADERS;
@@ -244,7 +244,7 @@ const RDP_MEMBERS: [&str; 11] = [
 ];
 
 /// The document read into `salsa target add`'s fields: its shape checked, its values not yet.
-/// `name` is the path's: the document's must equal it (renaming isn't supported).
+/// `name` is the path's: the document's must equal it (`admin_target_rename` renames a target).
 pub fn input(doc: &Value, name: &str) -> Result<TargetInput, Problem> {
     let top = Obj::of(doc, "", "TargetSettings")?;
     let kind = top.choice("kind", &["ssh", "vnc", "rdp"])?;
@@ -333,7 +333,8 @@ pub fn input(doc: &Value, name: &str) -> Result<TargetInput, Problem> {
                 "deny" => Osc52::Deny,
                 _ => Osc52::AllowWrite,
             });
-            input.osc8_schemes = Some(top.strings("osc8_schemes", Some(MAX_TAGS))?);
+            input.osc8_schemes =
+                Some(top.strings("osc8_schemes", Some(crate::validate::MAX_SCHEMES))?);
             input.files = Some(top.choice("files", &Files::MODES)?.to_owned());
             // A Proxmox console's terminal has no SSH: its document holds an SSH account's
             // other members as `document` writes them for one, or as a form's defaults are, and

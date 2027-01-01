@@ -1,7 +1,7 @@
-//! Control v0: a library in the edge process, with one SQLite file in the
-//! state directory. It holds the target inventory, users, role grants, login sessions and
-//! passkeys ([`store`]), the OIDC client ([`oidc`]), and the passkeys' relying party
-//! ([`passkey`]). It mints and checks SWP tickets ([`ticket`]). It holds service
+//! The control plane: a library in the edge process over the store, one SQLite file in the
+//! state directory or a Postgres database ([`store`]). It holds the target inventory, users,
+//! role grants, login sessions and passkeys, the OIDC client ([`oidc`]), and the passkeys'
+//! relying party ([`passkey`]). It mints and checks SWP tickets ([`ticket`]). It holds service
 //! principals ([`principals`]), and checks their assertions, DPoP proofs and access tokens
 //! ([`oauth`]). It keeps the hash-chained audit log ([`audit`]), and the kill
 //! log ([`kills`]).

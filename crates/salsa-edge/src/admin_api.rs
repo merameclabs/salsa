@@ -1,6 +1,7 @@
-//! The admin API: seven operations under
-//! `/api/v1/admin/`, under the API's conventions, with the `dpop` and `session` schemes; and the
-//! people, users and roles ([`crate::users_api`]).
+//! The admin API: the operations under `/api/v1/admin/` ([`AdminOp`]), under the API's
+//! conventions, with the `dpop` and `session` schemes. [`serve`] makes the admin check and hands
+//! each to its module: the targets and the secrets are here, the people, users and roles in
+//! [`crate::users_api`], and the rest in the module of what they change.
 //!
 //! - **The inventory's targets:** `admin_target_list`, `admin_target_get`, `admin_target_put` and
 //!   `admin_target_delete`, each target one `TargetSettings` document
@@ -49,7 +50,7 @@ pub const NOT_AN_ADMIN: &str = "you aren't an admin of this server";
 /// The most bytes of an admin `PUT`'s body.
 pub const MAX_BODY: usize = settings::MAX_BODY;
 
-/// One of the admin's seven operations, found by its method and path under `/api/v1/admin/`.
+/// One of the admin's operations, found by its method and path under `/api/v1/admin/`.
 /// A name is its path segment, still percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdminOp {
@@ -99,7 +100,7 @@ pub(crate) enum AdminOp {
     SettingsGet,
     /// Salsa's SSH user CA, its public key.
     SshUserCaGet,
-    /// Agents in the app: LLM providers, by name (the path segment, as sent).
+    /// Agents in the app: model providers, by name (the path segment, as sent).
     ProviderList,
     ProviderPut(String),
     ProviderDelete(String),
@@ -555,7 +556,7 @@ pub(crate) async fn admin_of(
     Ok(Admin::of(state, &roles_now(state, principal).await?))
 }
 
-/// One of the seven, for its caller, after `app_api`'s steps.
+/// One of them, for its caller, after `app_api`'s steps.
 pub(crate) async fn serve(
     state: &AppState,
     op: &AdminOp,
@@ -721,10 +722,20 @@ pub(crate) fn name_or_400(
     valid: impl Fn(&str) -> bool,
     rule: &str,
 ) -> Result<String, ApiError> {
+    segment_or_400(raw, "name", valid, rule)
+}
+
+/// [`name_or_400`], for a path's parameter that isn't `name`: the 400 names `param`.
+pub(crate) fn segment_or_400(
+    raw: &str,
+    param: &str,
+    valid: impl Fn(&str) -> bool,
+    rule: &str,
+) -> Result<String, ApiError> {
     percent_decode(raw).filter(|n| valid(n)).ok_or_else(|| {
         ApiError::fields(vec![FieldError {
             place: "path",
-            name: "name".into(),
+            name: param.into(),
             detail: rule.to_owned(),
         }])
     })
@@ -754,8 +765,9 @@ pub(crate) async fn json_body_within(
 }
 
 /// The edit's precondition, from `If-Match`, else `If-None-Match: *`;
-/// 428 for neither (`edit` is "replace" or "delete" for the message). `If-Match` counts when
-/// both come, and an `If-None-Match` other than `*` is ignored. A weak tag or a list is kept
+/// 428 for neither. `creates`: the operation can create, so `If-None-Match: *` counts, and the
+/// 428's message offers it. `If-Match` counts when both come, and an `If-None-Match` other than
+/// `*` is ignored. A weak tag or a list is kept
 /// as given, and matches no tag.
 pub(crate) fn precondition(headers: &HeaderMap, creates: bool) -> Result<Precondition, ApiError> {
     let joined = |name| {
@@ -1092,7 +1104,7 @@ async fn target_delete(
 }
 
 /// `POST /admin/targets/{name}/rename`: `{"name": NEW}`, the target given that
-/// name with what names it ([`salsa_control::inventory::Store::rename_target`]). 200, the target
+/// name with what names it ([`salsa_control::Store::rename_target`]). 200, the target
 /// by its new name. Its vault secrets are bound to the new name inside the
 /// store's transaction, once the checks pass, as a delete unbinds them. Sessions open on it end as
 /// a removed target's do (`target_removed`): here at once, on the other nodes at their access

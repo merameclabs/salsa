@@ -7,16 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
-/// The edge ⇄ `salsa encode` channel's version. Version 2 added the rungs: [`Rung`],
-/// [`Level`], [`ToEncode::Start`] and [`ToEncode::Stop`], and `rung` on every per-rung message.
-/// Version 3 added [`FromEncode::Config`]'s `color` ([`VideoColor`]). Version 4
-/// added [`ToEncode::Input`]. Version 5
-/// added [`ToEncode::Rate`]. Version 6 added
-/// [`FromEncode::Frame`]'s `layer`. Version 7 added its `droppable`, for streams whose access
-/// units don't say it in a header the edge reads, and [`ToEncode::Codec`]. Version 8 added its
-/// `coded`, and [`FromEncode::Settled`]. Version 9 added [`ToEncode::Exact`] and
-/// [`ToEncode::Sharpen`]. Version 10 added [`ToEncode::Pressed`]. Version 11 added
-/// [`ToEncode::Pace`]. The GPU encode broker speaks this channel too, one per attached session.
+/// The edge ⇄ `salsa encode` channel's version. The GPU encode broker speaks this channel too,
+/// one per attached session.
 pub const ENCODE_IPC_VERSION: u32 = 11;
 
 /// The most rects a [`FromEncode::Frame`]'s `coded` names (SWP's `VideoFrame.coded` takes as
@@ -140,7 +132,7 @@ pub fn cost(width: u16, height: u16, fps: u32) -> u32 {
     pixels.div_ceil(UNIT).max(1) as u32
 }
 
-/// The native rung's box: H.264's largest picture, 3840 × 2160.
+/// The native rung's box: the largest picture a stream has, 3840 × 2160.
 pub const NATIVE_BOX: (u16, u16) = (3840, 2160);
 /// The watch rung's box: 1920 × 1080.
 pub const WATCH_BOX: (u16, u16) = (1920, 1080);
@@ -483,9 +475,7 @@ mod tests {
 
     #[tokio::test]
     async fn encode_config_carries_its_color() {
-        // Config says how its stream's YUV maps to RGB, since version 3.
-        // (`ipc_channels_check_versions` pins the version itself.)
-        const { assert!(ENCODE_IPC_VERSION >= 3) };
+        // Config says how its stream's YUV maps to RGB.
         assert_eq!(VideoColor::default(), VideoColor::Bt709Full);
         assert_eq!(VideoColor::Bt709Full.name(), "bt709-full");
         assert_eq!(VideoColor::Bt601Limited.name(), "bt601-limited");

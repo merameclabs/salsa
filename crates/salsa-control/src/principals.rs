@@ -112,7 +112,7 @@ fn new_principal_id() -> String {
     salsa_ipc::random_id::<12>("sp-")
 }
 
-/// Whether principal `?1` may use target `t`: it has one of the principal's roles.
+/// The roles of principal `?1`.
 pub(crate) const PRINCIPAL_ROLES: &str =
     "SELECT pr.role FROM principal_roles pr WHERE pr.principal = ?1";
 

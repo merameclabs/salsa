@@ -60,8 +60,6 @@ pub const MAX_TOKEN_BODY: usize = 8 * 1024;
 pub const DEV_AGENT_FILE: &str = "dev-agent.json";
 /// `--dev`'s dev principal's key, in the state directory.
 pub const DEV_AGENT_KEY_FILE: &str = "dev-agent-key.pem";
-/// The dev token's old file: deleted at start when an earlier build left one.
-pub const OLD_DEV_API_FILE: &str = "dev-api.json";
 
 /// The dev principal's name, and its tokens' `sub`.
 pub const DEV_PRINCIPAL: &str = "dev";
@@ -715,18 +713,6 @@ pub(crate) fn write_dev_principal(
         "dev principal ready"
     );
     Ok(jwk)
-}
-
-/// Deletes a `dev-api.json` an earlier build left in the state directory.
-pub(crate) fn delete_old_dev_api_file(state_dir: &std::path::Path) {
-    let old = state_dir.join(OLD_DEV_API_FILE);
-    match std::fs::remove_file(&old) {
-        Ok(()) => tracing::info!(file = %old.display(), "deleted the old dev token's file"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            tracing::warn!(file = %old.display(), error = %e, "couldn't delete the old dev token's file")
-        }
-    }
 }
 
 /// In-process tests' service principals: a key, a token for it, and each request's headers.

@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
-/// The `salsa frame` ⇄ `salsa encode` channel's version. Version 2 added
-/// [`FrameToEncode::Quiet`].
+/// The `salsa frame` ⇄ `salsa encode` channel's version.
 pub const PICTURE_IPC_VERSION: u32 = 2;
 
 /// The most rects one `Picture` names: more become their bounding box.

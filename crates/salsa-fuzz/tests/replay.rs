@@ -1,6 +1,6 @@
 //! The committed corpora and regression inputs, replayed through the targets' bodies:
 //! every file of `corpus/T` and `regressions/T` through `salsa_fuzz::T`, with at
-//! least the corpus files the spec names.
+//! least a floor of corpus files for each target.
 
 use std::path::Path;
 

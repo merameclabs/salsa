@@ -3,7 +3,7 @@
 # tools/checks/gatelib.sh.
 # - Gate 00 builds the release binaries and runs every Rust, web and e2e test, the new ones
 #   included (the e2e suite three times).
-# - This gate adds required-test lists, and black-box checks: `[rdp] epochs` with the patched
+# - This gate adds required-test lists, and black-box checks: forced Epochs with the patched
 #   shadow server, the probe's S1 records, the real hosts' fixtures through salsa frame and
 #   FreeRDP's oracle, and the lab's records. The matrix's runner and its own
 #   checks are the lab's tooling, which isn't in this repository.

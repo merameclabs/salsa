@@ -568,7 +568,8 @@ CODES = {
     # The store is away (its Postgres stopped or unreachable), in both forms.
     "store_away": {503},
     "rate_limited": {429},
-    # Too many launches in progress, a problem details code only.
+    # Too many launches in progress; a session's or a run's node that didn't answer the node the
+    # call reached, in both forms.
     "busy": {503},
     # An edit without its precondition, with an old tag, and a create whose name is
     # taken; problem details codes only.
@@ -583,7 +584,7 @@ CODES = {
     "step_up_required": {403},
 }
 # The codes only problem details carry: the envelope's enum is CODES without them.
-PROBLEM_ONLY = {"busy", "precondition_required", "stale", "exists", "recording_invalid", "history_unavailable",
+PROBLEM_ONLY = {"precondition_required", "stale", "exists", "recording_invalid", "history_unavailable",
                 "step_up_required"}
 # The codes whose `retryable` is true.
 RETRYABLE = {"target_unavailable", "recording_behind", "rate_limited", "control_revoked", "paused",
