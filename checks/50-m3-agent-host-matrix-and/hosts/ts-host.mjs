@@ -1,8 +1,11 @@
 // The TS SDK host: the MCP TypeScript SDK 1.32.2's Client, as VS Code and
 // Cursor speak to a stdio server, over StdioClientTransport to the tap and `salsa mcp`.
 //
-//   node ts-host.mjs SCENARIO --salsa BIN --state DIR --tap LOG [--name NAME] [--elicit url|form|none]
-//                    [--decline] [--cues DIR]
+//   node ts-host.mjs SCENARIO --salsa BIN --state DIR --tap LOG --tap-py TAP [--name NAME]
+//                    [--elicit url|form|none] [--decline] [--cues DIR]
+//
+// TAP is gate 50's tap.py: its caller names it, since this file runs as a copy beside its
+// node_modules (target/s8-hosts), which needn't be two directories under the repository.
 //
 // It prints one JSON line per result: {label, tool, args, sent, done, ms, is_error, line, sc,
 // images: [{mime, bytes, width, height, sha256}], error}, and {elicitation: params} for each
@@ -31,10 +34,9 @@ const name = opt('name', 's8-ts-sdk');
 const elicit = opt('elicit', 'form');
 const decline = flag('decline');
 const cues = opt('cues');
-const tapPy = new URL('../../checks/50-m3-agent-host-matrix-and/tap.py', import.meta.url).pathname;
-const tapScript = opt('tap-py', existsSync(tapPy) ? tapPy : undefined);
+const tapScript = opt('tap-py');
 if (!scenario || !salsa || !state || !tap || !tapScript) {
-  console.error('usage: node ts-host.mjs SCENARIO --salsa BIN --state DIR --tap LOG [--tap-py TAP] [--name NAME] [--elicit url|form|none] [--decline] [--cues DIR]');
+  console.error('usage: node ts-host.mjs SCENARIO --salsa BIN --state DIR --tap LOG --tap-py TAP [--name NAME] [--elicit url|form|none] [--decline] [--cues DIR]');
   process.exit(2);
 }
 
