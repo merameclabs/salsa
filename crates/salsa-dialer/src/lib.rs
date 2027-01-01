@@ -37,9 +37,10 @@
 //! `rdp_kdc` from the inventory the same way, and dials its host and port under the same policy,
 //! with a pin of its own beside the target's.
 //!
-//! It is also the authorization server's egress proxy ([`egress`]): the supervisor sends
-//! it the egress socket in `ToDialer::Egress`, and the edge asks it there for connections to the
-//! hosts of Client ID Metadata Documents, under rules of their own.
+//! It is also the edge's egress proxy ([`egress`]): the supervisor sends it the egress socket in
+//! `ToDialer::Egress`, and the edge asks it there for connections to what Salsa itself reaches:
+//! the hosts of Client ID Metadata Documents, LLM providers, push services, chat platforms, the
+//! mail server and the instance's other nodes, each under rules of its own.
 
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, OwnedFd};

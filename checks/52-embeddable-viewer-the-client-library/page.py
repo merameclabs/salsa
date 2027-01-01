@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Gate 52: Salsa's page runs on the client package.
 
-    python3 -I page.py uses-client    # web/src holds the page, not the client
+    python3 -I page.py uses-client    # web/app/src and web/src hold the pages, not the client
 
 `uses-client`:
 - web/src has no net/, swp/, display/ or audio/ directory: they are @salsa/client's;
-- no file under web/src (tests and the live view aside) makes a worker, an audio worklet or a
-  WebAssembly module: the package does (its sessions);
+- no file under web/app/src, the app, or web/src (tests and the live view aside) makes a worker,
+  an audio worklet or a WebAssembly module: the package does (its sessions);
 - no file under web/packages/*/src (tests aside) names one of Salsa's HTTP paths (`/api/`, `/auth/`,
   `/oauth/`): the library never calls Salsa's HTTP API, it takes tickets from its host.
   web/packages/api, @salsa/api, exists to call the API: it alone is left out, and gate 53's
@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "web" / "src"
+APP = ROOT / "web" / "app" / "src"
 MAKES = re.compile(
     r"\bnew\s+(?:Shared)?Worker\s*\(|\baudioWorklet\.addModule\s*\("
     r"|\bWebAssembly\.(?:compile|compileStreaming|instantiate|instantiateStreaming)\s*\(|\bnew\s+WebAssembly\.Module\s*\("
@@ -36,7 +37,7 @@ def code_files(root: Path):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in ("node_modules", "dist", "codecs")]
         for name in filenames:
-            if name.endswith(".ts") and not name.endswith((".test.ts", ".d.ts")):
+            if name.endswith((".ts", ".tsx")) and not name.endswith((".test.ts", ".test.tsx", ".d.ts")):
                 yield Path(dirpath) / name
 
 
@@ -44,13 +45,17 @@ def uses_client() -> None:
     for d in ("net", "swp", "display", "audio"):
         if (SRC / d).exists():
             problems.append(f"web/src/{d}/ is still there: it moves to web/packages/client/src/{d}/")
-    for path in code_files(SRC):
+    read = 0
+    for path in (*code_files(APP), *code_files(SRC)):
         rel = path.relative_to(ROOT)
         if "live-view" in rel.parts:
             continue
+        read += 1
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if MAKES.search(line) and not line.lstrip().startswith(("//", "*", "/*")):
                 problems.append(f"{rel}:{n}: the page makes a worker or a WebAssembly module itself: {line.strip()[:120]}")
+    if not read:
+        problems.append("web/app/src holds no code to read: the app's sources moved, and this check with them")
     packages = ROOT / "web" / "packages"
     for path in code_files(packages) if packages.is_dir() else []:
         rel = path.relative_to(ROOT)

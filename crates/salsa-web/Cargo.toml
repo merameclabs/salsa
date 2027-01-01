@@ -9,7 +9,7 @@ publish.workspace = true
 build = "build.rs"
 
 # No dependencies, and only the salsa binary crate depends on this one: every web build reruns
-# its build script, and cargo rebuilds every dependent of a crate it rebuilds (Pitfalls).
+# its build script, and cargo rebuilds every dependent of a crate it rebuilds.
 [dependencies]
 salsa-workspace-hack = { version = "0.1", path = "../salsa-workspace-hack" }
 

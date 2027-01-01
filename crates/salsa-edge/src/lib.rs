@@ -1201,8 +1201,8 @@ struct Front {
 }
 
 impl Front {
-    /// Loads `[tls]`'s certificate (or loads or creates the dev certificate), deletes a
-    /// `dev-api.json` an earlier build left, and with `dev` writes the dev principal's files.
+    /// Loads `[tls]`'s certificate (or loads or creates the dev certificate), and with `dev`
+    /// writes the dev principal's files.
     fn prepare(
         config: &EdgeConfig,
         login: Option<&auth::Login>,
@@ -1285,7 +1285,6 @@ impl Front {
             ),
             _ => {}
         }
-        oauth::delete_old_dev_api_file(&config.state_dir);
         let (dev_principal, public) = if config.dev {
             let url = format!("https://{}", listener.local_addr()?);
             let dev_cert = config.targets.tls.is_none();
@@ -1612,9 +1611,8 @@ impl Edge {
 
     /// What the edge does before its sandbox, on one thread and with no runtime:
     /// it opens the store, creating `salsa.db`; makes `spool/`, `anchors/` and each
-    /// missing file witness's file, and sets up the witnesses; deletes a `dev-api.json` an earlier
-    /// build left, and with `dev` makes the dev principal: a new key in
-    /// `<state>/dev-agent-key.pem`, and `<state>/dev-agent.json` with the API's URL; and loads
+    /// missing file witness's file, and sets up the witnesses; with `dev` makes the dev
+    /// principal: a new key in `<state>/dev-agent-key.pem`, and `<state>/dev-agent.json` with the API's URL; and loads
     /// `[tls]`'s certificate, or loads or creates the dev certificate; and writes down the URL and
     /// the certificate served ([`tls::ServedAt`]). `listener` is `salsa edge`'s
     /// fd 3, and `udp` its fd 7: the UDP socket for WebTransport, unless `config.webtransport` is

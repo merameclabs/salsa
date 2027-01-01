@@ -6,8 +6,9 @@
 //!   adapter's fd 4), edge ⇄ keys ([`keys`]; the edge's fd 5, the keys process's fd 3), edge ⇄
 //!   dialer ([`egress`]; the edge's fd 6), and a desktop session's display processes:
 //!   edge ⇄ `salsa frame` ([`frame`]), edge ⇄ `salsa encode` ([`encode`]), each their fd 3, and
-//!   `salsa frame` ⇄ `salsa encode` ([`picture`]; fd 4 of each). Each has its own version
-//!   constant ([`Channel`]).
+//!   `salsa frame` ⇄ `salsa encode` ([`picture`]; fd 4 of each). Also supervisor ⇄ GPU encode
+//!   broker ([`broker`]), edge ⇄ an agent run's runner ([`runner`]), and dialer ⇄ edge for a
+//!   Salsa client's streams ([`clients`]). Each has its own version constant ([`Channel`]).
 //! - **Framing:** each datagram is a `u8` of flags plus at most [`MAX_CHUNK`] bytes of an encoded
 //!   message. Flag bit 0 is [`FLAG_MORE`]: the message continues in the next datagram. Bit 1 is
 //!   [`FLAG_CONT`]: the datagram continues a message, set on every one after a message's first.
@@ -66,88 +67,19 @@ pub mod ws;
 mod tags;
 pub use tags::tag;
 
-/// The edge ⇄ adapter IPC version. Version 2 added `ToAdapter::Probe` and
-/// `FailCode::TargetDenied`. Version 3 replaced `SshTarget`'s key file with its host
-/// trust, and added the certificate messages. Version 4 added the vaulted password and
-/// the prompt timeout to `Open` and `OpenExec`, the value to `SudoJob`, keyboard-interactive's
-/// `AuthPrompt` and `AuthAnswer`, and `FailCode::AuthTimeout`. Version 5 added
-/// `Open.recording`, `Query::Recording`, `Query::StallSpool` and `FailCode::RecordingFailed`.
-/// Version 6 added `OpenExec.recording`, `ToAdapter::Record`,
-/// `JobErrorCode::RecordingBehind`, and the history replay: `ToAdapter::History`,
-/// `ToAdapter::HistoryData` and `FromAdapter::History`. Version 7 added the kill:
-/// `ToAdapter::Kill`, `FromAdapter::Killed`, and the running count `FromAdapter::Running`.
-/// Version 8 added `OpenVnc` and the desktop's input and display. Version 9
-/// added `OpenRdp`, `Scancode`, `FramesDone` and `FailCode::CertificateMismatch`. Version 10
-/// added `ClipboardPolicy`, `OpenRdp.clipboard` and `ToAdapter::Clipboard`; a desktop
-/// session's `FromAdapter::Clipboard`; and `KeySym` in an rdp session. Version 11 added
-/// `agent` to `OpenVnc` and `OpenRdp`. Version 12 added `Open.watch`. Version 13
-/// added `FramesDone.queue_bytes` and `ToAdapter::SuppressOutput`. Version 14
-/// added `ToAdapter::NewEpoch` and `FromAdapter::EpochAnswer`. Version 15 added
-/// `OpenRdp.profile`. Version 16 added `OpenRdp.keyboard` and `ToAdapter::Sync`.
-/// Version 17 added `FromAdapter::Audio` and `ToAdapter::AudioDelay`. Version 18 added
-/// `OpenRdp.scale` and `ToAdapter::DesktopResize`. Version 19 replaced `OpenRdp.password` with
-/// `OpenRdp.credentials` ([`RdpCredentials`]), added `OpenRdp.login` ([`RdpLogin`]) and
-/// `FromAdapter::Login`. Version 20 added `FromAdapter::Logon`. Version 21 added `websocket`
-/// ([`WebSocketTransport`]) to `Open`, `OpenExec` and `OpenVnc`. Version 22 added
-/// `ToAdapter::Fetch` and `FromAdapter::Fetched` ([`HostIdentity`]). Version 23 added
-/// `FromAdapter::JobEnded`. Version 24 added `ToAdapter::Window` and `FromAdapter::Window`. Version
-/// 25 added `ToAdapter::File` and `FromAdapter::File` ([`FileStep`], [`FileAnswer`]). Version 26
-/// added `ToAdapter::WindowsTitle`. Version 27 added `Modes.releases`. Version 28 (watching in
-/// depth) added `ToAdapter::Holder`. Version 29 (RDP on real links) added `ToAdapter::Link`.
-/// Version 30 (the VNC keyboard extensions) added `KeySym.code`, and a vnc session's `Sync`.
-/// Version 31 (VNC VeNCrypt) added `VncTarget.cert_sha256`. Version 32 (the outage model) added
-/// `ToAdapter::Lock`. Version 33 (the rich clipboard) added `ClipboardPolicy`'s formats and image
-/// size, and `ToAdapter::RichClipboard` and `FromAdapter::RichClipboard` ([`RichClip`]). Version 34
-/// (Legacy RDP hosts) added `FromAdapter::Legacy`. Version 35 (xrdp hosts) added `RdpAuth::Tls`.
-/// Version 36 (the VNC Extended Clipboard's policy) added `OpenVnc.clipboard`. Version 37 (a
-/// person's typing hidden from the agent) added `JobRequest::Size`, `WriteJob.withheld` and
-/// `JobResult.withheld`.
-/// Version 38 (AAC passthrough) added `OpenRdp.audio_aac` and `AudioFrame.aac`, and renamed
-/// `AudioFrame.opus` to `data`.
-/// Version 39 (RDS deployments) added `OpenRdp.session_hosts` ([`RdpSessionHost`]).
-/// Version 40 (resizing a watched tty job's terminal) added `JobRequest::Resize`.
-/// Version 41 (VNC pacing) added `ToAdapter::LinkFull`.
-/// Version 42 (RDP QoE frame acks) added `FramesDone.render_ms`.
-/// Version 43 (RemoteFX and NSCodec) added `OpenRdp.lean`.
-/// Version 44 (ARC reconnect) added `OpenRdp.reconnect`.
-/// Version 45 (Tight's JPEG) added `ToAdapter::Jpeg`.
-/// Version 46 (per-target audio off) added `OpenRdp.audio`.
-/// Version 47 (a VNC target's CA) replaced `VncTarget.cert_sha256` with `VncTarget.cert`
-/// ([`VncCert`]).
-/// Version 48 (a Windows session's layout) added `FromAdapter::Desk`.
-/// Version 49 (the ack floor on VNC) added `ToAdapter::Paced` and `FromAdapter::CaughtUp`.
-/// Version 50 (whether a VNC desktop still answers) added `ToAdapter::Alive` and
-/// `FromAdapter::Alive`.
+/// The edge ⇄ adapter IPC version. Each channel has a version of its own, raised with every
+/// change to its messages: the two ends exchange it first ([`IpcSocket::hello`]), and a peer of
+/// another build, which says another, is refused.
 pub const IPC_VERSION: u32 = 50;
-/// The supervisor ⇄ edge channel's version. Version 2 added `Spawn.recording`, with the
-/// recording's fd. Version 3 added `Spawn.class`. Version 4 added
-/// `SessionClass::Full`, `Spawned.display` with its two fds, and `Exited.process`. Version 5
-/// added `SessionClass::Lean`. Version 6 added `Spawn.gpu`,
-/// `DisplayPids.encoder` and `ProcessKind::Broker`. Version 8 added
-/// `SpawnFetch`. Version 9 added `SpawnReplay`, `ReplaySpawned` and
-/// `ProcessKind::Replay`. Version 10 added `SpawnDisplay`, `KillDisplay`
-/// and `DisplaySpawned`. Version 11 (edge-restart survival) added `Keep`, `Adopt` and `Adopted`.
-/// Version 12 (the GPU broker's telemetry) added `ToSupervisor::Gpu` and `FromSupervisor::Gpu`.
-/// Version 13 (an admin's operations page) added `ToSupervisor::RenewCertificate` and
-/// `FromSupervisor::Certificate`. Version 14 (an agent run's runner survives an edge restart) added
-/// `Keep.process` and `Adopt.process`. Version 15 (planned maintenance, make-before-break) added
-/// `ToSupervisor::Adopting` and `FromSupervisor::HandOver`.
+/// The supervisor ⇄ edge channel's version.
 pub const CONTROL_IPC_VERSION: u32 = 15;
-/// The supervisor ⇄ dialer channel's version. Version 2 added `ToDialer::Egress`.
-/// Version 3 added `ToDialer::BindAddress`.
+/// The supervisor ⇄ dialer channel's version.
 pub const DIALER_IPC_VERSION: u32 = 3;
-/// The dialer ⇄ adapter channel's version. Version 2 added `DialRequest::Kdc`. Version
-/// 3 added `DialRequest::SessionHost`.
+/// The dialer ⇄ adapter channel's version.
 pub const DIAL_IPC_VERSION: u32 = 3;
-/// The edge ⇄ dialer egress channel's version. Version 2 (Agents in the app) added
-/// `EgressRequest::Provider` and `EgressError::Denied`. Version 3 added
-/// `EgressRequest::Push`. Version 4 added `EgressRequest::Chat`. Version 5
-/// added `EgressRequest::Clients` and `EgressReply::Clients`. Version 6
-/// added `EgressRequest::Mail`. Version 7 added
-/// `EgressRequest::Node`.
+/// The edge ⇄ dialer egress channel's version.
 pub const EGRESS_IPC_VERSION: u32 = 7;
-/// The dialer ⇄ edge client streams' channel's version. Version 2
-/// added `ClientRequest::OpenShell`.
+/// The dialer ⇄ edge client streams' channel's version.
 pub const CLIENTS_IPC_VERSION: u32 = 2;
 /// The exit status of an edge whose node an admin removed from its instance:
 /// the supervisor starts no edge in its place, and `salsa serve` exits with it too.
@@ -589,11 +521,6 @@ impl ClipBytes {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// The bytes themselves, for a receiver that zeroizes or hands them on.
-    pub fn into_vec(mut self) -> Vec<u8> {
-        std::mem::take(&mut self.0)
     }
 }
 
@@ -1119,8 +1046,7 @@ pub struct Notice {
     pub controller_only: bool,
 }
 
-/// Edge → adapter. The first variants keep their places (postcard numbers them in order), so
-/// `Key` stands where `Input` was and the later variants come after `Shutdown`.
+/// Edge → adapter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToAdapter {
     /// Connect to the target and start a shell on a PTY of this size, with `viewer_id` as the
@@ -3913,100 +3839,18 @@ mod tests {
                 CLIENTS_IPC_VERSION,
             ]
         );
-        // The adapter's channel gained OpenVnc, the desktop's input and display, and
-        // two fail codes. OpenRdp, Scancode, FramesDone and
-        // FailCode::CertificateMismatch. ClipboardPolicy, OpenRdp.clipboard and
-        // ToAdapter::Clipboard. OpenVnc.agent and OpenRdp.agent. Open.watch.
-        // FramesDone.queue_bytes and ToAdapter::SuppressOutput.
-        // ToAdapter::NewEpoch and FromAdapter::EpochAnswer. OpenRdp.profile.
-        // OpenRdp.keyboard and ToAdapter::Sync. FromAdapter::Audio and
-        // ToAdapter::AudioDelay. OpenRdp.scale and ToAdapter::DesktopResize.
-        // OpenRdp.credentials and OpenRdp.login, and FromAdapter::Login.
-        // FromAdapter::Logon. Websocket on Open, OpenExec and OpenVnc.
-        // ToAdapter::Fetch and FromAdapter::Fetched.
-        // FromAdapter::JobEnded. ToAdapter::Window and
-        // FromAdapter::Window. ToAdapter::File and FromAdapter::File.
-        // ToAdapter::WindowsTitle.
-        // Modes.releases. Watching in depth:
-        // ToAdapter::Holder. ToAdapter::Link. The VNC keyboard extensions: KeySym.code
-        // and a vnc session's Sync. VNC VeNCrypt: VncTarget.cert_sha256. The outage model:
-        // ToAdapter::Lock. The rich clipboard: ClipboardPolicy's formats and image size,
-        // ToAdapter::RichClipboard and FromAdapter::RichClipboard. Legacy RDP hosts:
-        // FromAdapter::Legacy. xrdp hosts: RdpAuth::Tls. The VNC Extended Clipboard's policy:
-        // OpenVnc.clipboard. A person's typing hidden from the agent: JobRequest::Size,
-        // WriteJob.withheld and JobResult.withheld. AAC passthrough: OpenRdp.audio_aac and
-        // AudioFrame.aac. RDS deployments: OpenRdp.session_hosts. Resizing a watched tty job's
-        // terminal: JobRequest::Resize. VNC pacing: ToAdapter::LinkFull. RDP QoE frame acks:
-        // FramesDone.render_ms. RemoteFX and NSCodec: OpenRdp.lean. ARC reconnect:
-        // OpenRdp.reconnect. Tight's JPEG: ToAdapter::Jpeg. Per-target audio off: OpenRdp.audio.
-        // A VNC target's CA: VncTarget.cert. A Windows session's layout: FromAdapter::Desk.
-        // The ack floor on VNC: ToAdapter::Paced and FromAdapter::CaughtUp.
-        // Whether a VNC desktop still answers: ToAdapter::Alive and FromAdapter::Alive.
+        // Each version, pinned: a change to a channel's messages raises it here too.
         assert_eq!(IPC_VERSION, 50);
-        // DialRequest::Kdc. RDS deployments: DialRequest::SessionHost.
         assert_eq!(DIAL_IPC_VERSION, 3);
-        // Spawn gained the session's class. The full class, Spawned.display
-        // and Exited.process. The lean class. Spawn.gpu, DisplayPids.encoder
-        // and ProcessKind::Broker. Agents in the app: SpawnRunner, RunnerSpawned and ProcessKind::Runner.
-        // SpawnFetch. SpawnReplay, ReplaySpawned and ProcessKind::Replay.
-        // SpawnDisplay, KillDisplay and DisplaySpawned. Edge-restart
-        // survival: Keep, Adopt and Adopted. The GPU broker's telemetry: ToSupervisor::Gpu and
-        // FromSupervisor::Gpu. An admin's operations page: RenewCertificate and Certificate. A
-        // runner kept for the next edge: Keep.process and Adopt.process. Planned maintenance:
-        // ToSupervisor::Adopting and FromSupervisor::HandOver.
         assert_eq!(CONTROL_IPC_VERSION, 15);
-        // The display processes' three channels are new. FromFrame::Done.
-        // ToFrame::Observe and FromFrame::Observation. The tiles (Done's fields,
-        // ToFrame::Tiles, FromFrame::Tiles, Observation.tiles). ToFrame::Still and
-        // FromFrame::Still. Lossy observations: Observation.image's format. A type_secret's
-        // blanks (7), and what is around its ink and its field (8). A tls target's refused
-        // sign-in: FromFrame::XrdpLog and Drawn (9). The audit track recorded at the source:
-        // ToFrame::Audit and FromFrame::Audit (10). Display checkpoints (11). What an agent's
-        // screens greyed: Observation.inks and Typing::Before's field (12). What is around a
-        // secret's ink, laid out alike on another page: Laid.marks (13). A typed secret's echo
-        // found again between the agent's screens: FromFrame::Greyed (14). The audit track's
-        // codec: AuditSample::Size.codec (15). A picture that can't be xrdp's own screen:
-        // FromFrame::Desktop (16).
-        // ToFrame::Exact and FromFrame::Exact: a still screen's pixels for the video's viewer (17).
-        // ToFrame::Direct and FromFrame::Direct: a small change as it is (18).
-        // FromFrame::Whole: the frame a picture stands on, for a held open (19).
-        // ToFrame::Exact.zstd and .have: exact parts as zstd frames, none of what the viewer
-        // has (20).
-        // Observation.cells: what is at the place an act presses (21).
         assert_eq!(frame::FRAME_IPC_VERSION, 21);
-        // The rungs (Rung, Level, Start, Stop, and `rung` on the rest).
-        // Config.color. Frame.droppable and ToEncode::Codec (7).
-        // Frame.coded and FromEncode::Settled. ToEncode::Exact and ToEncode::Sharpen (9).
-        // ToEncode::Pressed (10). ToEncode::Pace (11).
         assert_eq!(encode::ENCODE_IPC_VERSION, 11);
-        // FrameToEncode::Quiet (2).
         assert_eq!(picture::PICTURE_IPC_VERSION, 2);
         assert_eq!(MAX_FDS, 4);
-        // The dialer's channel gained ToDialer::Egress, and the egress is new.
-        // ToDialer::BindAddress.
         assert_eq!(DIALER_IPC_VERSION, 3);
-        // Agents in the app: EgressRequest::Provider and EgressError::Denied.
-        // EgressRequest::Push. EgressRequest::Chat.
-        // EgressRequest::Clients and EgressReply::Clients. EgressRequest::Mail.
-        // EgressRequest::Node.
         assert_eq!(EGRESS_IPC_VERSION, 7);
-        // The client streams' channel. OpenShell.
         assert_eq!(CLIENTS_IPC_VERSION, 2);
-        // The vault's writes (ListSecrets, PutSecret, RemoveSecret and their answers).
-        // Agents in the app: providers' keys (ProviderKey, PutProviderKey, RemoveProviderKey).
-        // SignPush and PushSigned. VaultExport and VaultImport.
-        // NodeKey and SignHello.
-        // EdgeKey. AnchorKey.
-        // UnbindTarget and TargetUnbound.
-        // RenameTarget and TargetRenamed.
-        // SignClientCertificate. SignClientBuild.
         assert_eq!(keys::KEYS_IPC_VERSION, 17);
-        // Agents in the app: the runner's channel. Head::Hear.
-        // Start.resume and Start.max_wait_s, Head::Save, Head::Load, Head::Wait.
-        // Start.about and Start.also. Start.skills
-        // and Head::Skill. Outcome::Target and
-        // Outcome::Model. A runner kept across an edge restart: ToRunner::Again and
-        // FromRunner::Again. Start.guide.
         assert_eq!(runner::RUNNER_IPC_VERSION, 8);
         for channel in Channel::ALL {
             // The right version passes on both ends.

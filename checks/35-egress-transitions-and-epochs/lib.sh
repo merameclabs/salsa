@@ -33,12 +33,11 @@ stats_wait() {
   STATS_BG=()
 }
 
-typed() { # NAME FILE TEXT
+# The keys are the session's own: its probe types `echo TEXT > FILE` (--type, at --type-at-ms),
+# and the testenv's shell wrote the file.
+typed() { # NAME FILE TEXT SECONDS
   local dir_var="${1}_DIR"
-  x11 "$1" xdotool mousemove 100 100
-  x11 "$1" xdotool type --delay 20 "echo $3 > $2"
-  x11 "$1" xdotool key Return
-  wait_for 5 grep -qx -- "$3" "${!dir_var}/$2"
+  wait_for "$4" grep -qx -- "$3" "${!dir_var}/$2"
 }
 
 epochs_json() { # FILE

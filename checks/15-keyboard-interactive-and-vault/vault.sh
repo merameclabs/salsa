@@ -107,9 +107,11 @@ printf 'nul-\0-inside\n' >"$W/nul"
 refuse nul "$W/nul" 1 "the value of nul-one $RULE" nul-one --target t1
 : >"$W/empty"
 refuse empty "$W/empty" 1 "the value of empty-one $RULE" empty-one --target t1
-for f in seven k1025 cr lines nul; do
-  if grep -qF -f <(head -n 1 "$W/$f" | tr -d '\r\0' | head -c 200) "$W/$f.err" 2>/dev/null; then
-    fail "the error for $f shows the value"
+# Each refusal's error (NAME.err), against a part of its value that an echo of it would carry.
+for shown in short:seven77 long:kkkkkkkkkkkkkkkk cr:carriage cr:return lines:first-line lines:second-line nul:-inside; do
+  [[ -s $W/${shown%%:*}.err ]] || fail "no error was kept for ${shown%%:*}"
+  if grep -qF -- "${shown#*:}" "$W/${shown%%:*}.err"; then
+    fail "the error for ${shown%%:*} shows the value: $(cat "$W/${shown%%:*}.err")"
   fi
 done
 "$SALSA_BIN" secret set --help >"$W/help.out" 2>&1 || true

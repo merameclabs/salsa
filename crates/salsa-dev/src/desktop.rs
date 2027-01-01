@@ -8,11 +8,11 @@
 //! fails on a stream that breaks one.
 //!
 //! `--with-shift` holds Left Shift around each character that needs it on a
-//! US layout, as a person's typing does; `--clipboard-send` and `--clipboard-send-file` send a
+//! US layout, as a person's typing does; `--clipboard-send` sends a
 //! clipboard `Text` once the session is open, before any key; `--until-clipboard N` ends the hold
 //! once N `Text`s have arrived; and the JSON lists each `Text` received (`clipboard`) and each
-//! notice's `detail`. The rich clipboard: `--clipboard-send-html` and
-//! `--clipboard-send-png` make it a `Rich`, and a `Rich` received is listed with its `formats`
+//! notice's `detail`. The rich clipboard: `--clipboard-send-html`
+//! makes it a `Rich`, and a `Rich` received is listed with its `formats`
 //! and each format's bytes.
 //!
 //! With `--egress passthrough` the probe is a passthrough client. It applies
@@ -166,6 +166,8 @@ pub struct Options {
     pub target: String,
     pub hold_ms: u64,
     pub type_text: Option<String>,
+    /// `--type-at-ms N`: the keys go N ms after the first frame, not as the session opens.
+    pub type_at_ms: Option<u64>,
     pub session_file: Option<PathBuf>,
     pub expect_error: Option<String>,
     /// `Open.egress`, if any.
@@ -185,14 +187,12 @@ pub struct Options {
     /// `--codes-of TEXT` (the VNC keyboard extensions): `type_text`'s keysyms carry the US
     /// scancodes of TEXT's characters ([`keysyms_with_codes`]).
     pub codes_of: Option<String>,
-    /// `--clipboard-send` or `--clipboard-send-file`: a clipboard `Text`, sent once
+    /// `--clipboard-send`: a clipboard `Text`, sent once
     /// the session is open and before `type_text`'s keys.
     pub clipboard_send: Option<String>,
     /// `--clipboard-send-html` (the rich clipboard): the clipboard goes as a `Rich` with this
     /// HTML.
     pub clipboard_send_html: Option<String>,
-    /// `--clipboard-send-png`: the clipboard goes as a `Rich` with this PNG.
-    pub clipboard_send_png: Option<Vec<u8>>,
     /// `--until-clipboard N`: the hold ends once N `Text`s have arrived.
     pub until_clipboard: Option<u64>,
     /// `--end-file FILE`: the hold ends once FILE exists, looked for every [`END_FILE_POLL`].
@@ -224,8 +224,6 @@ pub struct Options {
     pub expect_close: Option<u16>,
     /// `--audio`: `Open.audio`.
     pub audio: bool,
-    /// `--audio-aac` (AAC passthrough): `Open.audio` is `aac`.
-    pub audio_aac: bool,
     /// `--drop-audio-every N`: every N-th channel-7 datagram is discarded, first; 0 none.
     pub drop_audio_every: u64,
     /// `--audio-delay MS`: one `AudioDelay`, after the first `OpusFrame`.
@@ -383,6 +381,7 @@ enum Act {
     Drop(Drop),
     Show(Visibility),
     Lost,
+    Type,
 }
 
 impl Options {
@@ -394,6 +393,7 @@ impl Options {
             self.away_at_ms.map(|t| (t, Act::Show(Visibility::Away))),
             self.show_at_ms.map(|t| (t, Act::Show(Visibility::Visible))),
             self.lost_at_ms.map(|t| (t, Act::Lost)),
+            self.type_at_ms.map(|t| (t, Act::Type)),
         ]
         .into_iter()
         .flatten()
@@ -864,11 +864,7 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
             egress: o.egress,
             size: o.size,
             keyboard: o.keyboard.clone(),
-            audio: if o.audio_aac {
-                Some(AudioCodec::Aac)
-            } else {
-                o.audio.then_some(AudioCodec::Opus)
-            },
+            audio: o.audio.then_some(AudioCodec::Opus),
             scale: o.scale,
             ..Open::default()
         }))
@@ -960,12 +956,12 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
     for &locks in &o.syncs {
         client.send_input(&InputMessage::Sync { locks }).await?;
     }
-    if o.clipboard_send_html.is_some() || o.clipboard_send_png.is_some() {
+    if o.clipboard_send_html.is_some() {
         client
             .send_clipboard(&ClipboardMessage::Rich {
                 text: o.clipboard_send.clone(),
                 html: o.clipboard_send_html.clone(),
-                png: o.clipboard_send_png.clone(),
+                png: None,
             })
             .await?;
     } else if let Some(text) = &o.clipboard_send {
@@ -1039,45 +1035,10 @@ pub async fn probe(o: &Options) -> Result<(Value, bool)> {
         wait_resize(o, &mut client, opened_at, &mut seen).await?;
     }
     if seen.closed.is_none()
+        && o.type_at_ms.is_none()
         && let Some(text) = &o.type_text
     {
-        // Keys go to the window under the pointer: the testenv's xterm.
-        let pointer = Pointer {
-            x: 100,
-            y: 100,
-            buttons: 0,
-            wheel: None,
-            seq: None,
-            relative: None,
-        };
-        client.send_input(&InputMessage::Pointer(pointer)).await?;
-        if o.scancodes {
-            for (code, down) in scancodes(text)? {
-                client
-                    .send_input(&InputMessage::Scancode { code, down })
-                    .await?;
-            }
-        } else if let Some(codes_of) = &o.codes_of {
-            for (keysym, down, code) in keysyms_with_codes(text, codes_of)? {
-                client
-                    .send_input(&InputMessage::KeySym {
-                        keysym,
-                        down,
-                        code: Some(code),
-                    })
-                    .await?;
-            }
-        } else {
-            for (keysym, down) in keysyms(text, o.with_shift) {
-                client
-                    .send_input(&InputMessage::KeySym {
-                        keysym,
-                        down,
-                        code: None,
-                    })
-                    .await?;
-            }
-        }
+        type_keys(&mut client, o, text).await?;
     }
     let hold = Instant::now() + Duration::from_millis(o.hold_ms);
     // `--until-clipboard N`: N `Text`s have arrived. Never, without the flag. A resume refused
@@ -1192,6 +1153,48 @@ async fn wait_resize(
     }
 }
 
+/// `--type`'s keys: the pointer over the testenv's xterm, then the text as `o` says to send it.
+async fn type_keys(client: &mut Client, o: &Options, text: &str) -> Result<()> {
+    // Keys go to the window under the pointer: the testenv's xterm.
+    let pointer = Pointer {
+        x: 100,
+        y: 100,
+        buttons: 0,
+        wheel: None,
+        seq: None,
+        relative: None,
+    };
+    client.send_input(&InputMessage::Pointer(pointer)).await?;
+    if o.scancodes {
+        for (code, down) in scancodes(text)? {
+            client
+                .send_input(&InputMessage::Scancode { code, down })
+                .await?;
+        }
+    } else if let Some(codes_of) = &o.codes_of {
+        for (keysym, down, code) in keysyms_with_codes(text, codes_of)? {
+            client
+                .send_input(&InputMessage::KeySym {
+                    keysym,
+                    down,
+                    code: Some(code),
+                })
+                .await?;
+        }
+    } else {
+        for (keysym, down) in keysyms(text, o.with_shift) {
+            client
+                .send_input(&InputMessage::KeySym {
+                    keysym,
+                    down,
+                    code: None,
+                })
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Does a timed act: the connection it leaves, a new one after a drop.
 async fn act_now(
     act: Act,
@@ -1212,6 +1215,12 @@ async fn act_now(
         Act::Lost => {
             client.send_feedback(&FeedbackMessage::Lost).await?;
             seen.restarts = true;
+            Ok(client)
+        }
+        Act::Type => {
+            if let Some(text) = &o.type_text {
+                type_keys(&mut client, o, text).await?;
+            }
             Ok(client)
         }
         Act::Drop(d) => drop_and_resume(d, client, o, viewer_id, opened_at, seen).await,
@@ -1656,12 +1665,9 @@ async fn next(
                 }
             }
             Event::Audio {
-                message: AudioMessage::AacFrame(f),
-                datagram,
-                bytes,
-            } => seen
-                .audio
-                .aac_frame(f.aac.len(), &f.config, datagram.then_some(bytes)),
+                message: AudioMessage::AacFrame(_),
+                ..
+            } => bail!("the server sent an AacFrame, and the probe asked for Opus"),
             Event::Closed(code, reason) => {
                 if seen.expect_close.is_none() {
                     bail!("the server closed the connection ({code:?}, {reason:?})")

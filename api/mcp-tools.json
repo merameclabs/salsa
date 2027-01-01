@@ -2,7 +2,7 @@
   {
     "name": "session_open",
     "title": "Open a session",
-    "description": "Open a session on a target: shells and files on ssh, a desktop on vnc or rdp; or, with ephemeral, on a sandbox of its own. The same open_key in the same run returns the same session (created=false); on another target it is precondition_failed. After idle_ttl_ms without calls it suspends (drops its connection, keeps its handle); the next call reconnects it and says resumed=true. session_close ends it; its jobs keep running either way. On vnc or rdp the result has the screen as a PNG image, at most image's size.",
+    "description": "Open a session on a target: shells and files on ssh, a desktop on vnc or rdp; or, with ephemeral, on a sandbox of its own. The same open_key in the same run returns the same session (created=false); on another target it is precondition_failed. After idle_ttl_ms without calls it suspends (drops its connection, keeps its handle); the next call reconnects it and says resumed=true. session_close ends it; its jobs keep running either way. On vnc or rdp the result has the screen as an image, at most image's size.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -235,7 +235,7 @@
         },
         "justification": {
           "type": "string",
-          "description": "Why the command runs, for the server's log: at most 1000 characters.",
+          "description": "Why the command runs: the user sees it when asked to confirm.",
           "maxLength": 1000
         },
         "sudo": {
@@ -245,7 +245,7 @@
         },
         "sudo_secret_ref": {
           "type": "string",
-          "description": "The name of a secret in the server's config that answers sudo's password prompt. Only with sudo: true.",
+          "description": "The name of a vault secret bound to the target that answers sudo's password prompt. Only with sudo: true.",
           "pattern": "^[a-z0-9][a-z0-9._-]{0,62}(?![\\s\\S])"
         },
         "step": {
@@ -549,7 +549,7 @@
         },
         "timeout_ms": {
           "type": "integer",
-          "description": "How long to wait for the job to end, in milliseconds: 0 to 300,000, capped at 25,000. Default 10,000.",
+          "description": "How long to wait, in milliseconds: 0 to 300,000, capped at 25,000. Default 10,000.",
           "minimum": 0,
           "maximum": 300000,
           "default": 10000
@@ -589,7 +589,7 @@
   {
     "name": "observe",
     "title": "See the screen",
-    "description": "See a desktop session's screen again, as a PNG, with a one-line summary: frame, the image's and the screen's sizes, the region, the pointer (cursor) on the whole-screen image. The image is the screen scaled into the session's image profile. region zooms in: part of the screen, at full detail when it fits the profile. A region's image has its own pixels; act's coordinates are always the whole-screen image's. if_changed_since=frame (an earlier result's) returns no image (omitted=unchanged) while the screen is unchanged since; leave it out when you no longer have that image. max_bytes leaves out a larger PNG (omitted=max_bytes). draw_cursor draws the pointer as an arrow. settle waits first: until quiet by default (also change_then_quiet, change); what already animates holds it unless in ignore; settled=false at timeout_ms. events: unsolicited_change, display_changed; active_regions: what animates. silent_ms: how long the desktop has not answered; the image may be old. Read-only, and it never waits for an act.",
+    "description": "See a desktop session's screen again, with a one-line summary: frame, the image's and the screen's sizes, the region, the pointer (cursor) on the whole-screen image. The image is the screen scaled into the session's image profile. region zooms in: part of the screen, at full detail when it fits the profile. A region's image has its own pixels; act's coordinates are always the whole-screen image's. if_changed_since=frame (an earlier result's) returns no image (omitted=unchanged) while the screen is unchanged since; leave it out when you no longer have that image. Over max_bytes, the PNG comes as a JPEG, or omitted=max_bytes. draw_cursor draws the pointer as an arrow. settle waits first: until quiet by default (also change_then_quiet, change); what already animates holds it unless in ignore; settled=false at timeout_ms. events: unsolicited_change, display_changed; active_regions: what animates. silent_ms: how long the desktop has not answered; the image may be old. Read-only, and it never waits for an act.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -654,7 +654,7 @@
         },
         "max_bytes": {
           "type": "integer",
-          "description": "Leave out a PNG over this many bytes: 16384 to 3145728.",
+          "description": "The image's most bytes (a larger PNG comes as a JPEG): 16384 to 3145728.",
           "minimum": 16384,
           "maximum": 3145728,
           "default": 3145728

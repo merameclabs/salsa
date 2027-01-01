@@ -5,7 +5,7 @@
 //   home to the element's `salsa-ready`, each from a new navigation to home.
 // With SALSA_APP_PERF_OUT it makes 22 of each, leaves the first two out, and writes
 // {"home_ready_ms", "ssh_open_ms", "samples"}; without it, it makes three of each and checks that
-// each completes. checks/app-perf.sh runs it alone, with every CPU kept awake.
+// each completes. checks/53-the-app-shell-design-system/app-perf.sh runs it alone, with every CPU kept awake.
 
 import { writeFileSync } from 'node:fs';
 

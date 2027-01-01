@@ -15,7 +15,7 @@ import { type AppsHost, hostCall, liveStats, openHost, playVideo, startHost, vie
 //   call through the host, the handshake, the Join and the join still;
 // - frame rate: one view over 10 s, pictures drawn a second, decoded on the iframe's main thread.
 // With SALSA_LIVE_PERF_OUT set, it writes {"first_picture_ms": {"n", "p50", "p95"}, "fps"} there
-// (checks/perf.sh); without it, it only checks that it ran.
+// (checks/46-lite-viewer-mcp-apps-embed/perf.sh); without it, it only checks that it ran.
 
 const VIEWS = 12;
 const FPS_SECONDS = 10;

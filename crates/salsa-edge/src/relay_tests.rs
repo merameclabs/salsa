@@ -508,6 +508,44 @@ async fn an_agent_s_call_is_carried_to_the_node_its_session_is_on() {
     assert_eq!(relay::open_elsewhere(&n2, "", Some("k"), None).await, None);
 }
 
+/// An agent's REST call on a session whose node is up by the store but can't be linked to is
+/// 503 `busy` in the agents' error body, and retryable: the session is still there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_s_call_to_a_node_that_doesn_t_answer_is_busy() {
+    use axum::response::IntoResponse as _;
+    let dir = tempfile::tempdir().unwrap();
+    let n1 = node(dir.path(), 1).await;
+    let mut n2 = node(dir.path(), 2).await;
+    n2.relay = Arc::new(Relay::new(Some(Arc::new(Silent(Nodes(n2.db.clone()), "n1")))).unwrap());
+    let handle = "sh-0123456789abcdef01234567";
+    place(&n1, handle, None).await;
+
+    let (method, uri, headers) = agent_request(
+        &format!("/api/v1/sessions/{handle}/observe"),
+        &[("authorization", "DPoP x")],
+    );
+    let refused = crate::api::carry(&n2, &method, &uri, &headers, Body::empty())
+        .await
+        .expect("node 2 answers")
+        .expect_err("node 1 didn't answer");
+    assert_eq!(refused.code, crate::api::Code::Busy);
+    let answer = refused.into_response();
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(answer.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "busy");
+    assert_eq!(body["error"]["retryable"], true);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("didn't answer"),
+        "{body}"
+    );
+}
+
 /// A request of `--dev`'s browser's (the dev user) to `state`'s router: its status and JSON body.
 async fn dev_call(
     state: &AppState,

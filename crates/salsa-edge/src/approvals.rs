@@ -156,7 +156,8 @@ pub(crate) struct Approval {
     /// The user the agent acts for, as people read them (their email, else their id, or `the dev
     /// user`): `None` for an approval made before it was kept.
     pub(crate) user_label: Option<String>,
-    /// The agent's kind (`dev`, `client` or `connector`) and the name people see.
+    /// The agent's kind (`dev`, `client`, `connector`, `service` or `run`) and the name people
+    /// see.
     pub(crate) agent_kind: &'static str,
     pub(crate) agent_name: String,
     pub(crate) target: String,

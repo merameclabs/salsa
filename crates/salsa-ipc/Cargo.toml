@@ -26,6 +26,6 @@ workspace = true
 [dev-dependencies]
 # GfxProfile's serde names, as the edge's config and stats write them.
 serde_json.workspace = true
-# `pause`'s tests run on a paused clock.
 tempfile.workspace = true
+# `pause`'s tests run on a paused clock.
 tokio = { workspace = true, features = ["test-util"] }

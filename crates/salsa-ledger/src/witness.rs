@@ -80,7 +80,7 @@ pub struct Witnesses {
 
 impl Witnesses {
     /// [`Self::new`], then [`Self::resume`], as an edge that starts alone does (`take_up`).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn open(config: &[Witness], anchors: Arc<Anchors>, version: &str) -> Result<Arc<Self>> {
         let witnesses = Self::new(config, anchors, version)?;
         witnesses.resume()?;

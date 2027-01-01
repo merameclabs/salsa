@@ -1,7 +1,6 @@
 //! A person's agents: which agents act
 //! for a principal, and their live sessions as a page lists them. The contract's operations serve
-//! them (`me_agents_api`'s kill switch and lease, `me_approvals_api`'s `agent_session_list`); the
-//! old page's `/api/agents…` routes went with the old page.
+//! them (`me_agents_api`'s kill switch and lease, `me_approvals_api`'s `agent_session_list`).
 //!
 //! - **The caller's agents:** in `--dev`, `dev`; in login mode, the apps the user granted (newest
 //!   first), then their live connector tokens (newest first); then the runs Salsa started for

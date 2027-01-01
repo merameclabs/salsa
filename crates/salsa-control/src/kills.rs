@@ -102,7 +102,7 @@ pub enum Lifted {
     Lifted { kill: KillRow, lift: KillRow },
 }
 
-/// `Some(problem)` when `reason` isn't a kill's reason.
+/// Refuses a `reason` that isn't a kill's, with why.
 pub fn check_reason(reason: &str) -> Result<(), String> {
     if reason.chars().count() > MAX_REASON_CHARS || reason.chars().any(char::is_control) {
         return Err(format!(
@@ -125,7 +125,8 @@ pub enum AgentKind {
 }
 
 impl AgentKind {
-    /// The policy schema's word for it (`Agent.kind`): `dev`, `service`, `client` or `connector`.
+    /// The policy schema's word for it (`Agent.kind`): `dev`, `service`, `client`, `connector`
+    /// or `run`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dev => "dev",
@@ -166,7 +167,7 @@ pub fn agent_form(id: &str) -> Option<AgentKind> {
 
 /// The refusal of an id that isn't an agent's form.
 pub fn not_an_agent(id: &str) -> String {
-    format!("{id} isn't an agent: dev, sp-…, mc-…/for:u-… or ct-…/for:u-…")
+    format!("{id} isn't an agent: dev, sp-…, mc-…/for:u-…, ct-…/for:u-… or ru-…/for:u-…")
 }
 
 /// The refusal of a well-formed id that names nothing.
@@ -627,7 +628,7 @@ mod tests {
         }
         assert_eq!(
             not_an_agent("x"),
-            "x isn't an agent: dev, sp-…, mc-…/for:u-… or ct-…/for:u-…"
+            "x isn't an agent: dev, sp-…, mc-…/for:u-…, ct-…/for:u-… or ru-…/for:u-…"
         );
 
         // A kill's reason.

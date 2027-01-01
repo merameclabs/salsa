@@ -934,3 +934,35 @@ fn mcp_tool_definitions_follow_the_rules() {
     }
     assert!(!act.contains("150 ms"), "the quiet wait is gone");
 }
+
+/// The answer to a call whose node didn't answer is a result as every other: the tool error
+/// `busy`, with `resultType` and `serverInfo`; an older client's has no `resultType`.
+#[tokio::test]
+async fn a_call_whose_node_didnt_answer_is_a_complete_busy_result() {
+    use http_body_util::BodyExt;
+    let call = br#"{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}"#;
+    let answer = |older| async move {
+        let response = busy(call, "the node that holds the session", "timed out", older);
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let newer = answer(false).await;
+    assert_eq!(newer["id"], 7);
+    let result = &newer["result"];
+    assert_eq!(result["resultType"], "complete", "{newer}");
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "salsa"
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["structuredContent"],
+        json!({"code": "busy", "retryable": true, "message":
+            "the node that holds the session didn't answer (timed out): try again shortly"})
+    );
+    let older = answer(true).await;
+    assert_eq!(older["result"]["isError"], true);
+    assert_eq!(older["result"]["structuredContent"]["code"], "busy");
+    assert!(older["result"].get("resultType").is_none(), "{older}");
+}

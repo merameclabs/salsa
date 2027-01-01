@@ -30,12 +30,16 @@ jq -e '[.budget[].field] as $fields | all($fields[]; . as $f | $ARGS.named.out.p
 # A budget's limit is its gate's own line, and its size what its gate's bundle.sh prints here.
 for gate in 53-the-app-shell-design-system 52-embeddable-viewer-the-client-library; do
   measured=$(bash "checks/$gate/bundle.sh" 2>/dev/null) || fail "checks/$gate/bundle.sh failed"
+  lines=0
   while read -r key field limit; do
+    lines=$((lines + 1))
     [[ $(jq -r --arg k "$key" '.budget[] | select(.key == $k) | .limit' <<<"$out") == "$limit" ]] ||
       fail "$key's limit isn't its gate's ($limit, checks/$gate/gate.sh): $(jq -c --arg k "$key" '.budget[] | select(.key == $k)' <<<"$out")"
     jq -e --arg f "$field" --argjson m "$measured" '.sizes[$f] == $m[$f]' <<<"$out" >/dev/null ||
       fail "$key isn't what its gate's bundle.sh prints: $(jq -c --arg f "$field" '.sizes[$f]' <<<"$out"), not $(jq -c --arg f "$field" '.[$f]' <<<"$measured")"
   done < <(sed -n 's/^metric bundle \([a-z_]*\) \.\([a-z_]*\) le \([0-9.]*\) kB .*/\1 \2 \3/p' "checks/$gate/gate.sh")
+  ((lines == $(jq --argjson m "$measured" '$m | length' <<<"$out"))) ||
+    fail "checks/$gate/gate.sh has $lines \`metric bundle KEY .FIELD le N kB\` lines for the $(jq --argjson m "$measured" '$m | length' <<<"$out") sizes its bundle.sh prints"
 done
 # The files a budget lists are what its size counts, to the byte (gzip -9 of each, as bundle.sh's).
 uneven=$(jq -r '. as $o | [.budget[] | .field as $f | select(($o.parts[$f].files | map(.gzip) | add) != ($o.sizes[$f] * 1000 | round)) | "\(.key): its files are \($o.parts[$f].files | map(.gzip) | add) bytes, its size \($o.sizes[$f]) kB"] | join("; ")' <<<"$out")

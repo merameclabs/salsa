@@ -1993,6 +1993,12 @@ async fn a_registered_field_template_types_without_a_person() {
     assert_eq!(a.status.as_u16(), 400, "{a:?}");
     assert!(a.json.to_string().contains("wasn't confirmed"), "{a:?}");
     state.approvals.decide(&id, true).unwrap();
+    // A name a template can't have: the path's `template`, not the target's `name`.
+    let bad = "/api/v1/admin/targets/desk/templates/Login".to_owned();
+    let a = http("PUT", bad, create(), Some(json!({"approval": id}))).await;
+    assert_eq!(a.status.as_u16(), 400, "{a:?}");
+    assert_eq!(a.json["errors"][0]["in"], "path", "{a:?}");
+    assert_eq!(a.json["errors"][0]["name"], "template", "{a:?}");
     // An edit names its precondition.
     let a = http("PUT", one.clone(), None, Some(json!({"approval": id}))).await;
     assert_eq!(a.status.as_u16(), 428, "{a:?}");

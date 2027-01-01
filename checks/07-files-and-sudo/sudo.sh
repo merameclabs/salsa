@@ -139,9 +139,9 @@ bad_config() { # NAME PATTERN [STATE]: $W/bad.toml must make salsa serve fail, w
 }
 target_block() { target_toml dev-ssh "$SSHD_PORT" "$SSHD_HOSTKEY"; }
 # There is no dev secret file: the secrets are in the vault (`salsa secret set` and keys/vault/
-# in the state directory). A config that names one is refused.
+# in the state directory). A config that names one is refused: `[secrets]` is no table.
 { printf '[secrets]\ndev_file = "s.toml"\n\n'; target_block; } >"$W/bad.toml"
-bad_config "a dev secret file" "salsa secret set"
+bad_config "a dev secret file" 'unknown field `secrets`'
 # vault_state NAME: a state directory whose vault holds one good secret, as `salsa secret set`
 # wrote it; sets VS (the state directory) and VF (the secret's file).
 vault_state() {

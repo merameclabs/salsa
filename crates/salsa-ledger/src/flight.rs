@@ -204,7 +204,7 @@ pub async fn watch(stop: CancellationToken) {
     };
     let ask = dir.join(DUMP);
     // A file made in the directory ends the wait (inotify); where the directory can't be
-    // watched, it is looked at every [`POLL`], as it was.
+    // watched, it is looked at every [`POLL`].
     let mut made = salsa_ipc::writes::Writes::made_in(&dir).ok();
     let mut first = true;
     loop {
