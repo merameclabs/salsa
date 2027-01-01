@@ -168,14 +168,6 @@ impl Store {
         Ok(Removal::Removed)
     }
 
-    /// Removes user `user_id`'s passkey `id`: whether they had it. Another user's is untouched.
-    pub fn remove_passkey(&mut self, user_id: &str, id: &str) -> Result<bool> {
-        Ok(self.conn.execute(
-            "DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2",
-            params![id, user_id],
-        )? > 0)
-    }
-
     /// The passkey registered with `credential_id`, when it belongs to the user whose handle is
     /// `handle`.
     pub fn passkey_for_sign_in(
@@ -339,14 +331,14 @@ mod tests {
         assert_eq!(store.passkeys(&alice).unwrap()[0].last_used_at, Some(60));
 
         // Removing: only one's own; another user's id is not found, and stays.
-        assert!(!store.remove_passkey(&bob, &a2.id).unwrap());
-        assert!(
-            !store
-                .remove_passkey(&alice, "pk-000000000000000000000000")
-                .unwrap()
+        let mut remove = |user: &str, id: &str| store.remove_own_passkey(user, id, |_| true);
+        assert_eq!(remove(&bob, &a2.id).unwrap(), Removal::NotFound);
+        assert_eq!(
+            remove(&alice, "pk-000000000000000000000000").unwrap(),
+            Removal::NotFound
         );
-        assert!(store.remove_passkey(&alice, &a2.id).unwrap());
-        assert!(!store.remove_passkey(&alice, &a2.id).unwrap());
+        assert_eq!(remove(&alice, &a2.id).unwrap(), Removal::Removed);
+        assert_eq!(remove(&alice, &a2.id).unwrap(), Removal::NotFound);
         assert_eq!(store.passkeys(&alice).unwrap().len(), 2);
         assert_eq!(store.passkeys(&bob).unwrap(), [b1]);
 

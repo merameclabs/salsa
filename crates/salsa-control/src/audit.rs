@@ -1334,7 +1334,6 @@ impl AuditFilter {
             .as_deref()
             .and_then(salsa_ipc::session_code_prefix)
         {
-            // A session's code, or a whole id in either case (its own bytes, as the keys read it).
             // A session's code: the start of its id, compared as bytes on both stores.
             arg(
                 &mut sql,
@@ -1382,7 +1381,7 @@ fn sql_int(n: u64) -> crate::db::types::Value {
 }
 
 /// `text` for a `LIKE` pattern escaped by a backslash: its `%`, `_` and backslashes match themselves.
-fn like_escape(text: &str) -> String {
+pub(crate) fn like_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '%' | '_' | '\\') {
@@ -1738,7 +1737,8 @@ impl Store {
     }
 
     /// [`Store::audit_append`] of each of `entries` (actor, subject, event, Unix seconds), in
-    /// order, in one transaction: `salsa-dev seed`'s thousands of sessions at once.
+    /// order, in one transaction: what the edge's audit writer has queued, or `salsa-dev seed`'s
+    /// thousands of sessions at once.
     pub fn audit_append_all(&mut self, entries: &[(String, String, Event, i64)]) -> Result<()> {
         // Whole: any failure is the batch's, which the edge's writer appends again one by one.
         let tx = self
@@ -1766,17 +1766,18 @@ impl Store {
         open_sessions(&self.conn)
     }
 
-    /// Closes every session [`Store::open_sessions`] lists with a `session.closed` of `reason`
-    /// `unclean_shutdown`, its owner as actor, at Unix seconds `now`, in the order they opened,
-    /// in one transaction: a second call closes none. Returns the sessions closed.
-    pub fn close_unclean_sessions(&mut self, now: i64) -> Result<Vec<OpenSession>> {
+    /// [`Store::close_unclean_sessions_but`], with none adopted.
+    #[cfg(test)]
+    pub(crate) fn close_unclean_sessions(&mut self, now: i64) -> Result<Vec<OpenSession>> {
         self.close_unclean_sessions_but(now, &[])
     }
 
-    /// [`Store::close_unclean_sessions`], but for the sessions in `adopted`, which live on: an
-    /// edge started in a dead one's place adopted them (edge-restart survival). Through a node's
-    /// connection ([`Store::on_node`]) it closes only that node's sessions, and those of no node:
-    /// another node's go on.
+    /// Closes every session [`Store::open_sessions`] lists with a `session.closed` of `reason`
+    /// `unclean_shutdown`, its owner as actor, at Unix seconds `now`, in the order they opened,
+    /// in one transaction: a second call closes none. Returns the sessions closed. The sessions
+    /// in `adopted` live on: an edge started in a dead one's place adopted them. Through a
+    /// node's connection ([`Store::on_node`]) it closes only that node's sessions, and those of
+    /// no node: another node's go on.
     pub fn close_unclean_sessions_but(
         &mut self,
         now: i64,

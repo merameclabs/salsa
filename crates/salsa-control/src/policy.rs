@@ -28,7 +28,7 @@
 //! - **The built-in policy** ([`BUILT_IN`], version 0) is in force until `salsa policy set` stores
 //!   a version ([`Store::set_policy`]). A policy's hash is the SHA-256 of its text.
 //!
-//! Nothing here parses at start: the schema is parsed at its first use (F2: Cedar costs about
+//! Nothing here parses at start: the schema is parsed at its first use (Cedar costs about
 //! 4 MB of the edge's memory).
 
 use std::collections::{HashMap, HashSet};
@@ -434,7 +434,7 @@ impl Policy {
     /// Cedar skips a policy whose evaluation finds less than 100 KiB of stack left ("recursion
     /// limit reached"): a hold or a forbid would then go unheeded. The evaluation runs where at
     /// least [`DECIDE_STACK`] is free, on a stack of its own when the caller's is short, as a
-    /// deep async task's can be (found when the edge's futures grew).
+    /// deep async task's can be.
     pub fn decide(
         &self,
         agent: &Agent,
@@ -633,9 +633,8 @@ impl Store {
         known: Option<(i64, &str)>,
     ) -> Result<Facts> {
         use crate::Principal;
-        // One statement: one snapshot, where a transaction
-        // of a read each was five statements on Postgres. `?4` is the id whose name it reads,
-        // `?5` a hosted client's.
+        // One statement: one snapshot, in one round trip on Postgres. `?4` is the id whose name
+        // it reads, `?5` a hosted client's.
         let email = "(SELECT email FROM users WHERE id = ?4)";
         let service = "(SELECT name FROM service_principals WHERE id = ?4)";
         let (name, client): (Option<(&str, &str)>, Option<&str>) = match principal {
@@ -838,8 +837,11 @@ fn renamed_target(text: &str, name: &str, to: &str) -> Option<String> {
         let c = bytes[i];
         if c.is_ascii_whitespace() {
             i += 1;
-        } else if text[i..].starts_with("//") {
-            i = text[i..].find('\n').map_or(bytes.len(), |n| i + n);
+        } else if bytes[i..].starts_with(b"//") {
+            i = bytes[i..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |n| i + n);
         } else if c == b'"' {
             let start = i + 1;
             i = start;
@@ -854,7 +856,7 @@ fn renamed_target(text: &str, name: &str, to: &str) -> Option<String> {
                 i += 1;
             }
             tokens.push(Token::Ident(&text[start..i]));
-        } else if text[i..].starts_with("::") {
+        } else if bytes[i..].starts_with(b"::") {
             tokens.push(Token::Path);
             i += 2;
         } else {
@@ -2032,6 +2034,19 @@ mod tests {
             session_hosts: Vec::new(),
             rdp_login: Default::default(),
         }
+    }
+
+    /// A policy may hold a character outside ASCII between its tokens (Cedar's grammar takes
+    /// any Unicode space there): a rename reads past it, and renames as it does any policy.
+    #[test]
+    fn a_rename_reads_a_policy_with_a_space_outside_ascii() {
+        let text = "permit(principal, action, resource\u{a0}== Salsa::Target::\"old\");";
+        Policy::parse(text.as_bytes()).expect("Cedar takes a no-break space between tokens");
+        assert_eq!(
+            renamed_target(text, "old", "new").as_deref(),
+            Some("permit(principal, action, resource\u{a0}== Salsa::Target::\"new\");")
+        );
+        assert_eq!(renamed_target(text, "other", "new"), None);
     }
 
     #[test]

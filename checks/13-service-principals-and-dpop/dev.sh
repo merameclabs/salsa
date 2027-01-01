@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Gate 13: --dev's principal and its files, and the end of the dev token.
-# - At start, a dev-api.json left from an earlier build is deleted; dev-agent.json and
-#   dev-agent-key.pem have exactly their fields and form, each 0600; the log has `dev principal
-#   ready` with the key's thumbprint.
+# - At start, dev-agent.json and dev-agent-key.pem have exactly their fields and form, each 0600;
+#   the log has `dev principal ready` with the key's thumbprint.
 # - salsa exec works with no setup, by --state-dir and by $SALSA_STATE_DIR, and through a copy of
 #   the files elsewhere; --agent-file beats SALSA_AGENT_FILE, which beats the dev file, and an empty
 #   SALSA_AGENT_FILE counts as unset; salsa mcp --state-dir works (mcp_agents.py).
@@ -20,11 +19,7 @@ dcli() { # NAME ARGS...: salsa ARGS…, with no agent file in the environment
   env -u SALSA_AGENT_FILE -u SALSA_STATE_DIR "$SALSA_BIN" "$@" >"$W/$name.out" 2>"$W/$name.err" </dev/null || RC=$?
 }
 
-# A stale dev-api.json is deleted at start.
-mkdir -p "$W/dev"
-printf '{"url":"https://127.0.0.1:1","token":"%s"}\n' "$(printf '0%.0s' $(seq 64))" >"$W/dev/dev-api.json"
 dev_mode
-[[ ! -e $STATE/dev-api.json ]] || fail "salsa serve --dev left a stale dev-api.json"
 
 # The files.
 K=$STATE/dev-agent-key.pem

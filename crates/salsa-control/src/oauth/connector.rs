@@ -7,7 +7,7 @@
 //! - **Its row** has an id `ct-` + 24 hex, its user, a name, its audience (the cell's MCP server
 //!   when minted), its tools and targets, and its times. It lives 300 s to 24 h.
 //! - **The checks** ([`ConnectorTokens::check`]), in order: its form, its row, its expiry, its
-//!   audience. The first failure is the reason.
+//!   audience, its user not turned off. The first failure is the reason.
 //! - **Its principal** is `ct-…/for:u-…` ([`crate::ConnectorPrincipal`]): the user is the subject,
 //!   the token the actor.
 

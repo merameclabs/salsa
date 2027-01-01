@@ -56,7 +56,7 @@ pub(crate) trait Egress: Send + Sync {
     /// A connection to `host` (a name, or an IP literal without brackets) on `port`.
     fn dial<'a>(&'a self, host: &'a str, port: u16) -> Dialing<'a>;
 
-    /// A connection to the LLM provider `name` (Agents in the app), whose address the dialer reads from
+    /// A connection to the model provider `name` (Agents in the app), whose address the dialer reads from
     /// the inventory. An egress that dials no providers refuses.
     fn provider<'a>(&'a self, name: &'a str) -> Dialing<'a> {
         let _ = name;
@@ -115,7 +115,8 @@ impl EgressChannel {
     }
 }
 
-/// One exchange on the channel: `Dial` or `Provider`, then its reply.
+/// One exchange on the channel: a request for a connection (`Dial`, `Provider`, `Push`, `Chat`,
+/// `Mail` or `Node`), then its reply.
 async fn exchange(link: &mut Link, request: EgressRequest) -> Result<OwnedFd, Refused> {
     let broken = |e: salsa_ipc::IpcError| refused("unreachable", format!("the egress: {e}"));
     if !link.hello {

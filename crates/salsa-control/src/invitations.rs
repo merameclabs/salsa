@@ -298,7 +298,6 @@ fn local_account(conn: &Connection, which: &str, value: &str) -> Result<Option<L
         .optional()?)
 }
 
-/// Actor `id`'s name: a user's name, else their email; a service principal's name.
 /// A principal's name: a user's name (else their email), or a service principal's; `None` for
 /// an id that is neither's (`dev`).
 pub(crate) fn actor_name(conn: &Connection, id: &str) -> Result<Option<String>> {
@@ -427,7 +426,7 @@ impl Store {
     }
 
     /// The invitations neither used nor withdrawn (expired ones too; sign-in links aside), by `created_at` then id.
-    pub fn pending_invitations(&self) -> Result<Vec<Invitation>> {
+    fn pending_invitations(&self) -> Result<Vec<Invitation>> {
         Ok(self
             .conn
             .prepare_cached(&format!(
@@ -468,7 +467,8 @@ impl Store {
     }
 
     /// Why live invitation `i` can't be used now, if it can't (`admins`: the kinds of admin).
-    pub fn invitation_blocked(
+    #[cfg(test)]
+    pub(crate) fn invitation_blocked(
         &self,
         i: &Invitation,
         admins: &AdminRoles,
@@ -477,7 +477,8 @@ impl Store {
     }
 
     /// Invitation `id`, however it stands.
-    pub fn invitation(&self, id: &str) -> Result<Option<Invitation>> {
+    #[cfg(test)]
+    pub(crate) fn invitation(&self, id: &str) -> Result<Option<Invitation>> {
         by_id(&self.conn, id)
     }
 

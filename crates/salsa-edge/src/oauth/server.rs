@@ -264,8 +264,8 @@ pub(crate) async fn authorize(State(state): State<AppState>, uri: Uri) -> Respon
     response
 }
 
-/// How reading a request ends short of the consent answer, or how a decision ends: what the old
-/// page's consent API and the app's operations each answer in their own form.
+/// How reading a request ends short of the consent answer, or how a decision ends: what the
+/// app's consent operations answer in their own form.
 pub(crate) enum End {
     /// The request is unknown, expired, decided, or another user's.
     Unknown,

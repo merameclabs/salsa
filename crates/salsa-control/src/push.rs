@@ -58,12 +58,7 @@ pub fn id_of(endpoint: &str) -> String {
 
 /// Whether `id` is a subscription's id's shape.
 pub fn is_id(id: &str) -> bool {
-    id.strip_prefix("ps-").is_some_and(|hex| {
-        hex.len() == 24
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    crate::is_id(id, "ps-")
 }
 
 /// An endpoint's `scheme://authority`, for logs: never its path, which is the capability.
@@ -108,7 +103,9 @@ impl Store {
     /// it was, then removes the principal's oldest beyond [`MAX_PER_PRINCIPAL`]: whether the
     /// principal didn't hold the endpoint before. In one transaction.
     pub fn put_push_subscription(&mut self, sub: &Subscription) -> Result<bool> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)?;
         let before: Option<String> = tx
             .query_row(
                 "SELECT principal FROM push_subscriptions WHERE id = ?1",

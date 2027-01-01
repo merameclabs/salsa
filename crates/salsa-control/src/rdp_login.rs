@@ -2,8 +2,8 @@
 //! by opt-in, or TLS alone for a host without NLA, by opt-in too), with whose credentials (the vault's, or the person who opens it), and what the
 //! host receives (Restricted Admin or the delegated password).
 //!
-//! The CLI's flags and `--dev`'s config keys share these checks: [`Style`] names each field as
-//! the one or the other does.
+//! The CLI's flags, `--dev`'s config keys and the API's members share these checks: [`Style`]
+//! names each field as each of them does.
 
 use std::net::IpAddr;
 
@@ -83,8 +83,7 @@ pub fn default_logon(auth: Auth, credentials: Credentials) -> Logon {
 }
 
 /// An rdp target's login as the inventory holds it. The empty string stands for none. An ssh
-/// or vnc target holds [`RdpLogin::default`], unused: what schema 12 reads for a row from before
-/// it.
+/// or vnc target holds [`RdpLogin::default`], unused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RdpLogin {
     pub auth: Auth,
@@ -101,7 +100,7 @@ pub struct RdpLogin {
 }
 
 impl Default for RdpLogin {
-    /// NTLM, vaulted and delegated: what an rdp target from before these choices does.
+    /// NTLM, vaulted and delegated: what a row that isn't an rdp target's holds.
     fn default() -> Self {
         Self {
             auth: Auth::Ntlm,
@@ -149,7 +148,8 @@ impl RdpLogin {
     }
 }
 
-/// The login fields as given, before the checks: the CLI's flags or the config's keys.
+/// The login fields as given, before the checks: the CLI's flags, the config's keys or the
+/// API's members.
 #[derive(Debug, Clone, Default)]
 pub struct RdpLoginInput {
     pub auth: Option<String>,

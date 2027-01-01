@@ -566,8 +566,8 @@ fn param_use(protocol: &str, name: &str) -> Use {
         ("vnc" | "rdp", "disable-copy" | "disable-paste") => Use::Mapped,
         ("vnc", "color-depth" | "swap-red-blue" | "cursor" | "force-lossless")
         | ("vnc", "compress-level" | "quality-level" | "encodings") => Use::Changed(
-            "Salsa chooses the encodings itself, and sends the desktop as H.264 video or its \
-             exact pixels",
+            "Salsa chooses the encodings itself, and sends the desktop as video or its exact \
+             pixels",
         ),
         ("vnc", "disable-display-resize") => {
             Use::Changed("the desktop follows the window where its server can")
@@ -606,23 +606,23 @@ fn param_use(protocol: &str, name: &str) -> Use {
         ),
         ("rdp", "gateway-hostname" | "gateway-port" | "gateway-username")
         | ("rdp", "gateway-password" | "gateway-domain") => {
-            Use::LeftOut("RD Gateway isn't there yet (PLAN's Phase 2)")
+            Use::LeftOut("RD Gateway isn't there yet")
         }
         ("rdp", "enable-audio-input" | "enable-printing" | "printer-name" | "enable-drive")
         | ("rdp", "drive-name" | "drive-path" | "create-drive-path" | "static-channels")
-        | ("rdp", "disable-download" | "disable-upload") => Use::LeftOut(
-            "the microphone, printing, drives and static channels aren't there yet (PLAN's Phase \
-             2)",
-        ),
+        | ("rdp", "disable-download" | "disable-upload") => {
+            Use::LeftOut("the microphone, printing, drives and static channels aren't there yet")
+        }
         ("rdp", "remote-app" | "remote-app-dir" | "remote-app-args") => {
-            Use::LeftOut("RemoteApp isn't there yet (PLAN's Phase 3)")
+            Use::LeftOut("RemoteApp isn't there yet")
         }
         ("rdp", "preconnection-id" | "preconnection-blob") => {
-            Use::LeftOut("Hyper-V's consoles aren't there yet (PLAN's Phase 2)")
+            Use::LeftOut("Hyper-V's consoles aren't there yet")
         }
-        ("rdp", "load-balance-info") => {
-            Use::LeftOut("an RDS connection broker's redirection isn't there yet")
-        }
+        ("rdp", "load-balance-info") => Use::Changed(
+            "Salsa follows an RDS connection broker's redirect to the session hosts the \
+                 target names (--session-host), with the broker's own routing token",
+        ),
         ("rdp", "initial-program" | "client-name" | "timezone" | "enable-touch" | "console") => {
             Use::LeftOut("not planned yet")
         }
@@ -724,7 +724,7 @@ fn build(c: &Connection, name: &str, pin: Option<&str>) -> Result<Built, String>
             );
         }
         "kubernetes" => {
-            return Err("a shell in a Kubernetes pod isn't there yet (PLAN's Phase 3)".to_owned());
+            return Err("a shell in a Kubernetes pod isn't there yet".to_owned());
         }
         other => return Err(format!("Salsa doesn't serve the protocol {other:?}")),
     };
