@@ -4,7 +4,8 @@
 //! small pool.
 //!
 //! On Postgres a node's connections are bounded: at most `[store] connections` are open at once,
-//! and a call waits for one, so that ten nodes fit a database with its default settings. On
+//! and a call waits for one, with one more for the node's beat alone ([`Db::run_unread`]), so
+//! that ten nodes fit a database with its default settings. On
 //! SQLite a connection is a file's handle: as many as the calls at once, and up to [`POOL`] kept.
 //!
 //! **On SQLite the calls' commits share their syncs**:
@@ -55,6 +56,8 @@ struct Inner {
     keep: usize,
     /// On Postgres, a permit for each connection the node may hold.
     permits: Option<Arc<Semaphore>>,
+    /// On Postgres, the permit of one connection more, the node's beat's ([`Db::run_unread`]).
+    beat: Option<Arc<Semaphore>>,
     /// The edge's sealing key, the instance's once the start has it (`salsa_edge::AppState::sealer`):
     /// what a sign-in holds in the store between its requests is sealed with it.
     sealer: Arc<crate::state::Sealer>,
@@ -81,11 +84,12 @@ impl Db {
         if let Some(group) = &group {
             first.join(group)?;
         }
-        let (keep, permits) = match location {
-            Location::File(_) => (POOL, None),
+        let (keep, permits, beat) = match location {
+            Location::File(_) => (POOL, None, None),
             Location::Postgres(_) => {
                 let n = connections.max(1);
-                (n, Some(Arc::new(Semaphore::new(n))))
+                let permits = |n| Some(Arc::new(Semaphore::new(n)));
+                (n + 1, permits(n), permits(1))
             }
         };
         Ok(Self(Arc::new(Inner {
@@ -95,6 +99,7 @@ impl Db {
             group,
             keep,
             permits,
+            beat,
             sealer: Arc::default(),
             calls: Default::default(),
             moved: tokio::sync::watch::channel(0).0,
@@ -186,25 +191,34 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
     {
-        let out = self
-            .run_call(Box::new(
-                move |s| Ok(Box::new(f(s)?) as Box<dyn Any + Send>),
-            ))
-            .await?;
+        self.run_on(self.0.permits.clone(), f).await
+    }
+
+    /// [`Db::run`], with a connection of those `permits` bound.
+    async fn run_on<T, F>(&self, permits: Option<Arc<Semaphore>>, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    {
+        let call: Call = Box::new(move |s| Ok(Box::new(f(s)?) as Box<dyn Any + Send>));
+        let out = self.run_call(permits, call).await?;
         Ok(*out.downcast().expect("what `f` returned"))
     }
 
     /// [`Db::run`], for any call. One type, so that a blocking task (some 50 of tokio's functions)
     /// is compiled once, and not again for each of the server's few hundred store calls: that would
     /// be a fifth of the code salsa-edge's compile generates.
-    async fn run_call(&self, call: Call) -> Result<Box<dyn Any + Send>> {
+    async fn run_call(
+        &self,
+        permits: Option<Arc<Semaphore>>,
+        call: Call,
+    ) -> Result<Box<dyn Any + Send>> {
         let inner = self.0.clone();
         // The permit goes with the blocking call, not with this future: a caller dropped while the
         // call runs (a request ended) gives it back only when the connection is idle again.
-        let permit = match &self.0.permits {
+        let permit = match permits {
             Some(permits) => Some(
                 permits
-                    .clone()
                     .acquire_owned()
                     .await
                     .context("the store's pool closed")?,
@@ -328,6 +342,10 @@ impl Db {
     /// ([`Watch::look`]); a write that couldn't be taken out wakes the readers itself as it
     /// ends, and the lane sees its commit at its next look. Without a lane
     /// watching (Postgres, or before the lane has a connection), this is `run`.
+    ///
+    /// On Postgres it has a connection of its own, beside the node's `[store] connections`: the
+    /// beat isn't behind calls that wait for the store's writer lock, which would have the
+    /// others give a live node up.
     pub async fn run_unread<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
@@ -337,7 +355,7 @@ impl Db {
             .unwrap_or_else(|e| e.into_inner())
             .upgrade();
         let Some(watch) = watch else {
-            return self.run(f).await;
+            return self.run_on(self.0.beat.clone(), f).await;
         };
         let (result, unread) = self
             .run(move |s| {
@@ -776,6 +794,7 @@ pub mod tests {
             group: None,
             keep: 1,
             permits: Some(Arc::new(Semaphore::new(1))),
+            beat: Some(Arc::new(Semaphore::new(1))),
             sealer: Arc::default(),
             calls: Default::default(),
             moved: tokio::sync::watch::channel(0).0,
@@ -848,5 +867,60 @@ pub mod tests {
         let most = most.load(SeqCst);
         assert!((2..=3).contains(&most), "{most} at once");
         assert!(db.0.idle.lock().unwrap().len() <= 3);
+    }
+
+    /// On Postgres the node's beat goes on while every one of the node's connections is taken by
+    /// a call that waits for the store's writer lock.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_beat_goes_on_while_every_connection_waits_for_the_writer_lock() {
+        let Ok(url) = std::env::var("SALSA_TEST_POSTGRES_PLAIN") else {
+            on_postgres(
+                "db::tests::a_beat_goes_on_while_every_connection_waits_for_the_writer_lock",
+            );
+            return;
+        };
+        let location = || Location::postgres(&url, None, None).unwrap();
+        let db = Db::open(location(), "n".into(), 2).unwrap();
+        let clock = salsa_control::store::now_ms() as i64;
+        let start = salsa_control::nodes::Starting {
+            name: "n".into(),
+            id: "id-n".into(),
+            machine: "m".into(),
+            address: "127.0.0.1:8001".into(),
+            version: "0.1.0".into(),
+            key: salsa_control::nodes::PublicKey {
+                kid: "nk-n".into(),
+                public_key: b"n".to_vec(),
+            },
+        };
+        db.run(move |s| s.node_start(&start, clock)).await.unwrap();
+        // Another writer holds the lock, and two calls of this node wait for it.
+        let holder = Store::open_at(&location()).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let waiting: Vec<_> = (0..2)
+            .map(|_| {
+                let db = db.clone();
+                tokio::spawn(async move { db.run(|s| s.node_stopped("other", "id")).await })
+            })
+            .collect();
+        let permits = db.0.permits.clone().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        while permits.available_permits() > 0 {
+            assert!(std::time::Instant::now() < deadline, "the calls never ran");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let beat = db
+            .run_unread(move |s| s.node_beat("n", "id-n", clock, Default::default()))
+            .await
+            .unwrap();
+        assert!(beat.written());
+        assert!(
+            waiting.iter().all(|w| !w.is_finished()),
+            "the calls waited all the while"
+        );
+        holder.execute_batch("COMMIT").unwrap();
+        for w in waiting {
+            assert!(!w.await.unwrap().unwrap(), "no such node");
+        }
     }
 }

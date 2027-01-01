@@ -133,9 +133,9 @@ salsa target list --config /etc/salsa/salsa.toml --state-dir /var/lib/salsa
 On a node's machine `--state-dir` alone finds it too. The CLIs that use the instance's keys
 (`salsa secret`, `salsa ca`, `salsa provider set` and `remove`) need a node's state directory.
 
-**How many connections.** A node holds at most `connections` (default 6) for its server, and one
-more for its dialer. Ten nodes at the default hold 70, which fits Postgres's default
-`max_connections` (100). For more nodes, lower `connections` or raise `max_connections`.
+**How many connections.** A node holds at most `connections` (default 6) for its server, one
+more for its beat, and one for its dialer. Ten nodes at the default hold 80, which fits Postgres's
+default `max_connections` (100). For more nodes, lower `connections` or raise `max_connections`.
 
 **When Postgres goes away** (stopped, restarted, or the network to it down), the nodes carry on by
 themselves; nobody restarts them.
