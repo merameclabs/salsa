@@ -2164,13 +2164,7 @@ pub(crate) fn message(
         (seq, event, reply, inner.handle.clone())
     };
     run.notify_changed(Some(seq));
-    match handle.and_then(|h| state.agents.by_handle(&h)) {
-        Some(agent) => record_message(run, &agent, &body, &reply),
-        // With no session (before its first opens, while it sleeps, or once the one it had
-        // expired), it is recorded once the next opens. An Ask's guide opens none.
-        None if run.spec.guide.is_none() => run.inner().unrecorded.push((body, reply)),
-        None => {}
-    }
+    record_or_keep(state, run, handle, body, reply);
     state.audit.append(
         &run.owner,
         &run.id,
@@ -2180,6 +2174,40 @@ pub(crate) fn message(
     );
     tracing::info!(run = %run.id, "run message");
     Ok(event)
+}
+
+/// Records a message of the person's on the run's session, `handle` when the message was taken;
+/// or keeps it for the run's next one: with no session (before its first opens, while it sleeps,
+/// or once the one it had expired), it is recorded once the next opens. An Ask's guide opens none.
+///
+/// It is kept under the lock a `session_open` takes what is kept under, and only while the run's
+/// session is still the one looked for: a session that opened since has taken the others already,
+/// so the message is recorded on that one. At most [`MAX_UNREAD`] are kept, the newest.
+fn record_or_keep(
+    state: &AppState,
+    run: &Arc<Run>,
+    mut handle: Option<String>,
+    body: Vec<u8>,
+    reply: Vec<u8>,
+) {
+    loop {
+        if let Some(agent) = handle.as_deref().and_then(|h| state.agents.by_handle(h)) {
+            return record_message(run, &agent, &body, &reply);
+        }
+        if run.spec.guide.is_some() {
+            return;
+        }
+        let mut inner = run.inner();
+        if inner.handle == handle {
+            if inner.unrecorded.len() >= MAX_UNREAD {
+                inner.unrecorded.remove(0);
+                tracing::warn!(run = %run.id, "a message kept for the run's recording was dropped");
+            }
+            inner.unrecorded.push((body, reply));
+            return;
+        }
+        handle = inner.handle.clone();
+    }
 }
 
 /// A message of the person's in the run's session's recording, as a REST call on it is:
@@ -6397,6 +6425,31 @@ mod run_tests {
         );
         message(&state, &guide, "Where is the font?", None, None).unwrap();
         assert!(guide.inner().unrecorded.is_empty(), "no session will open");
+    }
+
+    /// A session that opens between a message's taking and its keeping (the run had none, or
+    /// one that was gone) has drained what was kept already: the message is recorded on it, not
+    /// kept for an open that may never come. And what is kept is at most [`MAX_UNREAD`], the
+    /// newest.
+    #[tokio::test]
+    async fn a_message_taken_as_a_session_opens_is_recorded_on_it() {
+        let (_dir, state) = state_with(None).await;
+        let run = state.runs.keep_for_test("dev", spec("dev-ssh", 1000));
+        let (agent, _played) = state.agents.insert_desk("dev", "", "dev-ssh", false);
+        for taken_with in [None, Some("sh-gone".to_owned())] {
+            // The message was taken with this handle; then the session opened.
+            run.inner().handle = Some(agent.handle.clone());
+            record_or_keep(&state, &run, taken_with, b"{}".to_vec(), b"{}".to_vec());
+            assert!(run.inner().unrecorded.is_empty(), "recorded on the new one");
+        }
+
+        run.inner().handle = None;
+        for i in 0..MAX_UNREAD + 3 {
+            record_or_keep(&state, &run, None, vec![i as u8], Vec::new());
+        }
+        let inner = run.inner();
+        assert_eq!(inner.unrecorded.len(), MAX_UNREAD);
+        assert_eq!(inner.unrecorded[0].0, [3], "the oldest went");
     }
 
     /// Windows gives an account one desktop at a time: a run's first open of an RDP desktop waits
