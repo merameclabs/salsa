@@ -83,6 +83,29 @@ test('an admin sees, watches and ends live sessions as they start and end, and a
   await expect.poll(() => after, { timeout: 15_000 }).toBeGreaterThan(0);
   await expect(row(quinn, first)).toBeVisible();
   await quinn.unroute(reads);
+  // Reads that go on failing don't leave the list up as if it were live: the second in a row
+  // shows why, with Retry, and Retry reads it again.
+  const problem = (status: number, code: string) => ({ status, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: code, status, code, detail: code }) });
+  await quinn.route(reads, (route) => route.fulfill(problem(503, 'store_away')));
+  await expect(quinn.getByTestId('app-error')).toHaveText(/The server can’t reach its database right now/, { timeout: 15_000 });
+  await expect(row(quinn, first)).toHaveCount(0);
+  await quinn.unroute(reads);
+  await quinn.getByTestId('app-error-retry').click();
+  await expect(row(quinn, first)).toBeVisible();
+  // A read refused because of who asks (the role taken away) shows so at once, and isn't asked again.
+  let refused = 0;
+  await quinn.route(reads, (route) => {
+    refused += 1;
+    return route.fulfill(problem(403, 'forbidden'));
+  });
+  await expect.poll(() => refused, { timeout: 15_000 }).toBe(1);
+  await expect(quinn.getByTestId('app-error')).toHaveText(/The server refused the request\./);
+  await expect(row(quinn, first)).toHaveCount(0);
+  await quinn.waitForTimeout(2 * 2500);
+  expect(refused).toBe(1);
+  await quinn.unroute(reads);
+  await quinn.getByTestId('app-error-retry').click();
+  await expect(row(quinn, first)).toBeVisible();
   await expect(quinn.getByTestId('app-live-watch')).toHaveCount(0);
   await expect(quinn.getByTestId('app-live-end')).toHaveCount(0);
   await expect(quinn.getByTestId('app-nav-live')).toBeVisible();
