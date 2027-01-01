@@ -439,6 +439,15 @@ export async function axeViolations(page: Page): Promise<string[]> {
     await frame.evaluate(() => (window as unknown as { axe: { configure: (c: object) => void } }).axe.configure({ allowedOrigins: ['<unsafe_all_origins>'] }));
   }
   const found = await page.evaluate(async (tags) => {
+    // A colour on its way from one state's to the next's (a button that has just become the
+    // page's main one, 140 ms) is neither's: axe reads the page once its transitions have ended.
+    // Those alone: a skeleton's or a spinner's animation never ends.
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a instanceof CSSTransition)
+        .map((a) => a.finished.catch(() => undefined)),
+    );
     const axe = (window as unknown as { axe: { run: (c: Document, o: object) => Promise<{ violations: { id: string; nodes: { target: unknown[]; failureSummary?: string }[] }[] }> } }).axe;
     const result = await axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations'] });
     return result.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${JSON.stringify(n.target)} ${n.failureSummary ?? ''}`));
