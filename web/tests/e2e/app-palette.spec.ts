@@ -19,7 +19,9 @@
 //   field stays inside the dialog, and nothing scrolls sideways, at 1280 px and at a phone's 520.
 //
 // On the --dev server, the target and the run are the test's own (a unique name, a unique word in
-// the task), since the suite runs three times over on several workers against one server.
+// the task), since the suite runs three times over on several workers against one server. Its one
+// person is every worker's, so the recent targets, which are a person's, are read on the login
+// server as a person only this worker signs in as.
 
 import { randomBytes } from 'node:crypto';
 
@@ -45,6 +47,10 @@ test.afterEach(async ({ page }) => {
   provider = null;
 });
 
+/** The people the Recent step signs in as, one for each worker (`parallelIndex`): each granted ops,
+ * and no other test signs in as them, so what one opened last is that test's own target. */
+const PEOPLE = ['abe', 'bea', 'cal', 'dot', 'eli', 'fay'] as const;
+
 const palette = (page: Page) => page.getByTestId('app-palette');
 const field = (page: Page) => page.getByTestId('app-palette-field');
 /** The palette's result whose text is `text`, of `kind`. */
@@ -58,7 +64,7 @@ async function search(page: Page, typed: string): Promise<void> {
   await page.keyboard.type(typed);
 }
 
-test('from home, Ctrl+K and a few letters of a target’s name open its session, and of a run’s task the run @app', async ({ page }) => {
+test('from home, Ctrl+K and a few letters of a target’s name open its session, and of a run’s task the run @app', async ({ page, browser }, info) => {
   test.setTimeout(120_000);
   host = sshTargetFor(env('SALSA_E2E_STATE'), [], 'palette');
   vendor = await startVendor(['say', 'Done.', 'done']);
@@ -91,29 +97,45 @@ test('from home, Ctrl+K and a few letters of a target’s name open its session,
   await expect(page).toHaveURL(appUrl(`targets/${host.target}`));
   await sessionOpen(page);
 
-  // From home again, with nothing typed: the target just opened is first, then the actions, then
-  // the pages; Enter opens the target again.
-  await page.goto(appUrl());
-  await headingFocused(page);
-  await search(page, '');
-  await expect(option(page, host.target, 'Terminal')).toHaveAttribute('aria-selected', 'true');
-  // Each kind under its name, a group of the list; typing puts the results in one ranked list.
-  await expect(page.getByTestId('app-palette-group')).toHaveText(['Recent', 'Actions', 'Pages']);
-  await expect(page.getByRole('group', { name: 'Recent' }).getByRole('option').first()).toHaveAccessibleName(`${host.target} Terminal`);
-  await expect(page.getByRole('group', { name: 'Actions' }).getByRole('option').first()).toHaveAccessibleName('New task Action');
-  await page.keyboard.type('new');
-  await expect(option(page, 'New task', 'Action')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('app-palette-group')).toHaveCount(0);
-  for (let k = 0; k < 3; k += 1) await page.keyboard.press('Backspace');
-  await expect(page.getByTestId('app-palette-group')).toHaveCount(3);
-  const kinds = await page.getByRole('option').locator('.palette-kind').allTextContents();
-  const lastOf = (kind: string) => kinds.lastIndexOf(kind);
-  expect(kinds.indexOf('Action'), 'the actions after the recent targets').toBeGreaterThan(Math.max(lastOf('Terminal'), lastOf('Desktop')));
-  expect(kinds.indexOf('Page'), 'the pages after the actions').toBeGreaterThan(lastOf('Action'));
-  expect(kinds.filter((kind) => kind === 'Terminal' || kind === 'Desktop').length).toBeLessThanOrEqual(5);
-  await page.keyboard.press('Enter');
-  await expect(palette(page)).toBeHidden();
-  await expect(page).toHaveURL(appUrl(`targets/${host.target}`));
+  // With nothing typed, the target a person opened last is first, then the actions, then the
+  // pages; Enter opens the target again. As a person of this worker's own on the login server, with
+  // a target of the test's own: what the --dev server's one person opened last is any worker's.
+  const state = env('SALSA_E2E_LOGIN_STATE');
+  const own = sshTargetFor(state, ['--role', 'ops'], 'palette');
+  others = [own];
+  expect(info.parallelIndex, 'a person for each worker').toBeLessThan(PEOPLE.length);
+  const person = await appSignedIn(browser, `${PEOPLE[info.parallelIndex]!}@example.test`);
+  try {
+    await headingFocused(person);
+    await search(person, own.target.slice(-6));
+    await expect(option(person, own.target, 'Terminal')).toHaveAttribute('aria-selected', 'true');
+    await person.keyboard.press('Enter');
+    await expect(person).toHaveURL(appUrl(`targets/${own.target}`, loginUrl()));
+    await sessionOpen(person);
+    await person.goto(appUrl('', loginUrl()));
+    await headingFocused(person);
+    await search(person, '');
+    await expect(option(person, own.target, 'Terminal')).toHaveAttribute('aria-selected', 'true');
+    // Each kind under its name, a group of the list; typing puts the results in one ranked list.
+    await expect(person.getByTestId('app-palette-group')).toHaveText(['Recent', 'Actions', 'Pages']);
+    await expect(person.getByRole('group', { name: 'Recent' }).getByRole('option').first()).toHaveAccessibleName(`${own.target} Terminal`);
+    await expect(person.getByRole('group', { name: 'Actions' }).getByRole('option').first()).toHaveAccessibleName('New task Action');
+    await person.keyboard.type('new');
+    await expect(option(person, 'New task', 'Action')).toHaveAttribute('aria-selected', 'true');
+    await expect(person.getByTestId('app-palette-group')).toHaveCount(0);
+    for (let k = 0; k < 3; k += 1) await person.keyboard.press('Backspace');
+    await expect(person.getByTestId('app-palette-group')).toHaveCount(3);
+    const kinds = await person.getByRole('option').locator('.palette-kind').allTextContents();
+    const lastOf = (kind: string) => kinds.lastIndexOf(kind);
+    expect(kinds.indexOf('Action'), 'the actions after the recent targets').toBeGreaterThan(Math.max(lastOf('Terminal'), lastOf('Desktop')));
+    expect(kinds.indexOf('Page'), 'the pages after the actions').toBeGreaterThan(lastOf('Action'));
+    expect(kinds.filter((kind) => kind === 'Terminal' || kind === 'Desktop').length).toBeLessThanOrEqual(5);
+    await person.keyboard.press('Enter');
+    await expect(palette(person)).toBeHidden();
+    await expect(person).toHaveURL(appUrl(`targets/${own.target}`, loginUrl()));
+  } finally {
+    await person.context().close();
+  }
 
   // From home again, a word of the run's task: the run, which has ended, opens beside its recording.
   await expect
