@@ -941,7 +941,22 @@ impl Emulator {
         }
     }
 
+    /// The screen, as it is.
+    #[cfg(test)]
     fn screen(&mut self) -> Result<JobScreen, JobError> {
+        self.masked_screen(&Masker::new(std::iter::empty()))
+    }
+
+    /// The screen, with the secrets it shows masked: each byte of one is `*`, as in a window
+    /// ([`Masker::mask`]).
+    ///
+    /// - **Found:** a secret within a row, and one the terminal wrapped onto the rows that
+    ///   follow. Rows the terminal wrapped are searched as one text, each at its full width, so a
+    ///   space of the secret in a row's last columns counts.
+    /// - **Not found:** a secret across rows the terminal didn't wrap (a program that moved the
+    ///   cursor or sent a newline inside it), and one drawn in pieces or out of order. Only the
+    ///   output's bytes say that those were one, and a window of them masks it.
+    fn masked_screen(&mut self, masker: &Masker) -> Result<JobScreen, JobError> {
         if let Some(e) = &self.broken {
             return Err(internal(format!("the screen's emulator failed: {e}")));
         }
@@ -949,6 +964,35 @@ impl Emulator {
             .term
             .snapshot()
             .map_err(|e| internal(format!("reading the screen: {e}")))?;
+        let mut lines = s.lines();
+        let mut y = 0;
+        while !masker.is_empty() && y < s.rows {
+            // A line: this row and each one the terminal wrapped it onto, untrimmed.
+            let first = usize::from(y);
+            let (mut text, mut ends) = (Vec::new(), Vec::new());
+            loop {
+                for cell in s.row(y) {
+                    match (cell.width, cell.text.is_empty()) {
+                        (0, _) => {}
+                        (_, true) => text.push(b' '),
+                        (_, false) => text.extend_from_slice(cell.text.as_bytes()),
+                    }
+                }
+                ends.push(text.len());
+                y += 1;
+                if y >= s.rows || !self.term.wrapped(y - 1) {
+                    break;
+                }
+            }
+            masker.mask(&mut text);
+            let mut from = 0;
+            for (line, end) in lines[first..].iter_mut().zip(ends) {
+                // A `*` is one byte: a character masked in part leaves bytes that are none.
+                let row = String::from_utf8_lossy(&text[from..end]);
+                *line = row.trim_end_matches(' ').to_owned();
+                from = end;
+            }
+        }
         Ok(JobScreen {
             cols: s.cols,
             rows: s.rows,
@@ -956,7 +1000,7 @@ impl Emulator {
             cursor_col: s.cursor.x.min(s.cols.saturating_sub(1)),
             cursor_visible: s.cursor.visible,
             alt_screen: s.alt_screen,
-            lines: s.lines(),
+            lines,
         })
     }
 }
@@ -2011,6 +2055,8 @@ impl Engine {
         upto: u64,
         withheld: &[(u64, u64)],
     ) -> Result<(JobScreen, u64), JobError> {
+        // One view of the secrets for the screen.
+        let masker = Rc::clone(&self.masker.borrow());
         loop {
             let fed = {
                 let mut screens = self.screens.borrow_mut();
@@ -2027,7 +2073,7 @@ impl Engine {
                 e.resize(size);
                 e.used = Instant::now();
                 if e.fed >= upto {
-                    return e.screen().map(|s| (s, e.fed));
+                    return e.masked_screen(&masker).map(|s| (s, e.fed));
                 }
                 e.fed
             };
@@ -2148,8 +2194,7 @@ impl Engine {
             return Ok(empty(0, screen_size.map(JobScreen::blank)));
         }
         if let Some(size) = screen_size {
-            let (mut screen, n) = self.screen(id, job, size, seen.size, withheld).await?;
-            mask_screen(&self.masker.borrow(), &mut screen);
+            let (screen, n) = self.screen(id, job, size, seen.size, withheld).await?;
             return Ok(JobResult {
                 withheld: within(withheld, (0, n)),
                 ..empty(n, Some(screen))
@@ -2322,25 +2367,6 @@ fn kept(ranges: &[(u64, u64)], (from, to): (u64, u64)) -> Vec<(u64, u64)> {
         parts.push((at, to));
     }
     parts
-}
-
-/// Masks the secrets a screen shows: each byte of one is `*`, as in a window ([`Masker::mask`]).
-/// The rows are searched as one text, top to bottom, so a secret the terminal wrapped onto the
-/// next row is found too. One the job drew in pieces, or apart, isn't: only its output's bytes
-/// say that it was one, and a window of them masks it.
-fn mask_screen(masker: &Masker, screen: &mut JobScreen) {
-    if masker.is_empty() {
-        return;
-    }
-    let mut text = screen.lines.concat().into_bytes();
-    masker.mask(&mut text);
-    let mut rest = &text[..];
-    for line in &mut screen.lines {
-        let (row, after) = rest.split_at(line.len());
-        // A `*` is one byte: a character masked in part leaves bytes that are no character.
-        *line = String::from_utf8_lossy(row).into_owned();
-        rest = after;
-    }
 }
 
 /// Makes each byte of `bytes`, which start at offset `from`, that one of `ranges` holds a `*`.
@@ -3278,7 +3304,9 @@ mod tests {
     }
 
     /// A secret a tty job prints is `*` on its screen as in its window, where it lies on one
-    /// row and where the terminal wrapped it onto the next.
+    /// row and where the terminal wrapped it onto the next, a space of it in the last column
+    /// too. Two rows the terminal didn't wrap are two texts: what ends one and starts the next
+    /// is no secret.
     #[test]
     fn a_tty_job_s_screen_masks_secrets() {
         let sshd = salsa_devkit::testenv::Sshd::start_with(&salsa_devkit::testenv::SshdOptions {
@@ -3295,13 +3323,17 @@ mod tests {
         let (engine, _from) = local.block_on(&runtime, engine_on_sshd(&sshd, state.path(), 4));
         Rc::make_mut(&mut engine.masker.borrow_mut())
             .add(salsa_ipc::Secret::new(b"tok-s3cr3t-value".to_vec()));
+        Rc::make_mut(&mut engine.masker.borrow_mut())
+            .add(salsa_ipc::Secret::new(b"my pass phrase".to_vec()));
         local.block_on(&runtime, async {
             let id = salsa_ipc::new_job_id();
             let a = engine.admit(
                 id.clone(),
                 RunJob {
-                    // The second one starts 8 columns before the right edge.
+                    // The second one starts 8 columns before the right edge, and the passphrase
+                    // 3 before it: its first space is in the last column.
                     cmd: "echo key tok-s3cr3t-value; printf '%32s' x; echo tok-s3cr3t-value; \
+                          printf '%37s' x; echo my pass phrase; echo tok-s3cr; echo 3t-value; \
                           echo done; sleep 3614"
                         .into(),
                     workdir: None,
@@ -3312,7 +3344,7 @@ mod tests {
                     yield_ms: 0,
                     timeout_ms: None,
                     max_output_tokens: 1000,
-                    tty: Some(salsa_ipc::TtySize { cols: 40, rows: 5 }),
+                    tty: Some(salsa_ipc::TtySize { cols: 40, rows: 10 }),
                     view: JobView::Stream,
                     sudo: None,
                 },
@@ -3335,7 +3367,10 @@ mod tests {
                 let r = engine.write(read(JobView::Stream)).await.unwrap();
                 let text = format!("{}{}", r.head, r.tail);
                 if text.contains("done") {
-                    assert!(!text.contains("s3cr3t"), "{text:?}");
+                    assert!(
+                        !text.contains("s3cr3t") && !text.contains("pass"),
+                        "{text:?}"
+                    );
                     break;
                 }
                 assert!(Instant::now() < deadline, "never done: {r:?}");
@@ -3344,11 +3379,15 @@ mod tests {
             let r = engine.write(read(JobView::Screen)).await.unwrap();
             let lines = r.screen.unwrap().lines;
             assert_eq!(
-                lines[..4],
+                lines[..8],
                 [
                     "key ****************".to_owned(),
                     format!("{:>32}********", "x"),
                     "********".to_owned(),
+                    format!("{:>37}***", "x"),
+                    "***********".to_owned(),
+                    "tok-s3cr".to_owned(),
+                    "3t-value".to_owned(),
                     "done".to_owned(),
                 ],
             );

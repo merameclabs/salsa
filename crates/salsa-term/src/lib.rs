@@ -668,6 +668,20 @@ impl Terminal {
             .is_ok_and(|s| s == libghostty_vt::screen::Screen::Alternate)
     }
 
+    /// Whether active row `y` ends where the terminal wrapped its line: the next row goes on
+    /// with it. False for a row that isn't there.
+    #[must_use]
+    pub fn wrapped(&self, y: u16) -> bool {
+        let point = Point::Active(PointCoordinate {
+            x: 0,
+            y: u32::from(y),
+        });
+        (self.engine.grid_ref(point))
+            .and_then(|grid| grid.row())
+            .and_then(|row| row.is_wrapped())
+            .unwrap_or(false)
+    }
+
     /// A snapshot of the active screen. Only the rows the render state marks dirty are read
     /// from the engine; the others are the previous snapshot's.
     pub fn snapshot(&mut self) -> Result<Screen> {
