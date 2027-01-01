@@ -531,14 +531,26 @@ async fn a_confirmed_type_secret_runs_while_a_caret_blinks_in_its_fields_tile_ro
         let (on, off) = (101, 100);
         played.feed.hashes.lock().unwrap()[caret] = on;
         ok(&call(&state, "observe", &json!({"handle": h}), 1).await);
-        // The user name's last key draws the caret, on; it blinks from then on, every 250 ms,
-        // until it stops in the state `stopped`.
+        // The user name's last key draws the caret, on; it blinks every 250 ms from the hold's
+        // screen on (the next observation the played hub answers: a call slower than a blink
+        // to take it would be held on a caret drawn off), until it stops in the state `stopped`.
         let blink = || {
             played.done(&[caret]);
             played.feed.hashes.lock().unwrap()[caret] = on;
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (feed, stopped) = (played.feed.clone(), stop.clone());
+            let log = played.log.clone();
+            let reads = move || {
+                let log = log.lock().unwrap();
+                log.iter()
+                    .filter(|(got, _)| matches!(got, Got::Observe(..)))
+                    .count()
+            };
+            let before = reads();
             let blinker = tokio::spawn(async move {
+                while reads() == before && !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
                 while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     // A `Done` changes the played hashes; the caret's is set after it.

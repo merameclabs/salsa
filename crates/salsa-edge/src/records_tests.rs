@@ -1806,6 +1806,14 @@ async fn an_agents_marks_are_recorded_and_survive_the_upload_and_a_restart() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         stop.cancel();
+        // Its task has ended (it holds the uploader until then) before the file changes: a look
+        // it had begun would else read the next file half written, and put a part of that where
+        // the next uploader, as an edge started anew alone in its spool, puts its own.
+        let start = std::time::Instant::now();
+        while std::sync::Arc::strong_count(&up) > 1 {
+            assert!(start.elapsed() < Duration::from_secs(10), "the uploader never stopped");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     let copy = fetched().await;
     let (trajectory, v) = salsa_rec::export_trajectory(&copy, &id, |_| Ok(key())).unwrap();
