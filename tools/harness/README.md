@@ -1492,10 +1492,10 @@ in the PUT above, with `model: "gpt-6.2-sol"`. The run's events name what it did
 
 ### The users
 
-`salsa-dev testenv idp` (Dex, which `just dev-login` and the e2e suite start) has thirty-two
+`salsa-dev testenv idp` (Dex, which `just dev-login` and the e2e suite start) has thirty-eight
 users, `NAME@example.test`, each with the password `password`: alice, bob, carol, dave, erin,
 frank, grace, henry, iris, jack, kate, liam, mona, nina, omar, pia, quinn, ruth, seth, tara, uma,
-vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam and rex (`USERS` in `crates/salsa-dev/src/idp.rs`). A user has the roles the server grants it (on
+vic, wes, xena, yuri, zoe, gus, hal, ivy, otto, pam, rex, abe, bea, cal, dot, eli and fay (`USERS` in `crates/salsa-dev/src/idp.rs`). A user has the roles the server grants it (on
 `just dev-login`, for a check of your own: "The API as a person", below):
 
 | Server | Grants |
