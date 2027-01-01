@@ -10,8 +10,9 @@
 #                                fields are those of the moment the request reaches it, even when
 #                                the answer waits a second for a stopped salsa frame
 #   stats_wait                   waits for every stats_later, and fails if one did
-#   typed NAME FILE TEXT         points at testenv NAME's xterm, types `echo TEXT > FILE` and Enter,
-#                                and is true once FILE in the testenv's directory holds TEXT (5 s)
+#   typed NAME FILE TEXT SECONDS is true once FILE in testenv NAME's directory holds TEXT, within
+#                                SECONDS: the session's probe typed `echo TEXT > FILE` (--type,
+#                                at --type-at-ms), and the testenv's shell wrote it
 #   epochs_json FILE             a stats file's .video.epochs and the adapter's epoch counts, for a
 #                                failure's message
 #   ready TARGET WANT [ARGS...]  `salsa rdp probe TARGET --epoch --seconds 2 ARGS`, which stores the
