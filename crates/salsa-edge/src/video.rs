@@ -54,8 +54,8 @@ use tower::ServiceExt as _;
 
 use crate::AppState;
 use crate::api::{ApiError, Code, FieldError};
-use crate::recording::{Access, is_live, open_key};
-use crate::records::{Failed, Plan, QUEUE_SEGMENTS, pass1, pass2, unreadable};
+use crate::recording::{Access, is_live, open_key, unreadable};
+use crate::records::{Failed, Plan, QUEUE_SEGMENTS, pass1, pass2};
 
 /// The videos' directory, under the state directory.
 pub(crate) const VIDEO_DIR: &str = "video";

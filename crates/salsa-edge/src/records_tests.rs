@@ -207,6 +207,43 @@ async fn played(state: &AppState, id: &str, n: usize) -> Vec<(String, Value)> {
     got
 }
 
+/// A recording whose file is there and can't be read isn't "no such recording": one who may play
+/// every recording is told it can't be read (and the log says why), and anyone else is refused
+/// as for one that isn't theirs.
+#[tokio::test]
+async fn a_recording_that_cant_be_read_is_not_said_to_be_missing() {
+    let (state, _root) = login_state().await;
+    let oidc = salsa_control::sessions::Method::Oidc;
+    let (alice, _) = session_for(&state, "alice", oidc, 0).await;
+    let (carol, _) = session_for(&state, "carol", oidc, 0).await;
+    state
+        .db
+        .run(|s| s.grant("carol@example.test", "auditor", salsa_control::store::now()))
+        .await
+        .unwrap();
+    // A directory where the file would be: it opens, and no read of it succeeds.
+    let id = rec_id(0xd1);
+    let spool = crate::recording::spool_dir(&state.config.state_dir);
+    std::fs::create_dir_all(spool.join(format!("{id}.rec"))).unwrap();
+    let app = router(state.clone());
+    let as_user = |token: &str| {
+        vec![
+            ("host".to_owned(), "localhost:8444".to_owned()),
+            ("cookie".to_owned(), format!("__Host-salsa_session={token}")),
+            ("sec-fetch-site".to_owned(), "same-origin".to_owned()),
+        ]
+    };
+    let uri = format!("/api/v1/recordings/{id}/records");
+    let (status, _, body) = fetch(&app, &uri, &as_user(&carol)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let body = String::from_utf8(body.unwrap()).unwrap();
+    assert!(problem(&body, "internal"), "{body}");
+    assert!(body.contains("the recording can't be read"), "{body}");
+    let (status, _, body) = fetch(&app, &uri, &as_user(&alice)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(problem(&String::from_utf8(body.unwrap()).unwrap(), "forbidden"));
+}
+
 #[tokio::test]
 async fn records_follow_the_casts_access_rules() {
     let (state, _root) = login_state().await;
@@ -1769,6 +1806,14 @@ async fn an_agents_marks_are_recorded_and_survive_the_upload_and_a_restart() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         stop.cancel();
+        // Its task has ended (it holds the uploader until then) before the file changes: a look
+        // it had begun would else read the next file half written, and put a part of that where
+        // the next uploader, as an edge started anew alone in its spool, puts its own.
+        let start = std::time::Instant::now();
+        while std::sync::Arc::strong_count(&up) > 1 {
+            assert!(start.elapsed() < Duration::from_secs(10), "the uploader never stopped");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     let copy = fetched().await;
     let (trajectory, v) = salsa_rec::export_trajectory(&copy, &id, |_| Ok(key())).unwrap();

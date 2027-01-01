@@ -2332,6 +2332,43 @@ struct Here {
     unwritten: bool,
 }
 
+/// A typing's blank while the store writes it ([`Desk::unread_blank`]). Dropped before the write
+/// was awaited to its end, its call was dropped and nothing will be typed: once written, the
+/// blank is taken out again, and the field's earlier blanks are as they were.
+struct Unread {
+    blanks: Blanks,
+    typing: u64,
+    /// The write, which gives the field's blanks as they were before it; none once it was
+    /// awaited.
+    write: Option<tokio::task::JoinHandle<Vec<Blank>>>,
+}
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        let (Some(write), Ok(runtime)) = (self.write.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let (blanks, typing) = (self.blanks.clone(), self.typing);
+        runtime.spawn(async move {
+            let Ok(earlier) = write.await else {
+                return;
+            };
+            blanks
+                .change(move |blanks| {
+                    blanks.retain(|b| b.typing != typing);
+                    for (at, was) in earlier.iter().enumerate() {
+                        match blanks.iter_mut().find(|b| b.typing == was.typing) {
+                            Some(b) => *b = was.clone(),
+                            None => blanks.insert(at.min(blanks.len()), was.clone()),
+                        }
+                    }
+                })
+                .await;
+        });
+    }
+}
+
 /// What [`DesktopBlanks`] keeps in the store.
 #[derive(Serialize, Deserialize)]
 struct KeptBlanks {
@@ -2845,17 +2882,36 @@ impl Desk {
             moved: (0, 0),
             inks: Vec::new(),
         };
-        self.blanks
-            .change(move |blanks| {
-                for b in blanks.iter_mut().filter(|b| b.field == field) {
-                    // The field's earlier value's echo, wherever it is, stays blanked: no longer
-                    // as its field.
-                    b.pinned = false;
-                }
-                blanks.retain(|b| b.pinned || !b.inks.is_empty());
-                blanks.push(blank.clone());
-            })
-            .await;
+        // Written by a task of its own, which a dropped call doesn't stop part-way: [`Unread`]
+        // takes the blank out again then, as nothing was typed.
+        let blanks = self.blanks.clone();
+        let mut unread = Unread {
+            blanks: self.blanks.clone(),
+            typing,
+            write: Some(tokio::spawn(async move {
+                blanks
+                    .change(move |blanks| {
+                        let earlier: Vec<Blank> = blanks
+                            .iter()
+                            .filter(|b| b.field == field)
+                            .cloned()
+                            .collect();
+                        for b in blanks.iter_mut().filter(|b| b.field == field) {
+                            // The field's earlier value's echo, wherever it is, stays blanked:
+                            // no longer as its field.
+                            b.pinned = false;
+                        }
+                        blanks.retain(|b| b.pinned || !b.inks.is_empty());
+                        blanks.push(blank.clone());
+                        earlier
+                    })
+                    .await
+            })),
+        };
+        if let Some(write) = unread.write.as_mut() {
+            let _ = write.await;
+        }
+        unread.write = None;
         {
             // As the players have it: one more than MAX_BLANKS ends the oldest.
             let mut greyed = lock(&self.greyed);
@@ -2875,6 +2931,12 @@ impl Desk {
     #[cfg(test)]
     pub(crate) fn blanks(&self) -> Vec<Blank> {
         lock(&self.blanks.here).list.clone()
+    }
+
+    /// The fields blanked, as the store has them now: the tests'.
+    #[cfg(test)]
+    pub(crate) async fn blanks_read(&self) -> Vec<Blank> {
+        self.blanks.read().await
     }
 
     /// The refusal of an act while the recording has frozen input.

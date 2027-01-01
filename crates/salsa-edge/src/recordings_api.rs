@@ -374,10 +374,7 @@ async fn get(state: &AppState, id: &str, access: &Access) -> Result<Response, Ap
     let (summary, checked) = match read {
         Ok(read) => read,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(access.missing()),
-        Err(e) => {
-            tracing::warn!(recording = %id, reason = %e, "recording unreadable");
-            return Err(ApiError::new(Code::Internal, "the recording can't be read"));
-        }
+        Err(e) => return Err(recording::unreadable(&access.path, &e.to_string())),
     };
     let verification = match checked {
         Ok((segments, a)) => json!({

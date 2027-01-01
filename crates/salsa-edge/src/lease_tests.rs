@@ -2078,17 +2078,19 @@ async fn a_person_s_poll_reads_their_own_rows_however_many_sessions_are_open() {
     );
     drop(theirs);
 
-    // A change of hers ends the wait at once, not at its next look a second later.
+    // A change of hers ends the wait, not its next look. The store's commits are seen as they
+    // land from here on, and none is said to land (`Db::looked`): the wait's next look is ten
+    // seconds after its first, later than its own end, so an answer with her approval is one
+    // her change woke, however slow the computer.
+    state.db.looked(true, false);
     let (_, first) = page(&app, "GET", "/api/v1/me/waiting", &alice, None).await;
     let version = first["version"].as_str().unwrap().to_owned();
     let (looks, _) = state.changes.read();
     let waiter = {
         let (app, alice) = (app.clone(), alice.clone());
         tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            let uri = format!("/api/v1/me/waiting?after={version}&wait_ms=20000");
-            let answer = page(&app, "GET", &uri, &alice, None).await;
-            (answer, started.elapsed())
+            let uri = format!("/api/v1/me/waiting?after={version}&wait_ms=9000");
+            page(&app, "GET", &uri, &alice, None).await
         })
     };
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -2099,15 +2101,18 @@ async fn a_person_s_poll_reads_their_own_rows_however_many_sessions_are_open() {
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let started = std::time::Instant::now();
     held(&state, &alice_id, &ct, "uname -a", None);
-    let ((status, changed), _) = waiter.await.unwrap();
+    let (status, changed) = waiter.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{changed}");
-    assert_eq!(changed["approvals"].as_array().unwrap().len(), 1);
-    assert!(
-        started.elapsed() < Duration::from_millis(800),
-        "{:?}: not woken by her change",
-        started.elapsed()
+    assert_eq!(
+        changed["approvals"].as_array().map(Vec::len),
+        Some(1),
+        "not woken by her change: {changed}"
+    );
+    assert_eq!(
+        state.changes.read().0 - looks,
+        2,
+        "the wait's first look, and the one her change woke"
     );
 }
 

@@ -135,6 +135,25 @@ fn relayed() -> Request<Body> {
         .unwrap()
 }
 
+/// An SWP connection is carried once its first message names a session elsewhere, by the task
+/// its upgrade runs on, after its request was answered: the relay's header still says the
+/// address the client's request came from, which the session's node counts its unproven
+/// connections by.
+#[tokio::test]
+async fn a_carried_upgrade_says_its_client_s_address() {
+    let peer: std::net::SocketAddr = "192.0.2.7:4321".parse().unwrap();
+    let uri: Uri = "/ws".parse().unwrap();
+    let upgrade = crate::PEER
+        .scope(crate::Peer(peer), async {
+            relay::Upgrade::of(&uri, &axum::http::HeaderMap::new()).unwrap()
+        })
+        .await;
+    let request = tokio::spawn(async move { upgrade.request(false).body(Body::empty()).unwrap() })
+        .await
+        .unwrap();
+    assert_eq!(request.headers()[relay::RELAY_HEADER], "192.0.2.7:4321");
+}
+
 /// `hello`, signed by `sign`, as `POST /cluster/hello`'s request.
 fn hello_request(hello: &NodeHello, signature: &[u8]) -> Request<Body> {
     Request::post("/cluster/hello")

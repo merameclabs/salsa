@@ -16,6 +16,9 @@ thread_local! {
     pub(crate) static PLAYED_WATCH: RefCell<Option<PlayWatch>> = RefCell::new(None);
     /// The `[recording] audit_track` of the desktops this thread's tests make next.
     pub(crate) static AUDIT_TRACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the desktops this thread's tests make next are kept for the next edge, as a
+    /// person's on a target of the inventory is.
+    pub(crate) static KEEPABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The `[recording] checkpoints` of the desktops this thread's tests make next.
     pub(crate) static CHECKPOINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the lean desktops this thread's tests make next launched lean for want of a place
@@ -364,6 +367,7 @@ async fn desktop_with(
     task.promote.for_room = lean && LEAN_FOR_ROOM.with(std::cell::Cell::get);
     task.next_number = 2;
     task.set_budget(budget);
+    task.keepable = KEEPABLE.with(std::cell::Cell::get);
     task.audit_track = !lean && AUDIT_TRACK.with(std::cell::Cell::get);
     task.checkpoints = !lean && CHECKPOINTS.with(std::cell::Cell::get);
     task.profile = PROFILE.with(std::cell::Cell::get);
