@@ -61,9 +61,15 @@ drive() {
       DRIVER=$CC_PID
       ;;
     ts-sdk | agents-sdk)
-      local driver
-      if [[ $HOST == ts-sdk ]]; then driver=(node "$TS_HOST"); else driver=(python3 -I "$C50/agents_host.py"); fi
-      "${driver[@]}" "$scenario" --salsa "$SALSA_BIN" --state "$SALSA_STATE" --tap "$W/$name.tap.jsonl" \
+      local driver tap_py=()
+      # The TS host runs as a copy in target/s8-hosts, so it is told where tap.py is.
+      if [[ $HOST == ts-sdk ]]; then
+        driver=(node "$TS_HOST")
+        tap_py=(--tap-py "$C50/tap.py")
+      else
+        driver=(python3 -I "$C50/agents_host.py")
+      fi
+      "${driver[@]}" "$scenario" "${tap_py[@]}" --salsa "$SALSA_BIN" --state "$SALSA_STATE" --tap "$W/$name.tap.jsonl" \
         --cues "$W/$name.cues" "$@" >"$W/$name.out" 2>"$W/$name.err" </dev/null &
       DRIVER=$!
       PROCS50+=("$DRIVER")

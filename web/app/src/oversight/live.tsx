@@ -16,7 +16,7 @@
 import type { LiveSession, LiveSessionListQuery } from '@salsa/api';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
-import { api, messageOf, notFound } from '../api.ts';
+import { api, isCode, messageOf, notFound, signedOut } from '../api.ts';
 import { Button } from '../ds/button.tsx';
 import { ConfirmDialog } from '../ds/dialog.tsx';
 import { EmptyState } from '../ds/empty-state.tsx';
@@ -226,6 +226,8 @@ export function LiveSessions() {
   query.current = { limit, ...(q === '' ? {} : { q }), ...WHICH[which] };
   // The query whose answer the list shows; null while it shows none.
   const listed = useRef<string | null>(null);
+  // How many polls in a row have failed since the list was last read.
+  const failures = useRef(0);
 
   const load = () => {
     clearTimeout(timer.current);
@@ -235,18 +237,23 @@ export function LiveSessions() {
       (page) => {
         if (!alive.current || seq !== asked.current) return;
         listed.current = JSON.stringify(ask);
+        failures.current = 0;
         setList({ state: 'ready', items: page.items, total: page.total, limit: ask.limit ?? LIVE_PAGE, unlistedWatch: page.unlisted_watch });
         timer.current = setTimeout(load, LIVE_POLL_MS);
       },
       (e: unknown) => {
         if (!alive.current || seq !== asked.current) return;
-        // One poll that fails keeps the list it would have read again, and the next still comes;
-        // a first read, or one of another search, says why it failed.
-        if (listed.current === JSON.stringify(ask)) {
+        // One poll that fails keeps the list it would have read again, and the next still comes.
+        // The second in a row says why, with Retry, so that a list nobody can read isn't shown
+        // as live; so does a first read, one of another search, and at once one refused because
+        // of who asks (signed out, or the role gone).
+        const barred = signedOut(e) || isCode(e, 403);
+        if (!barred && listed.current === JSON.stringify(ask) && ++failures.current < 2) {
           timer.current = setTimeout(load, LIVE_POLL_MS);
           return;
         }
         listed.current = null;
+        failures.current = 0;
         setList({ state: 'error', message: messageOf(e) });
       },
     );
