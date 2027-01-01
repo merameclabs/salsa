@@ -465,15 +465,28 @@ async fn access_as(
     let header = {
         let (path, rid) = (path.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
-            let mut file = open_recording(&path).ok()?;
-            Some(salsa_rec::read_header(&mut file, &rid).ok()?.ok())
+            let mut file = match open_recording(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            Ok(Some(salsa_rec::read_header(&mut file, &rid)?.ok()))
         })
         .await
-        .ok()
-        .flatten()
     };
-    let Some(header) = header else {
-        return Err(elsewhere(state, &plays, id).await);
+    let header = match header {
+        Ok(Ok(Some(header))) => header,
+        Ok(Ok(None)) => return Err(elsewhere(state, &plays, id).await),
+        // There, and no read of it succeeds: not one that isn't there. Whose it is can't be
+        // told, so only one who may play every recording hears it.
+        Ok(Err(e)) => {
+            let unreadable = unreadable(&path, &e.to_string());
+            return Err(match plays {
+                Plays::Every => unreadable,
+                Plays::Own(_) | Plays::User(_) => forbidden(),
+            });
+        }
+        Err(e) => return Err(ApiError::new(Code::Internal, e.to_string())),
     };
     if plays != Plays::Every
         && header
