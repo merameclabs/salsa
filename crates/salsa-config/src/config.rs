@@ -5979,8 +5979,8 @@ mod tests {
         ] {
             assert_eq!(err(login(&format!("{oidc}{table}"))), name);
         }
-        let secrets = err(login(&format!("{oidc}[secrets]\ndev_file = \"s.toml\"\n")));
-        assert!(secrets.contains("unknown field `secrets`"), "{secrets}");
+        let refused = err(login(&format!("{oidc}[secrets]\ndev_file = \"s.toml\"\n")));
+        assert!(refused.contains("unknown field `secrets`"), "{refused}");
         // --dev refuses [oidc] and [login].
         for table in [oidc, "[login]\nsession_ttl_s = 600\n"] {
             let e = err(Config::parse(table, dir.path()));
