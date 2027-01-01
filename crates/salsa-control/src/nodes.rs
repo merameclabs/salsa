@@ -482,12 +482,20 @@ impl Store {
     /// reading `clock_ms`, and `room`. Nothing is written when its row is gone or another state
     /// directory's now ([`Beat::Gone`]), or when the cluster gave this start of it up
     /// ([`Beat::GivenUp`]).
+    ///
+    /// It takes its row's lock and not the store's writer lock, so that a node whose store has
+    /// many writers waiting isn't taken for dead. [`Store::node_give_up`] writes the same row
+    /// first, so of a beat and a giving up at once one waits for the other: the beat's second
+    /// statement then finds the loss, or the giving up finds the node seen.
     pub fn node_beat(&mut self, name: &str, id: &str, clock_ms: i64, room: Room) -> Result<Beat> {
         let now = self.store_clock_ms()?;
-        let written = self.conn.execute(
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Unlocked)?
+            .whole();
+        let ours = tx.execute(
             "UPDATE nodes SET seen_at = ?3, clock_offset_ms = ?4, sessions = ?5, desktops = ?6, \
-               encode_units = ?7 WHERE name = ?1 AND id = ?2 AND NOT EXISTS \
-               (SELECT 1 FROM node_losses l WHERE l.name = ?1 AND l.started_at = nodes.started_at)",
+               encode_units = ?7 WHERE name = ?1 AND id = ?2",
             params![
                 name,
                 id,
@@ -498,20 +506,27 @@ impl Store {
                 room.encode_units as i64
             ],
         )? == 1;
-        if written {
-            return Ok(Beat::Written(now));
+        if !ours {
+            tx.rollback()?;
+            return Ok(Beat::Gone);
         }
-        let given_up = self
-            .conn
+        // A statement of its own, after the row is held: it reads what a giving up that held the
+        // row before has committed, which the first one's snapshot doesn't.
+        let given_up = tx
             .query_row(
                 "SELECT 1 FROM nodes n JOIN node_losses l ON l.name = n.name \
-                 WHERE n.name = ?1 AND n.id = ?2 AND l.started_at = n.started_at",
-                params![name, id],
+                 WHERE n.name = ?1 AND l.started_at = n.started_at",
+                params![name],
                 |r| r.get::<_, i64>(0),
             )
             .optional()?
             .is_some();
-        Ok(if given_up { Beat::GivenUp } else { Beat::Gone })
+        if given_up {
+            tx.rollback()?;
+            return Ok(Beat::GivenUp);
+        }
+        tx.commit()?;
+        Ok(Beat::Written(now))
     }
 
     /// The nodes other than this connection's whose last beat was before `before_ms` (the
@@ -552,15 +567,14 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let silent = tx
-            .query_row(
-                "SELECT 1 FROM nodes n WHERE n.name = ?1 AND n.started_at = ?2 AND n.seen_at < ?3 \
-                   AND NOT EXISTS (SELECT 1 FROM node_losses l WHERE l.name = n.name)",
-                params![name, started_at, before_ms],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .is_some();
+        // A write, though it changes nothing: it holds the node's row until the commit, and is
+        // made of what a beat under way leaves, since a beat takes no writer lock.
+        let silent = tx.execute(
+            "UPDATE nodes SET seen_at = seen_at \
+             WHERE name = ?1 AND started_at = ?2 AND seen_at < ?3 \
+               AND NOT EXISTS (SELECT 1 FROM node_losses l WHERE l.name = ?1)",
+            params![name, started_at, before_ms],
+        )? == 1;
         if !silent {
             return Ok(None);
         }
@@ -818,7 +832,8 @@ impl Store {
     /// it carries for other nodes' sessions. Whether it is drained: false (and nothing written)
     /// when it serves.
     pub fn node_drain_beat(&mut self, name: &str, carried: u32) -> Result<bool> {
-        Ok(self.conn.execute(
+        // A part of the beat: no writer lock either.
+        Ok(self.conn.execute_unlocked(
             "UPDATE node_drains SET carried = ?2 WHERE name = ?1",
             params![name, carried as i64],
         )? == 1)
@@ -829,9 +844,11 @@ impl Store {
     /// `[node] url` names none. Only the row of `name` that is `id`'s (its state directory's) is
     /// written: false when it isn't.
     pub fn node_url_set(&mut self, name: &str, id: &str, url: Option<&NodeUrl>) -> Result<bool> {
+        // One row by its key, which its node alone writes; a beat writes it too, so it waits for
+        // no writer lock.
         let tx = self
             .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            .transaction_with_behavior(TransactionBehavior::Unlocked)?;
         let ours = tx
             .query_row(
                 "SELECT 1 FROM nodes WHERE name = ?1 AND id = ?2",
@@ -1480,6 +1497,105 @@ mod tests {
             .unwrap();
         let a = store.node("a").unwrap().unwrap();
         assert!(!a.gone && !a.stopped, "{a:?}");
+    }
+
+    /// On Postgres a beat, whole, goes on while another connection holds the store's writer lock,
+    /// where any other write would wait. (SQLite lets one writer in.)
+    #[test]
+    fn a_beat_waits_for_no_other_writer_on_postgres() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        if store.conn.backend() != Backend::Postgres {
+            return;
+        }
+        for (n, id) in [("a", "id-a"), ("b", "id-b")] {
+            store.node_start(&starting(n, id, "m"), now()).unwrap();
+        }
+        store.node_drain("a", "frank", false).unwrap().unwrap();
+        let mut a = Store::open(dir.path()).unwrap();
+        a.conn.busy_timeout(Duration::from_millis(50)).unwrap();
+        let held = store
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        // The lock is held: a write that takes it is refused.
+        a.node_stopped("b", "id-b").unwrap_err();
+        let beat = a.node_beat("a", "id-a", now(), Room::default()).unwrap();
+        assert!(beat.written());
+        assert!(a.node_drain_beat("a", 3).unwrap());
+        let url = NodeUrl {
+            url: "https://a.example.test".into(),
+            webtransport: None,
+        };
+        assert!(a.node_url_set("a", "id-a", Some(&url)).unwrap());
+        held.commit().unwrap();
+    }
+
+    /// Of a beat and a giving up at once, whichever has the node's row first is the one that
+    /// counts: never both.
+    #[test]
+    fn a_beat_and_a_giving_up_at_once_never_both_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for (n, id) in [("a", "id-a"), ("b", "id-b")] {
+            store.node_start(&starting(n, id, "m"), now()).unwrap();
+        }
+        let started = store.node("b").unwrap().unwrap().started_at_ms;
+        let at = store.store_clock_ms().unwrap();
+        let before = at - 15_000;
+        let pause = Duration::from_millis(300);
+
+        // The giving up first: the beat waits for it, and hears of it.
+        store.set_node_seen_for_test("b", at - 20_000).unwrap();
+        let tx = store
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        // What `node_give_up` writes first, held here between its statements.
+        tx.execute("UPDATE nodes SET seen_at = seen_at WHERE name = 'b'", [])
+            .unwrap();
+        tx.execute(
+            "INSERT INTO node_losses (name, started_at, given_up_at, by_node) \
+             VALUES ('b', ?1, ?2, 'a')",
+            params![started, at],
+        )
+        .unwrap();
+        let path = dir.path().to_owned();
+        let beat = std::thread::spawn(move || {
+            let mut b = Store::open(&path).unwrap();
+            b.node_beat("b", "id-b", now(), Room::default()).unwrap()
+        });
+        std::thread::sleep(pause);
+        assert!(!beat.is_finished(), "the beat waits for the row");
+        tx.commit().unwrap();
+        assert!(matches!(beat.join().unwrap(), Beat::GivenUp));
+        let b = store.node("b").unwrap().unwrap();
+        assert_eq!(b.seen_at_ms, at - 20_000, "the refused beat wrote nothing");
+
+        // The beat first: the giving up waits for it, and finds the node seen.
+        store
+            .node_start(&starting("b", "id-b", "m"), now())
+            .unwrap();
+        let started = store.node("b").unwrap().unwrap().started_at_ms;
+        store.set_node_seen_for_test("b", at - 20_000).unwrap();
+        let tx = store
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Unlocked)
+            .unwrap();
+        tx.execute(
+            "UPDATE nodes SET seen_at = ?1 WHERE name = 'b'",
+            params![at],
+        )
+        .unwrap();
+        let path = dir.path().to_owned();
+        let given = std::thread::spawn(move || {
+            let mut a = Store::open(&path).unwrap().on_node("a".into());
+            a.node_give_up("b", started, before, 2).unwrap()
+        });
+        std::thread::sleep(pause);
+        assert!(!given.is_finished(), "the giving up waits for the row");
+        tx.commit().unwrap();
+        assert_eq!(given.join().unwrap(), None);
     }
 
     #[test]

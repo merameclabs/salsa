@@ -34,6 +34,9 @@ check postgres.tests-required -- bash "$C0/require-rust-tests.sh" \
   an_invitation_accepted_on_two_connections_at_once_is_used_once \
   a_code_typed_on_two_connections_at_once_enrols_one \
   one_writer_at_a_time_and_readers_beside_it \
+  a_beat_waits_for_no_other_writer_on_postgres \
+  a_beat_and_a_giving_up_at_once_never_both_count \
+  a_beat_goes_on_while_every_connection_waits_for_the_writer_lock \
   a_statement_that_fails_leaves_its_transaction_usable \
   a_deferred_transaction_reads_one_snapshot \
   a_read_only_connection_refuses_a_write \

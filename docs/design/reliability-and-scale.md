@@ -108,6 +108,10 @@ The short version:
      agents' places, held calls and embed sessions are forgotten. Silence is counted only over
      time the judging node was itself awake (a 6 s gap in its own beats starts the count again),
      so machines paused together give no one up.
+   - A beat waits for no other writer: on Postgres it takes its own row's lock and not the
+     store's writer lock, on a connection kept for it, so a store with many writers waiting
+     doesn't make a live node look dead. Giving a node up writes the same row first, so of a beat
+     and a giving up at once, one counts.
    - A node that was only slow stops itself: one whose last successful beat began 10 s ago or
      more, by its own `CLOCK_BOOTTIME`, makes no tool call and asks no model. A beat that finds
      the node given up stops its edge, and the supervisor starts another that takes back nothing

@@ -622,7 +622,8 @@ const TIDY_BUCKETS_EVERY: u32 = 30;
 /// After each beat the store wrote, the node gives up each other node that has
 /// been silent for `[node]`'s [`lost_after`](crate::config::NodeSettings::lost_after) of the time
 /// it was awake itself ([`Awake`]), and tidies what that node held ([`give_up`]); so all the
-/// nodes paused together give no one up. A beat refused because the others gave this node up
+/// nodes paused together give no one up. That, and forgetting the buckets, wait for the store's
+/// writer lock, so they run beside the beats, one round at a time, and no beat waits for them. A beat refused because the others gave this node up
 /// stops its edge ([`given_up`]).
 pub(crate) fn beat(state: &AppState) {
     let state = state.clone();
@@ -638,6 +639,10 @@ pub(crate) fn beat(state: &AppState) {
         let mut url = own_url(&state);
         // The nodes' own URLs the pages' policy names, as last read.
         let mut urls: Vec<String> = Vec::new();
+        // The last beat's upkeep, which may still be under way.
+        let mut upkeep: Option<tokio::task::JoinHandle<()>> = None;
+        // A minute's tidying is due, until a round of upkeep takes it on.
+        let mut tidy = false;
         loop {
             tokio::select! {
                 () = state.shutdown.cancelled() => return,
@@ -645,7 +650,7 @@ pub(crate) fn beat(state: &AppState) {
                 () = state.budget.changed() => {}
             }
             beats = beats.wrapping_add(1);
-            let tidy = beats.is_multiple_of(TIDY_BUCKETS_EVERY);
+            tidy |= beats.is_multiple_of(TIDY_BUCKETS_EVERY);
             let me = state.identity.clone();
             let room = room(&state);
             let clock = me.clock_ms();
@@ -666,9 +671,6 @@ pub(crate) fn beat(state: &AppState) {
                         s.node_url_set(&name, &id, new_url.as_ref())?;
                     }
                     let others = s.others_up_count()?;
-                    if tidy && others > 0 {
-                        s.tidy_call_buckets()?;
-                    }
                     let draining = written.written() && s.node_drain_beat(&name, carried)?;
                     let urls = s.node_urls()?;
                     anyhow::Ok((written, others, draining, urls))
@@ -689,18 +691,27 @@ pub(crate) fn beat(state: &AppState) {
                     urls.clone_from(now_urls);
                 }
             }
-            match beat.map(|(written, ..)| written) {
-                Ok(Beat::Written(at)) => {
+            match beat.map(|(written, others, ..)| (written, others)) {
+                Ok((Beat::Written(at), others)) => {
                     lost = false;
                     state.trust.beat.send_replace(Some(begun));
                     let since = awake.beat(at, begun);
-                    give_up_silent(&state, at, since, lost_after).await;
+                    if upkeep.as_ref().is_none_or(|u| u.is_finished()) {
+                        let state = state.clone();
+                        let tidy = std::mem::take(&mut tidy) && others > 0;
+                        upkeep = Some(tokio::spawn(async move {
+                            if tidy && let Err(e) = state.db.run(|s| s.tidy_call_buckets()).await {
+                                tracing::warn!("forgetting the agents' full buckets: {e:#}");
+                            }
+                            give_up_silent(&state, at, since, lost_after).await;
+                        }));
+                    }
                 }
-                Ok(Beat::GivenUp) => {
+                Ok((Beat::GivenUp, _)) => {
                     given_up(&state);
                     return;
                 }
-                Ok(Beat::Gone) if !lost => {
+                Ok((Beat::Gone, _)) if !lost => {
                     lost = true;
                     self::lost(&state).await;
                     if state.trust.removed.is_cancelled() {
@@ -712,7 +723,7 @@ pub(crate) fn beat(state: &AppState) {
                          gone until it starts again"
                     );
                 }
-                Ok(Beat::Gone) => {}
+                Ok((Beat::Gone, _)) => {}
                 Err(e) => tracing::warn!(node = %me.name, "the node's beat: {e:#}"),
             }
         }
