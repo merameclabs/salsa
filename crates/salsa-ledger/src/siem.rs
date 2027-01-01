@@ -129,7 +129,7 @@ pub struct Siem {
 
 impl Siem {
     /// [`Self::open_as`] with a lease of the time after which a silent node is given up.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn open(
         config: &salsa_config::config::Siem,
         state_dir: &Path,
@@ -145,7 +145,7 @@ impl Siem {
     }
 
     /// [`Self::new`], then [`Self::resume`], as an edge that starts alone does (`take_up`).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn open_as(
         config: &salsa_config::config::Siem,
         state_dir: &Path,

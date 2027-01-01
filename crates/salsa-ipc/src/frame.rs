@@ -9,29 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Message;
 use crate::picture::Rect;
 
-/// The edge ⇄ `salsa frame` channel's version. Version 2 added [`FromFrame::Done`];
-/// version 3 [`ToFrame::Observe`] and [`FromFrame::Observation`]; version 4
-/// the tiles: `Done`'s changed set, size and refining count, [`ToFrame::Tiles`],
-/// [`FromFrame::Tiles`] and [`Observation::tiles`]; version 5 the stills:
-/// [`ToFrame::Still`] and [`FromFrame::Still`]; version 6 (lossy observations) an observation's
-/// [`Image::format`]; version 7 [`ObserveRequest::blank`] and
-/// [`ObserveRequest::inks`], [`ToFrame::Tiles`]'s `typing` and `find`, and [`TileHashes::inks`],
-/// `line` and [`TileHashes::places`]; version 8
-/// [`Ink::shapes`], [`Ink::around`] and [`Ink::laid`], and [`TileHashes::around`] in place of `line`, and no `field` or `pinned` on
-/// an [`Ink`] (the edge blanks a typed field itself); version 9 (a tls target's refused sign-in)
-/// [`FromFrame::XrdpLog`] and [`FromFrame::Drawn`]; version 10 (the audit track recorded at the
-/// source) [`ToFrame::Audit`] and [`FromFrame::Audit`]; version 11 (display checkpoints)
-/// [`ToFrame::Checkpoints`] and [`FromFrame::Checkpoint`]; version 12
-/// [`Observation::inks`], and [`Typing::Before`]'s field; version 13 (a
-/// type_secret's ink greys a field of another page laid out like its form) [`Laid::marks`];
-/// version 14 [`FromFrame::Greyed`]; version 15 [`AuditSample::Size`]'s `codec`; version 16 (a
-/// tls target's open doesn't wait where the picture can't be xrdp's own) [`FromFrame::Desktop`];
-/// version 17 (a still screen's pixels over the video) [`ToFrame::Exact`] and
-/// [`FromFrame::Exact`]; version 18 (a small change of a still screen goes as it is)
-/// [`ToFrame::Direct`] and [`FromFrame::Direct`]; version 19 (a held open's stream starts at the
-/// frame its picture stands on) [`FromFrame::Whole`]; version 20 (exact parts as zstd frames,
-/// and none of what the viewer has) [`ToFrame::Exact`]'s `zstd`, `have` and `sure`; version 21
-/// (an act stops before a press on a page its agent never saw) [`Observation::cells`].
+/// The edge ⇄ `salsa frame` channel's version.
 pub const FRAME_IPC_VERSION: u32 = 21;
 
 /// The box a still is fitted into, landscape; (720, 1280) for an upright

@@ -143,7 +143,7 @@ pub enum Process {
     Adapter,
     /// `salsa frame`: a desktop session's decoded picture.
     Frame,
-    /// `salsa encode`: a desktop session's H.264 encoder.
+    /// `salsa encode`: a desktop session's video encoder.
     Encode,
     /// `salsa rdp probe`: an admin's look at an rdp target's graphics.
     Probe,

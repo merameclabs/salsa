@@ -1,5 +1,5 @@
 //! `salsa provider`: the LLM providers Salsa starts agents on (Agents in the app), from the command
-//! line, beside `salsa target` and `salsa secret`: what an admin sets up under Agents, LLM
+//! line, beside `salsa target` and `salsa secret`: what an admin sets up under Agents, Model
 //! providers (`admin_provider_put`), written to the same store and vault.
 //!
 //! - **The key** is read from stdin, and only from there, as `salsa secret set` reads a value

@@ -48,13 +48,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Message;
 
-/// The channel's version. Version 2 added [`Head::Hear`]; version 3
-/// [`Start::resume`], [`Start::max_wait_s`], [`Head::Save`], [`Head::Load`]
-/// and [`Head::Wait`]; version 4 [`Start::about`] and [`Start::also`];
-/// version 5 [`Start::skills`] and [`Head::Skill`]; version 6
-/// [`Outcome::Target`] and [`Outcome::Model`]; version
-/// 7 (an agent run's runner survives an edge restart) [`ToRunner::Again`] and
-/// [`FromRunner::Again`]; version 8 [`Start::guide`].
+/// The channel's version.
 pub const RUNNER_IPC_VERSION: u32 = 8;
 /// The most data bytes in one part.
 pub const MAX_PART: usize = 1024 * 1024;
