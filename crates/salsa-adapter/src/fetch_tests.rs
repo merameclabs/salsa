@@ -57,6 +57,30 @@ async fn fetch_fails_on_a_host_that_speaks_no_ssh() {
     server.await.unwrap();
 }
 
+/// A host that answers, but not as an RDP server, fails the fetch as one that broke the protocol:
+/// it was reached.
+#[tokio::test]
+async fn fetch_fails_on_a_host_that_speaks_no_rdp() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut tcp, _) = listener.accept().await.unwrap();
+        tcp.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let client = tcp.local_addr().unwrap();
+    let (code, message) = crate::rdp::connect::fetch_certificate(tcp, client, "127.0.0.1", port)
+        .await
+        .unwrap_err();
+    assert_eq!(code, FailCode::TargetProtocol, "{message}");
+    assert!(message.contains("X.224"), "{message}");
+    server.await.unwrap();
+}
+
 /// An RDP server: one connection's X.224 request answered with `protocol`'s confirm (HYBRID), then
 /// a TLS handshake with a fresh certificate for `rdp.test`. Its port, the certificate's DER, and
 /// what it saw after the X.224 exchange: the handshake's error, and the bytes read after it.

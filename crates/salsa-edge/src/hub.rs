@@ -708,6 +708,9 @@ pub(crate) enum Cmd {
     /// sets it: the edge's own comes through the session's place.
     #[cfg(test)]
     WatchLevel(crate::budget::WatchLevel),
+    /// What the hub last asked the supervisor to keep: its record's bytes.
+    #[cfg(test)]
+    Kept(oneshot::Sender<Option<Vec<u8>>>),
 }
 
 #[cfg(test)]
@@ -840,6 +843,15 @@ impl Hub {
     }
 
     /// Whether `other` is a handle on the same hub.
+    /// The record the hub last asked the supervisor to keep, if it asked.
+    #[cfg(test)]
+    pub(crate) async fn kept(&self) -> Option<kept::Record> {
+        let (reply, kept) = oneshot::channel();
+        self.send(Cmd::Kept(reply)).await;
+        let bytes = kept.await.expect("the hub runs")?;
+        Some(kept::Record::decode(&bytes).expect("its own record"))
+    }
+
     #[cfg(test)]
     pub(crate) fn same(&self, other: &Hub) -> bool {
         self.tx.same_channel(&other.tx)
@@ -3621,6 +3633,8 @@ impl HubTask {
         if let Some(id) = self.primary_id() {
             self.continue_over_v(&id).await;
         }
+        // An edge that takes the session after a restart serves it as V too.
+        self.keep();
     }
 
     /// The open failed: the adapter's own failure, or a process that failed (`internal`). The
@@ -3685,6 +3699,10 @@ impl HubTask {
             }
             #[cfg(test)]
             Cmd::WatchLevel(level) => self.set_watch_level(level).await,
+            #[cfg(test)]
+            Cmd::Kept(reply) => {
+                let _ = reply.send(self.kept.clone());
+            }
             Cmd::Record { kind, payload } => {
                 self.session.send(ToAdapter::Record { kind, payload }).await;
             }

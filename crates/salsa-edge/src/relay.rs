@@ -524,19 +524,21 @@ fn hop_by_hop(name: &HeaderName) -> bool {
 }
 
 /// The client's address, for the relay's header: the connection's peer of the request being
-/// served.
+/// served, on the task that serves it (an upgrade's own task has none: [`Upgrade::of`] reads
+/// it).
 fn client() -> String {
     crate::Peer::current().map_or_else(|| "0.0.0.0:0".to_owned(), |a| a.to_string())
 }
 
-/// A request to carry: `method` on `uri`, with `headers`' end-to-end ones and the relay's; when
-/// `placed`, an open this node placed there, which asks it to hold a desktop's place
-/// ([`crate::placement::hold`]).
+/// A request to carry: `method` on `uri`, with `headers`' end-to-end ones and the relay's, which
+/// names `client`; when `placed`, an open this node placed there, which asks it to hold a
+/// desktop's place ([`crate::placement::hold`]).
 fn carried(
     method: Method,
     uri: &Uri,
     headers: &HeaderMap,
     placed: bool,
+    client: &str,
 ) -> axum::http::request::Builder {
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     let mut builder = Request::builder().method(method).uri(path);
@@ -550,7 +552,7 @@ fn carried(
     }
     builder.header(
         RELAY_HEADER,
-        HeaderValue::from_str(&client()).unwrap_or(HeaderValue::from_static("0.0.0.0:0")),
+        HeaderValue::from_str(client).unwrap_or(HeaderValue::from_static("0.0.0.0:0")),
     )
 }
 
@@ -617,7 +619,7 @@ async fn send(
     body: Body,
     placed: bool,
 ) -> Result<Response, NotCarried> {
-    let request = carried(method.clone(), uri, headers, placed)
+    let request = carried(method.clone(), uri, headers, placed, &client())
         .body(body)
         .map_err(|e| NotCarried::Unreachable(e.to_string()))?;
     let answer = match carrier.send.send_request(request).await {
@@ -937,7 +939,16 @@ pub(crate) async fn carry_api(
         }
         return match carry_placed(state, &nodes, method, uri, headers, &bytes).await {
             Some((node, answer)) => {
-                tracing::info!(%node, "carried a run's start to a node with room for its desktop");
+                match &answer {
+                    Ok(_) => tracing::info!(
+                        %node,
+                        "carried a run's start to a node with room for its desktop"
+                    ),
+                    Err(_) => tracing::warn!(
+                        %node,
+                        "a node with room for a run's desktop took the run's start and broke off"
+                    ),
+                }
                 Ok(answered(answer))
             }
             None => Err(Body::from(bytes)),
@@ -1071,21 +1082,29 @@ pub(crate) async fn run_desktop_elsewhere(state: &AppState, bytes: &[u8]) -> Vec
     Vec::new()
 }
 
-/// What an SWP upgrade request was, to carry it to another node: its path and query, and its
-/// headers. `None` for a relayed one, which is never carried again.
+/// What an SWP upgrade request was, to carry it to another node: its path and query, its
+/// headers, and its client's address. `None` for a relayed one, which is never carried again.
 #[derive(Debug, Clone)]
 pub(crate) struct Upgrade {
     uri: Uri,
     headers: HeaderMap,
+    client: String,
 }
 
 impl Upgrade {
-    /// The upgrade request `uri` with `headers`: `None` when it came over the relay.
+    /// The upgrade request `uri` with `headers`, being served on this task: `None` when it came
+    /// over the relay.
     pub(crate) fn of(uri: &Uri, headers: &HeaderMap) -> Option<Self> {
         (!relayed(headers)).then(|| Self {
             uri: uri.clone(),
             headers: headers.clone(),
+            client: client(),
         })
+    }
+
+    /// The request that carries it ([`carried`]); `placed`, as an open this node placed there.
+    pub(crate) fn request(&self, placed: bool) -> axum::http::request::Builder {
+        carried(Method::GET, &self.uri, &self.headers, placed, &self.client)
     }
 }
 
@@ -1357,7 +1376,8 @@ pub(crate) async fn open_ws(
         getrandom::fill(&mut bytes).map_err(|e| Failed::Unreachable(format!("getrandom: {e}")))?;
         base64::engine::general_purpose::STANDARD.encode(bytes)
     };
-    let request = carried(Method::GET, &upgrade.uri, &upgrade.headers, placed)
+    let request = upgrade
+        .request(placed)
         .header(header::CONNECTION, "upgrade")
         .header(header::UPGRADE, "websocket")
         .header(header::SEC_WEBSOCKET_VERSION, "13")

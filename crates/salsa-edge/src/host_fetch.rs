@@ -156,21 +156,24 @@ pub(crate) async fn fetch(
         .run(move |s| s.audit_append(&actor, &subject, &event, now).map(|_| ()))
         .await
         .map_err(ApiError::store_failed)?;
-    let identity = run(&state.supervisor, kind, &host, port).await?;
+    let identity = run(&state.supervisor, kind, &host, port)
+        .await
+        .map_err(|(code, message)| failed(code, message))?;
     tracing::info!(kind = kind.as_str(), %host, port, "admin: host fetched");
     Ok(axum::Json(answer(kind, &host, port, identity)).into_response())
 }
 
 /// Starts the fetch's adapter, asks it, and waits for its answer within [`FETCH_TIMEOUT`]. The
-/// adapter is killed if it hasn't exited [`EXIT_GRACE`] after. Test connection's too, for an rdp
-/// target whose person types their account (`crate::target_test`).
+/// adapter is killed if it hasn't exited [`EXIT_GRACE`] after. A failure is the adapter's, with
+/// its code; no answer in time is `target_unreachable`. Test connection's too, for an rdp target
+/// whose person types their account (`crate::target_test`).
 pub(crate) async fn run(
     supervisor: &Supervisor,
     kind: FetchKind,
     host: &str,
     port: u16,
-) -> Result<HostIdentity, ApiError> {
-    let internal = |what: &str, e: String| ApiError::new(Code::Internal, format!("{what}: {e}"));
+) -> Result<HostIdentity, (FailCode, String)> {
+    let internal = |what: &str, e: String| (FailCode::Internal, format!("{what}: {e}"));
     let id = crate::session::session_id();
     let span = tracing::info_span!("session", session = %id);
     let spawned = supervisor
@@ -238,15 +241,15 @@ pub(crate) async fn run(
     .await;
     match asked {
         Ok(Ok(Ok(identity))) => Ok(identity),
-        Ok(Ok(Err((code, message)))) => Err(failed(code, message)),
+        Ok(Ok(Err(failure))) => Err(failure),
         Ok(Err(e)) => {
             supervisor.kill(&id);
             Err(internal("the fetch's IPC", e.to_string()))
         }
         Err(_) => {
             supervisor.kill(&id);
-            Err(ApiError::new(
-                Code::TargetUnavailable,
+            Err((
+                FailCode::TargetUnreachable,
                 format!(
                     "{host}:{port} didn't answer within {} s",
                     FETCH_TIMEOUT.as_secs()
