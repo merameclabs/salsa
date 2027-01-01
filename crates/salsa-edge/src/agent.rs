@@ -3002,6 +3002,8 @@ impl Task {
         self.places.clear();
         self.queries.clear();
         self.queued = 0;
+        // Its jobs went with it, and it says nothing of them now: none runs.
+        self.running.store(0, Ordering::SeqCst);
         self.agents.audit.closed(&self.session.id, "suspended");
         // Its tty jobs' watch sessions, which no one watches, end with the connection.
         self.lease.end_watches().await;

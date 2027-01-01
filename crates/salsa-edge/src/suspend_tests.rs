@@ -409,6 +409,22 @@ fn shell(handle: &str) -> Value {
     json!({"handle": handle, "cmd": "true", "login": false})
 }
 
+/// A suspended session runs nothing: its jobs went with its adapter, which says no more of them,
+/// so its owner's count of running jobs drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_session_counts_no_running_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path()).await;
+    let ssh = open(&state, "dev-ssh", "k1", 1000).await;
+    ssh.set_running_for_test(2);
+    assert_eq!(state.agents.running("dev"), 2);
+    until("the ssh session suspends", || ssh.suspended()).await;
+    until("its jobs count no more", || {
+        state.agents.running("dev") == 0
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn idle_sessions_suspend_and_keep_their_handle() {
     let dir = tempfile::tempdir().unwrap();
