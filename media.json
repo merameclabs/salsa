@@ -1,0 +1,708 @@
+{
+ "made": "2027-01-02T12:32:50Z",
+ "salsa": {
+  "version": "salsa 0.2.0",
+  "commit": "94f3f60f8831"
+ },
+ "guacamole": {
+  "mode": "docker",
+  "user": "bench",
+  "versions": {
+   "guacd": "guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f",
+   "guacamole": "guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40",
+   "nginx": "1.30.6"
+  }
+ },
+ "browser": {
+  "name": "chromium",
+  "version": "158.0.8127.88",
+  "channel": "chrome"
+ },
+ "videos": [
+  {
+   "clip": "motion",
+   "profile": "lan",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-lan.webm",
+   "inline": "motion-vnc-lan.webp",
+   "sheet": "motion-vnc-lan-sheet.png",
+   "bytes": {
+    "video": 3976254,
+    "inline": 3802274,
+    "sheet": 1238195
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 359,
+    "guacamole": 367
+   },
+   "said": {
+    "salsa": {
+     "fps": 30.0,
+     "behind_ms": 89.62158203125
+    },
+    "guacamole": {
+     "fps": 30.0,
+     "behind_ms": 89.3486328125
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "broadband",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-broadband.webm",
+   "inline": "motion-vnc-broadband.webp",
+   "sheet": "motion-vnc-broadband-sheet.png",
+   "bytes": {
+    "video": 3993217,
+    "inline": 3993914,
+    "sheet": 1247717
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 359,
+    "guacamole": 365
+   },
+   "said": {
+    "salsa": {
+     "fps": 30.0,
+     "behind_ms": 89.80712890625
+    },
+    "guacamole": {
+     "fps": 30.0,
+     "behind_ms": 88.911376953125
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "transcontinental",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-transcontinental.webm",
+   "inline": "motion-vnc-transcontinental.webp",
+   "sheet": "motion-vnc-transcontinental-sheet.png",
+   "bytes": {
+    "video": 3804923,
+    "inline": 3832576,
+    "sheet": 1250395
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 346,
+    "guacamole": 334
+   },
+   "said": {
+    "salsa": {
+     "fps": 30.0,
+     "behind_ms": 153.033447265625
+    },
+    "guacamole": {
+     "fps": 30.0,
+     "behind_ms": 152.55712890625
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "lossy-wifi",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-lossy-wifi.webm",
+   "inline": "motion-vnc-lossy-wifi.webp",
+   "sheet": "motion-vnc-lossy-wifi-sheet.png",
+   "bytes": {
+    "video": 3973624,
+    "inline": 3621502,
+    "sheet": 1308031
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 336,
+    "guacamole": 134
+   },
+   "said": {
+    "salsa": {
+     "fps": 28.0,
+     "behind_ms": 90.040771484375
+    },
+    "guacamole": {
+     "fps": 10.0,
+     "behind_ms": 256.6982421875
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "mobile",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-mobile.webm",
+   "inline": "motion-vnc-mobile.webp",
+   "sheet": "motion-vnc-mobile-sheet.png",
+   "bytes": {
+    "video": 2978487,
+    "inline": 3162794,
+    "sheet": 1298348
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 285,
+    "guacamole": 58
+   },
+   "said": {
+    "salsa": {
+     "fps": 26.0,
+     "behind_ms": 155.472412109375
+    },
+    "guacamole": {
+     "fps": 4.0,
+     "behind_ms": 1323.263916015625
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "constrained",
+   "protocol": "vnc",
+   "seconds": 13.5,
+   "video": "motion-vnc-constrained.webm",
+   "inline": "motion-vnc-constrained.webp",
+   "sheet": "motion-vnc-constrained-sheet.png",
+   "bytes": {
+    "video": 3157622,
+    "inline": 2990532,
+    "sheet": 1321994
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 256,
+    "guacamole": 55
+   },
+   "said": {
+    "salsa": {
+     "fps": 29.0,
+     "behind_ms": 223.215576171875
+    },
+    "guacamole": {
+     "fps": 4.0,
+     "behind_ms": 1784.650634765625
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "typing",
+   "profile": "transcontinental",
+   "protocol": "ssh",
+   "seconds": 8.45,
+   "video": "typing-ssh-transcontinental.webm",
+   "inline": "typing-ssh-transcontinental.webp",
+   "sheet": "typing-ssh-transcontinental-sheet.png",
+   "bytes": {
+    "video": 56391,
+    "inline": 50046,
+    "sheet": 159786
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 94,
+    "guacamole": 46
+   },
+   "said": {
+    "salsa": {
+     "key_ms": 13.52392578125,
+     "keys_shown": 45,
+     "keys": 45
+    },
+    "guacamole": {
+     "key_ms": 134.470947265625,
+     "keys_shown": 45,
+     "keys": 45
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "typing",
+   "profile": "mobile",
+   "protocol": "ssh",
+   "seconds": 8.45,
+   "video": "typing-ssh-mobile.webm",
+   "inline": "typing-ssh-mobile.webp",
+   "sheet": "typing-ssh-mobile-sheet.png",
+   "bytes": {
+    "video": 58306,
+    "inline": 48724,
+    "sheet": 163220
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 86,
+    "guacamole": 44
+   },
+   "said": {
+    "salsa": {
+     "key_ms": 14.2470703125,
+     "keys_shown": 45,
+     "keys": 45
+    },
+    "guacamole": {
+     "key_ms": 173.365966796875,
+     "keys_shown": 45,
+     "keys": 45
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "typing",
+   "profile": "constrained",
+   "protocol": "ssh",
+   "seconds": 8.45,
+   "video": "typing-ssh-constrained.webm",
+   "inline": "typing-ssh-constrained.webp",
+   "sheet": "typing-ssh-constrained-sheet.png",
+   "bytes": {
+    "video": 57303,
+    "inline": 49958,
+    "sheet": 160387
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 87,
+    "guacamole": 46
+   },
+   "said": {
+    "salsa": {
+     "key_ms": 15.109130859375,
+     "keys_shown": 45,
+     "keys": 45
+    },
+    "guacamole": {
+     "key_ms": 264.928955078125,
+     "keys_shown": 45,
+     "keys": 45
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "broadband",
+   "protocol": "rdp",
+   "seconds": 5.8,
+   "video": "open-rdp-broadband.webm",
+   "inline": "open-rdp-broadband.webp",
+   "sheet": "open-rdp-broadband-sheet.png",
+   "bytes": {
+    "video": 91987,
+    "inline": 59272,
+    "sheet": 411479
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 20,
+    "guacamole": 15
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 338.947998046875
+    },
+    "guacamole": {
+     "first_picture_ms": 2676.541015625
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "passthrough",
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "mobile",
+   "protocol": "rdp",
+   "seconds": 5.8,
+   "video": "open-rdp-mobile.webm",
+   "inline": "open-rdp-mobile.webp",
+   "sheet": "open-rdp-mobile-sheet.png",
+   "bytes": {
+    "video": 87857,
+    "inline": 48162,
+    "sheet": 464342
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 49,
+    "guacamole": 15
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 795.96484375
+    },
+    "guacamole": {
+     "first_picture_ms": 3738.14404296875
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "lossy-wifi",
+   "protocol": "rdp",
+   "seconds": 13.5,
+   "video": "motion-rdp-lossy-wifi.webm",
+   "inline": "motion-rdp-lossy-wifi.webp",
+   "sheet": "motion-rdp-lossy-wifi-sheet.png",
+   "bytes": {
+    "video": 3879480,
+    "inline": 3567548,
+    "sheet": 1309637
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 285,
+    "guacamole": 141
+   },
+   "said": {
+    "salsa": {
+     "fps": 24.0,
+     "behind_ms": 118.62353515625
+    },
+    "guacamole": {
+     "fps": 12.0,
+     "behind_ms": 223.16064453125
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "mobile",
+   "protocol": "rdp",
+   "seconds": 13.5,
+   "video": "motion-rdp-mobile.webm",
+   "inline": "motion-rdp-mobile.webp",
+   "sheet": "motion-rdp-mobile-sheet.png",
+   "bytes": {
+    "video": 2916793,
+    "inline": 3396798,
+    "sheet": 1298490
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 261,
+    "guacamole": 57
+   },
+   "said": {
+    "salsa": {
+     "fps": 24.0,
+     "behind_ms": 185.685302734375
+    },
+    "guacamole": {
+     "fps": 4.0,
+     "behind_ms": 1022.937255859375
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "motion",
+   "profile": "constrained",
+   "protocol": "rdp",
+   "seconds": 13.5,
+   "video": "motion-rdp-constrained.webm",
+   "inline": "motion-rdp-constrained.webp",
+   "sheet": "motion-rdp-constrained-sheet.png",
+   "bytes": {
+    "video": 3266854,
+    "inline": 3161526,
+    "sheet": 1315917
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 257,
+    "guacamole": 52
+   },
+   "said": {
+    "salsa": {
+     "fps": 25.0,
+     "behind_ms": 219.331787109375
+    },
+    "guacamole": {
+     "fps": 5.0,
+     "behind_ms": 1122.1484375
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "typing",
+   "profile": "lan",
+   "protocol": "ssh",
+   "seconds": 8.45,
+   "video": "typing-ssh-lan.webm",
+   "inline": "typing-ssh-lan.webp",
+   "sheet": "typing-ssh-lan-sheet.png",
+   "bytes": {
+    "video": 53131,
+    "inline": 43954,
+    "sheet": 144941
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 49,
+    "guacamole": 46
+   },
+   "said": {
+    "salsa": {
+     "key_ms": 14.808837890625,
+     "keys_shown": 45,
+     "keys": 45
+    },
+    "guacamole": {
+     "key_ms": 15.659912109375,
+     "keys_shown": 45,
+     "keys": 45
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "broadband",
+   "protocol": "vnc",
+   "seconds": 5.8,
+   "video": "open-vnc-broadband.webm",
+   "inline": "open-vnc-broadband.webp",
+   "sheet": "open-vnc-broadband-sheet.png",
+   "bytes": {
+    "video": 91263,
+    "inline": 44984,
+    "sheet": 643287
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 13,
+    "guacamole": 10
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 201.302978515625
+    },
+    "guacamole": {
+     "first_picture_ms": 224.321044921875
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "mobile",
+   "protocol": "vnc",
+   "seconds": 5.8,
+   "video": "open-vnc-mobile.webm",
+   "inline": "open-vnc-mobile.webp",
+   "sheet": "open-vnc-mobile-sheet.png",
+   "bytes": {
+    "video": 93054,
+    "inline": 68538,
+    "sheet": 466814
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 42,
+    "guacamole": 14
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 640.65185546875
+    },
+    "guacamole": {
+     "first_picture_ms": 1582.24609375
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": "v",
+    "codecs": [
+     "av01.0.05M.08"
+    ]
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "broadband",
+   "protocol": "ssh",
+   "seconds": 5.8,
+   "video": "open-ssh-broadband.webm",
+   "inline": "open-ssh-broadband.webp",
+   "sheet": "open-ssh-broadband-sheet.png",
+   "bytes": {
+    "video": 59958,
+    "inline": 23364,
+    "sheet": 200254
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 20,
+    "guacamole": 13
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 167.01904296875
+    },
+    "guacamole": {
+     "first_picture_ms": 289.05908203125
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  },
+  {
+   "clip": "open",
+   "profile": "mobile",
+   "protocol": "ssh",
+   "seconds": 5.8,
+   "video": "open-ssh-mobile.webm",
+   "inline": "open-ssh-mobile.webp",
+   "sheet": "open-ssh-mobile-sheet.png",
+   "bytes": {
+    "video": 65108,
+    "inline": 34942,
+    "sheet": 196124
+   },
+   "inline_fps": 20,
+   "pictures": {
+    "salsa": 41,
+    "guacamole": 13
+   },
+   "said": {
+    "salsa": {
+     "first_picture_ms": 575.752197265625
+    },
+    "guacamole": {
+     "first_picture_ms": 1368.73095703125
+    }
+   },
+   "salsa": {
+    "transport": "webtransport",
+    "egress": null,
+    "codecs": []
+   },
+   "failed": {}
+  }
+ ]
+}
