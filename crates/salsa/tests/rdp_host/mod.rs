@@ -116,12 +116,30 @@ impl Drop for Edge {
     }
 }
 
+/// Closes the fds this process was started with beyond stdio, as `salsa serve` does first: a CI
+/// runner leaves some open without close-on-exec, and the adapter refuses to run with any it wasn't
+/// given. What the test opened itself is close-on-exec, and stays.
+fn close_inherited_fds() {
+    const CLOEXEC: u32 = 0o2_000_000;
+    for fd in salsa_ipc::inherit::unexpected_fds(&[]).unwrap() {
+        // (One that another thread has closed since has no entry.)
+        let Ok(info) = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")) else {
+            continue;
+        };
+        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap();
+        if u32::from_str_radix(flags.trim(), 8).unwrap() & CLOEXEC == 0 {
+            nix::unistd::close(fd).unwrap();
+        }
+    }
+}
+
 impl Edge {
     /// A session on `host`, whose page offers `offered`: each offer's files, by their place. Each
     /// `NewEpoch` is a new connection to the host.
     pub async fn open(host: &XrdpEnv, files: FilesPolicy, offered: Vec<Vec<Made>>) -> Self {
         let (ipc, theirs) = IpcSocket::pair().unwrap();
         let (dialer, their_dial) = IpcSocket::pair().unwrap();
+        close_inherited_fds();
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_salsa"));
         command
             .args(["adapter", "--session", "s-files"])
