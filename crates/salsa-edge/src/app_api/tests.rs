@@ -186,6 +186,7 @@ pub(crate) fn target_input(
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),
@@ -926,7 +927,7 @@ async fn target_get_hides_what_the_caller_may_not_use() {
     let so = with(&h(&[("host", LOGIN_HOST), SO]), &[cookie]);
     assert_eq!(
         ok(&call(&app, "GET", "/api/v1/targets/ops-vnc", &so, None).await),
-        &json!({"name": "ops-vnc", "kind": "vnc", "files": "off"})
+        &json!({"name": "ops-vnc", "kind": "vnc", "files": "both"})
     );
     // An ssh target says its file transfers; a desktop moves none.
     assert_eq!(

@@ -63,7 +63,8 @@ import { shortProps } from './scripts/short-props.ts';
 //   nothing uses its class and the bundler drops it. The packages' own build defines the tag.
 //   So is what only another host page uses (`__SALSA_ELEMENTS_HOST__: false`; 0.2 kB):
 //   `PROPERTIES.tokens`, the table of the design tokens' names for a host page's code, which
-//   neither page of the app reads.
+//   neither page of the app reads, and the transfers of `<salsa-terminal>`'s `upload()` and
+//   `download()`, in whose place the app uses `fileMoves`.
 // - @salsa/elements is bundled from its sources (`@salsa/elements` is packages/elements/src/index.ts,
 //   `@salsa/elements/lists` src/lists.ts), not from its dist/ files: salsa-elements.js is one
 //   self-contained file for an embedder, with its own copy of the lists that salsa-lists.js has, and

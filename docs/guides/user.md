@@ -140,7 +140,7 @@ sessions are open at once.
 | --- | --- | --- |
 | **Send Ctrl+Alt+Del**, **Send the Windows key**, **Send Alt+Tab** | a desktop | Sends keys your own computer would keep |
 | **Paste from this computer** | a desktop | Pastes your clipboard's text into the desktop |
-| **Upload a file…**, **Download a file…** | a terminal | [Files in a terminal](#files-in-a-terminal) |
+| **Upload files…**, **Download files…** | both | Chooses files to send, and opens the panel to get them: [Files](#files) |
 | **Full screen with the mouse locked** | a desktop | For a program that takes the mouse, such as a game or a 3D view: a click on the desktop locks the mouse to it, and Escape lets it go |
 | **Mute sound** | a desktop with sound | Silences it in this tab |
 | **Screen reader mode** | a terminal | Lets a screen reader read the terminal's lines |
@@ -154,7 +154,7 @@ sessions are open at once.
 
 The menu is in groups, a line between them: what goes to the remote computer, how its screen
 shows, showing it to others, and the session itself. It offers only what applies: a session you only
-watch has no keys to send, and a target whose settings allow no uploads has no **Upload a file…**.
+watch has no keys to send, and a target whose settings allow no uploads has no **Upload files…**.
 
 ### The keyboard and the escape chord
 
@@ -179,23 +179,91 @@ If your browser refuses to let Salsa write to your clipboard, a notice offers **
 Each target's settings decide which ways the clipboard may go, and a notice says when something
 was blocked.
 
-### Files in a terminal
+### Files
 
-- **Upload a file…** sends a file from your computer to the target: choose it, and type the folder
-  it goes to (left empty, your home folder there). A file of the same name there is replaced.
-- **Download a file…** takes the path of a file on the target (a path that doesn't start with `/`
-  is in your home folder) and saves it in your browser's downloads.
-- **Drag a file onto the terminal** to upload it, to the folder you last uploaded to in that tab.
+Files of any size go both ways, and so do whole folders. **Files**, beside Full screen, opens a
+panel that starts with what this computer can do. A session with no **Files** button moves none:
+its settings turn files off, or you are only watching.
 
-Each transfer shows its progress over the terminal's corner, with **Cancel**, then what came of
-it, until you dismiss it. Four go at a time, and the rest wait their turn. A file may be up to
-1 GiB, and moves as the target's account. Your administrator sees each transfer in the audit log.
+**Send files.** Drop them on the session, or choose them with **Upload files** or **Choose files**
+in the panel.
 
-[![Two session tabs, a VNC desktop (back-office) and an SSH terminal (web-01). In the terminal the text NL-48213-QX is selected with the mouse, which copies it. In the desktop tab a notes field is clicked, the Session menu is opened and Paste from this computer puts NL-48213-QX in the field. Back in the terminal, the Session menu's Download a file… asks for a path, shipments-today.csv is typed, and a notice says Downloaded shipments-today.csv.](https://github.com/merameclabs/salsa/raw/docs-media/clipboard-files.webp)](https://github.com/merameclabs/salsa/raw/docs-media/clipboard-files.webm)
+- On a terminal, they go to the folder the panel shows, or to your home folder before you open it.
+- On a Windows desktop, they go on its clipboard: click a folder there and press Ctrl+V. Files you
+  copied on your own computer can be pasted into the desktop the same way, with Ctrl+V alone. They
+  wait there until something else is copied on that desktop. Some Linux desktops can't paste folders:
+  Salsa says so, and you send a ZIP file of the folder instead.
+
+**Get files.**
+
+- Where the panel shows the computer's folders, press a file to download it. Tick several files, or a folder, to
+  download them as one ZIP.
+- On a Windows desktop, select files there and press Ctrl+C. A note in the session's corner offers to
+  **Download** them. Until such a download ends, what you paste or send to that clipboard waits, and a
+  notice says so: paste again once it is over.
+
+A Windows desktop also has a drive called **Salsa** under This PC, for a program's Open and Save
+windows. Files you send are in it, and a file you save in it is offered to you to download.
+
+Large files take a while through a Windows desktop, a few megabytes a second whatever your
+connection, and the page must stay open while they go. Where the panel shows the computer's folders
+too, files over 500 MB offer **Send to a folder instead (faster)**. Ask an administrator for that if
+you often move large files. While files come from the desktop's clipboard, others can't go on it:
+send those by the Salsa drive, or wait.
+
+**When a desktop has no clipboard or folders for files,** as most VNC computers, the panel gives you a
+short address to open there:
+
+1. Choose files to send, or press **Get an address**.
+2. Open the address in a browser on the remote computer within 15 minutes. To have it typed for you,
+   click that browser's address bar, press **Type it there**, then press Enter.
+3. Download your files from the page that opens. To get files from that computer, choose them on the
+   page, and press **Download** here.
+
+- **The remote computer has to reach Salsa** at the address you use yourself.
+- **If its browser warns** that it doesn't know the server, compare the certificate's SHA-256 with the one
+  beside the address before you go on. Ask your administrator for a certificate it trusts.
+- **The address is a key:** whoever opens it first gets your files. The panel says where it was opened. If
+  that isn't the computer you meant, press **Close the address**. It ends by itself with your session, or 30
+  minutes after its last use.
+- **With no browser there,** `curl https://SALSA/f/CODE` lists the files and the commands to use. `curl -T FILE
+  https://SALSA/f/CODE/` sends one back, in one request: a large one may be more than a proxy before
+  Salsa lets through, and one that breaks off starts again. On Windows, write `curl.exe`: in Windows
+  PowerShell `curl` is another command.
+
+Each transfer shows its progress, its speed and the time left. You can **Pause** an upload, or
+**Cancel** either way. When the connection breaks, a transfer goes on by itself once it is back. If a
+file of the same name is already there, you choose **Replace** or **Keep both**: nothing is replaced
+without asking. If you reload the page during an upload, Salsa asks for the same file again and goes
+on where it stopped. Downloads are your browser's own, in its list of downloads, and go on when you
+close the tab.
+
+Files move as the computer's account, and your administrator sees each transfer in the audit log.
+
+[![Two session tabs, a VNC desktop (back-office) and an SSH terminal (web-01). In the terminal the text NL-48213-QX is selected with the mouse, which copies it. In the desktop tab a notes field is clicked, the Session menu is opened and Paste from this computer puts NL-48213-QX in the field. Back in the terminal, the Session menu's Download files… opens the Files panel, shipments-today.csv is clicked in the folder's list, and a notice says it is saved in the downloads.](https://github.com/merameclabs/salsa/raw/docs-media/clipboard-files.webp)](https://github.com/merameclabs/salsa/raw/docs-media/clipboard-files.webm)
 
 The clipboard and a file, from the Session menu: text selected in a terminal is pasted into a
-desktop with Paste from this computer, then Download a file… fetches a file from the terminal's
-machine. Real time.
+desktop with Paste from this computer, then Download files… shows the folders of the terminal's
+machine, and a click fetches a file. Real time.
+
+### The Salsa drive on an RDP desktop
+
+A Windows desktop has a network drive named **Salsa** (`\\tsclient\Salsa`), where the connection's
+settings allow files. An xrdp desktop has it as a folder, `thinclient_drives/Salsa` in the home
+folder unless its administrator changed that.
+
+- **Files you send from your computer** are in it, to open or copy. They can't be changed there:
+  copy one to the desktop first.
+- **A file saved or copied to it** is offered to you to download. Copy, don't move: what was moved
+  there is nowhere else until your download is done.
+- **The desktop waits for you.** A file over 4 MiB goes as fast as your download takes it, and a
+  copy that waits 5 minutes for you fails there.
+- **Save large files elsewhere first.** A program may go back to the start of a file it is writing
+  (a large ZIP file or Office document, saved straight to the drive). Over 4 MiB that fails, and the
+  page says so: save it on the desktop, then copy it to the drive. So may a file of more than
+  64 MB that a program writes in one go, when your link is slower than the desktop's.
+
+If your organisation's policy turns drive redirection off on that computer, the drive isn't there.
 
 ### When a terminal skips lines
 

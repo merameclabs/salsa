@@ -12,7 +12,8 @@
 // - A string with `enum` is a Select (a nullable one has one more choice, for null), an integer a
 //   number Field, a `format: "pem"` string (certificates, which take lines) a TextArea, any other
 //   string a text Field; a string list is a text Field, its values separated by spaces. A
-//   `format: "secret-ref"` string is the caller's (`secretField`).
+//   `format: "secret-ref"` string is the caller's (`secretField`), and a string the caller has
+//   choices for (`choices`: another connection's name) is a Select.
 // - An object list is a fieldset per item with a Remove button, and an Add button after them.
 // - Labels are `target.field.<path>`, a choice's `target.field.<path>.<value>`, help
 //   `target.field.<path>.help` where the catalogue has one (`….help.<kind>` first, for the kind
@@ -32,7 +33,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Button } from '../ds/button.tsx';
 import { Field, Notes, TextArea, describedBy } from '../ds/field.tsx';
 import { RadioGroup } from '../ds/radio-group.tsx';
-import { Select } from '../ds/select.tsx';
+import { type Choice, Select } from '../ds/select.tsx';
 import { has, type MessageKey, t } from '../messages/index.ts';
 import {
   type Node,
@@ -142,12 +143,15 @@ export interface SchemaFormProps {
   /** What is plainly wrong with a field's text, if anything: said under the field once it is left,
    * before Save. */
   readonly check?: (pointer: string, value: string) => string | undefined;
+  /** What a string field is picked from, by its pointer, where the schema can't say (the names of
+   * other connections). */
+  readonly choices?: ReadonlyMap<string, readonly Choice[]>;
   /** Fields not drawn, by their pointers: the caller sends their values (a section left with none
    * isn't drawn either). */
   readonly hidden?: ReadonlySet<string>;
 }
 
-export function SchemaForm({ tree, values, onChange, errors: refused, readOnly = new Set(), disabled = false, secretField, before, after, sections = [], rows = [], check, hidden = new Set() }: SchemaFormProps) {
+export function SchemaForm({ tree, values, onChange, errors: refused, readOnly = new Set(), disabled = false, secretField, before, after, sections = [], rows = [], check, choices = new Map(), hidden = new Set() }: SchemaFormProps) {
   const kind = tree.kind === 'variant' ? chosen(tree, '', values).value : undefined;
   const help = (path: string) => helpOf(path, kind);
   // The fields left since the last Save, and those changed since: a field left says what `check`
@@ -384,6 +388,15 @@ export function SchemaForm({ tree, values, onChange, errors: refused, readOnly =
           choices={node.choices.map((choice) => ({ value: choice ?? '', label: label(`${node.path}.${choice ?? 'null'}`) }))}
           onChange={set(pointer)}
         />
+      );
+    }
+    const picked = choices.get(pointer);
+    if (picked !== undefined) {
+      return (
+        <div key={pointer} class="admin-secret">
+          <Select {...common} choices={picked} onChange={set(pointer)} />
+          {after?.(pointer)}
+        </div>
       );
     }
     // A single-line <input> drops a pasted certificate's line breaks, which PEM needs.

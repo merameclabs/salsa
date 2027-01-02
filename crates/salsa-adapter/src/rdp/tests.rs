@@ -306,6 +306,7 @@ async fn connect_with(
         drdynvc: DrdynvcClient::new().with_dynamic_channel(gfx::Relay::new(inbox)),
         cliprdr: None,
         rdpsnd: None,
+        drive: None,
     };
     let mut t = target(pin);
     t.port = port;
@@ -4925,6 +4926,7 @@ impl CliprdrBackend for ServerBackend {
 /// are encoded and handed to the other, as the channel would carry them.
 struct Wire {
     clip: Clip,
+    offers: super::offered::Offers<super::offered::Reader>,
     client: CliprdrClient,
     server: CliprdrServer,
     seen: Arc<Mutex<ServerSeen>>,
@@ -4951,6 +4953,7 @@ impl Wire {
         let seen: Arc<Mutex<ServerSeen>> = Arc::default();
         Self {
             clip,
+            offers: Default::default(),
             client,
             server: CliprdrServer::new(Box::new(ServerBackend(seen.clone()))),
             seen,
@@ -5000,7 +5003,7 @@ impl Wire {
     fn feed(&mut self, bytes: &[u8], now: Instant) {
         let replies = self.client.process(bytes).unwrap();
         self.server_gets(replies, now);
-        let did = self.clip.heard(&mut self.client, now);
+        let did = self.clip.heard(&mut self.client, &self.offers, now);
         self.did(did, now);
     }
 
@@ -5523,6 +5526,14 @@ fn connector_with(
     cliprdr: Option<CliprdrClient>,
     rdpsnd: Option<super::sound::Sound>,
 ) -> (Vec<String>, bool) {
+    connector_with_drive(cliprdr, rdpsnd, None)
+}
+
+fn connector_with_drive(
+    cliprdr: Option<CliprdrClient>,
+    rdpsnd: Option<super::sound::Sound>,
+    drive: Option<super::drive::DriveChannel>,
+) -> (Vec<String>, bool) {
     let config = connect::config(&target([7; 32]), 1280, 720, false, None, None);
     let inbox = Arc::new(Mutex::new(gfx::Inbox::default()));
     let drdynvc = DrdynvcClient::new().with_dynamic_channel(gfx::Relay::new(inbox));
@@ -5532,6 +5543,7 @@ fn connector_with(
         drdynvc,
         cliprdr,
         rdpsnd,
+        drive,
     );
     let mut names: Vec<String> = connector
         .static_channels
@@ -5590,6 +5602,28 @@ fn rdp_person_sessions_join_rdpsnd_and_agents_and_the_probe_do_not() {
     let json: serde_json::Value = serde_json::from_str(&stats.json()).unwrap();
     assert_eq!(json["audio"]["offered"], serde_json::json!([]));
     assert_eq!(json["audio"]["frames"], 0);
+}
+
+/// A session with a drive has one RDPDR channel, the drive's, with its sound and without, and
+/// asks for sound only when it has sound.
+#[test]
+fn rdp_a_drive_takes_the_place_of_the_sounds_empty_rdpdr() {
+    let (out, _rx) = std::sync::mpsc::channel();
+    let sound = super::session_audio(false, true, false, &out, None).expect("sound");
+    let drive = super::drive::Drive::new(salsa_ipc::FilesPolicy {
+        upload: true,
+        download: false,
+    })
+    .expect("a drive");
+    let channel = || Some(drive.channel("SALSA".to_owned()));
+    let (names, audio) = connector_with_drive(None, Some(sound.channel()), channel());
+    assert_eq!(names, ["drdynvc", "rdpdr", "rdpsnd"]);
+    assert!(audio);
+    let (names, audio) = connector_with_drive(None, None, channel());
+    // Windows serves no drive without RDPSND's channel; the login still asks for no sound.
+    assert_eq!(names, ["drdynvc", "rdpdr", "rdpsnd"]);
+    assert!(!audio);
+    assert!(super::drive::Drive::new(salsa_ipc::FilesPolicy::default()).is_none());
 }
 
 /// With `off` no CLIPRDR channel is attached, so none of its bytes is ever parsed. With
@@ -5871,6 +5905,28 @@ fn cliprdr_declines_files_and_other_formats() {
         Admit::Pass,
         "the next message is read"
     );
+    // Whole messages in chunks that are neither first nor last are each their own, however many.
+    let mut small = Guard::new(1005, 1000);
+    for _ in 0..3 {
+        assert_eq!(
+            small.admit(&channel_chunk(1005, 800, 0, &[0; 800])),
+            Admit::Pass
+        );
+    }
+    // Inside a message they add up, also behind an empty first chunk.
+    for (chunk, want) in [
+        (channel_chunk(1005, 800, FIRST, &[]), Admit::Pass),
+        (channel_chunk(1005, 800, 0, &[0; 800]), Admit::Pass),
+        (channel_chunk(1005, 800, 0, &[0; 800]), Admit::Violation),
+    ] {
+        assert_eq!(small.admit(&chunk), want);
+    }
+    // A channel nothing is read on lets nothing through to be put together.
+    let mut shut = Guard::new(1005, 0);
+    for flags in [FIRST, 0, 0, LAST, 0, FIRST | LAST] {
+        let chunk = channel_chunk(1005, u32::MAX, flags, &[0; 1600]);
+        assert_ne!(shut.admit(&chunk), Admit::Pass);
+    }
     // A format list that large isn't a data response; a single chunk has nothing to drop after.
     assert_eq!(
         guard.admit(&channel_chunk(
@@ -5915,7 +5971,7 @@ fn cliprdr_declines_files_and_other_formats() {
     w.server_copies(&[text_format()], t0);
     assert_eq!(w.seen().requests, [13]);
     clip::fail_data_response(&mut w.client);
-    let did = w.clip.heard(&mut w.client, t0);
+    let did = w.clip.heard(&mut w.client, &w.offers, t0);
     w.did(did, t0);
     let notice = w.clip.too_large(t0).unwrap();
     w.edge.push(notice);

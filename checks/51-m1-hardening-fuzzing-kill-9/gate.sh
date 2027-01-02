@@ -4,7 +4,7 @@
 # - Gate 00 builds the release binaries and runs every Rust, web and e2e test, the new ones
 #   included: the fuzz corpora's replay, the clean start's and the certificate's tests, and
 #   t4-perf.spec.ts.
-# - This gate builds the four fuzz targets with cargo fuzz (in target/fuzz) and runs each for 30 s,
+# - This gate builds the five fuzz targets with cargo fuzz (in target/fuzz) and runs each for 30 s,
 #   kills each process of salsa serve's tree with SIGKILL and checks the start after, checks the
 #   self-signed certificate, and measures T4 from the click.
 # shellcheck source=../../tools/checks/gatelib.sh
@@ -18,6 +18,7 @@ export SALSA_DEV_BIN="$REPO_ROOT/target/release/salsa-dev"
 # checks.
 check tests.required -- bash "$C0/require-rust-tests.sh" \
   fuzz_swp_corpus_replays fuzz_vt_corpus_replays fuzz_rfb_corpus_replays fuzz_gfx_corpus_replays \
+  fuzz_rdpdr_corpus_replays \
   a_job_is_recorded_before_its_wrapper_starts \
   sessions_an_unclean_shutdown_left_open_are_closed_at_start \
   the_spool_drops_leftover_temporary_files_at_start leftover_cgroup_directories_are_removed_at_start \
@@ -65,3 +66,4 @@ metric fuzz.rate swp_executions .swp ge 2000 executions "At least 2,000 in 30 s"
 metric fuzz.rate vt_executions .vt ge 2000 executions "At least 2,000 in 30 s; about 3,000 on a quiet box"
 metric fuzz.rate rfb_executions .rfb ge 2000 executions "At least 2,000 in 30 s"
 metric fuzz.rate gfx_executions .gfx ge 2000 executions "At least 2,000 in 30 s; about 5,000 on a quiet box"
+metric fuzz.rate rdpdr_executions .rdpdr ge 2000 executions "At least 2,000 in 30 s"

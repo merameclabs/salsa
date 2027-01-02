@@ -1,4 +1,4 @@
-//! Salsa's fuzz targets: the bodies of the four libFuzzer targets, as
+//! Salsa's fuzz targets: the bodies of the five libFuzzer targets, as
 //! functions the replay tests call too. Each `pub fn NAME(data: &[u8])` panics only on a finding:
 //! a panic in the code under test, or its oracle's `assert!`.
 //!
@@ -8,9 +8,11 @@
 //! | [`vt`] | a 3-byte geometry header, then the target's output | no fault and no diff outside the restricted subset |
 //! | [`rfb`] | byte 0's low bit (agent), then everything a VNC server sends | every rect inside the framebuffer |
 //! | [`gfx`] | length-prefixed graphics-channel messages, as a `.sgfx` holds them | salsa frame's model takes what the relay emits |
+//! | [`rdpdr`] | records: a length-prefixed RDPDR message of the host's, or a step of the page's | every answer encodes; what the drive keeps stays within its bounds |
 //!
 //! See README.md for running them, and for how a finding becomes a regression file.
 
+use salsa_adapter::rdp::drive::fuzzing::Session as DriveSession;
 use salsa_adapter::rdp::gfx::fuzzing::Channel;
 use salsa_adapter::vnc::fuzzing::serve;
 use salsa_frame::model::Model;
@@ -31,6 +33,7 @@ pub const MAX_LEN_SWP: usize = 131_072;
 pub const MAX_LEN_VT: usize = 65_536;
 pub const MAX_LEN_RFB: usize = 262_144;
 pub const MAX_LEN_GFX: usize = 524_288;
+pub const MAX_LEN_RDPDR: usize = 65_536;
 
 /// The channels a browser sends on (the edge's `messages()`).
 const CLIENT_CHANNELS: [u64; 5] = [CONTROL, TERMINAL, INPUT, CLIPBOARD, FEEDBACK];
@@ -282,5 +285,31 @@ pub fn gfx(data: &[u8]) {
         if fed.is_err() {
             break;
         }
+    }
+}
+
+/// The RDP drive: a host that has taken it, then records. A record is a u16 little-endian length
+/// and that many bytes, an RDPDR message of the host's; length 0 is followed by two bytes, a step
+/// of the page's or the clock's. No message fails the session, every answer encodes, and the
+/// opens, the requests that wait and the bytes held stay within their bounds
+/// (`rdp::drive::fuzzing::Session`).
+pub fn rdpdr(data: &[u8]) {
+    let mut session = DriveSession::default();
+    let mut rest = data;
+    while let Some((length, after)) = rest.split_first_chunk::<2>() {
+        let length = usize::from(u16::from_le_bytes(*length));
+        if length == 0 {
+            let Some(([what, with], after)) = after.split_first_chunk::<2>() else {
+                break;
+            };
+            session.page(*what, *with);
+            rest = after;
+            continue;
+        }
+        let Some((message, after)) = after.split_at_checked(length) else {
+            break;
+        };
+        session.message(message);
+        rest = after;
     }
 }

@@ -156,6 +156,19 @@ OPERATIONS = {
     # A file of a person's own terminal session (a browser's sign-in alone, so no 429).
     ("get", "/live-sessions/{id}/file"): ("session_file_download", {200, 400, 401, 403, 404, 409, 413, 500, 503}),
     ("post", "/live-sessions/{id}/file"): ("session_file_upload", {200, 400, 401, 403, 404, 409, 413, 500, 503}),
+    # Its files, folders and transfers of any size, a desktop's too (the same sign-in).
+    ("get", "/live-sessions/{id}/files"): ("session_files", {200, 400, 401, 403, 404, 500}),
+    ("post", "/live-sessions/{id}/files/{offer}/dismiss"): ("session_files_dismiss", {204, 400, 401, 403, 404, 500}),
+    ("get", "/live-sessions/{id}/folder"): ("session_folder", {200, 400, 401, 403, 404, 409, 500, 503}),
+    ("post", "/live-sessions/{id}/folder"): ("session_folder_create", {200, 400, 401, 403, 404, 409, 413, 500, 503}),
+    ("get", "/live-sessions/{id}/transfers"): ("session_transfers", {200, 400, 401, 403, 404, 500}),
+    ("post", "/live-sessions/{id}/transfers"): ("session_transfer_create", {201, 400, 401, 403, 404, 409, 412, 413, 500, 503}),
+    ("get", "/live-sessions/{id}/transfers/{transfer}"): ("session_transfer", {200, 400, 401, 403, 404, 500}),
+    ("post", "/live-sessions/{id}/transfers/{transfer}/cancel"): ("session_transfer_cancel", {204, 400, 401, 403, 404, 500}),
+    ("post", "/live-sessions/{id}/transfers/{transfer}/files/{file}"): ("session_transfer_part", {200, 400, 401, 403, 404, 409, 412, 413, 500, 503}),
+    ("get", "/live-sessions/{id}/transfers/{transfer}/data"): ("session_transfer_data", {200, 206, 400, 401, 403, 404, 409, 416, 500, 503}),
+    ("post", "/live-sessions/{id}/link"): ("session_link_create", {201, 400, 401, 403, 404, 500, 503}),
+    ("post", "/live-sessions/{id}/link/close"): ("session_link_close", {204, 400, 401, 403, 404, 500}),
     # A person's own session shared to watch (a browser's sign-in alone, so no 429).
     ("post", "/live-sessions/{id}/share"): ("live_session_share", {204, 400, 401, 403, 404, 500}),
     # A person's Ask about their own desktop's screen (a browser's sign-in alone, so no 429).
@@ -293,6 +306,9 @@ OPERATIONS = {
     ("post", "/me/chats/{chat}/code"): ("chat_link_code", {201, 400, 401, 403, 404, 500}),
 }
 # operationId -> (request schema, request body required, {status: response schema}).
+# The operations on a person's session's files, folders and transfers.
+TRANSFERS = [key for key, (op, _) in OPERATIONS.items()
+             if op.startswith(("session_files", "session_folder", "session_transfer", "session_link"))]
 BODIES = {
     "session_open": ("SessionOpenRequest", True, {200: "SessionOpened", 201: "SessionOpened"}),
     "session_list": (None, False, {200: "SessionList"}),
@@ -352,6 +368,18 @@ BODIES = {
     # An upload's body is the file's bytes.
     "session_file_download": (None, False, {}),
     "session_file_upload": (None, False, {200: "FileUploaded"}),
+    "session_files": (None, False, {200: "SessionFiles"}),
+    "session_files_dismiss": (None, False, {}),
+    "session_folder": (None, False, {200: "Folder"}),
+    "session_folder_create": ("FolderCreate", True, {200: "FolderMade"}),
+    "session_transfers": (None, False, {200: "TransferList"}),
+    "session_transfer_create": ("TransferCreate", True, {201: "Transfer"}),
+    "session_transfer": (None, False, {200: "Transfer"}),
+    "session_transfer_cancel": (None, False, {}),
+    "session_transfer_part": (None, False, {200: "PartTaken"}),
+    "session_transfer_data": (None, False, {}),
+    "session_link_create": (None, False, {201: "FileLinkMade"}),
+    "session_link_close": (None, False, {}),
     "live_session_share": (None, False, {}),
     "live_session_ask_get": (None, False, {200: "AskState"}),
     "live_session_ask": ("AskRequest", True, {201: "Run"}),
@@ -476,10 +504,14 @@ MEDIA = {("recording_cast", 200): "application/x-asciicast",
          # max_bytes.
          ("approval_screen", 200): "image/png, image/jpeg",
          # A downloaded file.
-         ("session_file_download", 200): "application/octet-stream"}
+         ("session_file_download", 200): "application/octet-stream",
+         # A transfer's file, whole or a range of it, or several as an archive.
+         ("session_transfer_data", 200): "application/octet-stream, application/zip",
+         ("session_transfer_data", 206): "application/octet-stream"}
 # The operations whose request body is bytes, by their media type (BODIES has no schema for
 # them).
 BINARY_REQUESTS = {"session_file_upload": "application/octet-stream",
+                   "session_transfer_part": "application/octet-stream",
                    # A clip, as a browser records it.
                    "speech_transcribe": "audio/webm, audio/mp4, audio/ogg"}
 REQUEST_SCHEMAS = {"SessionOpenRequest", "ShellRunRequest", "ShellWriteRequest", "FsReadRequest", "FsWriteRequest",
@@ -612,6 +644,10 @@ PROBLEM = {"me", "target_list", "target_get", "launch_create", "ticket_redeem",
            "live_session_list", "admin_live_session_end", "audit_list", "audit_export",
            "live_session_thumbnail",
            "session_file_download", "session_file_upload",
+           "session_files", "session_files_dismiss", "session_folder", "session_folder_create", "session_transfers",
+           "session_transfer_create", "session_transfer", "session_transfer_cancel", "session_transfer_part",
+           "session_transfer_data",
+           "session_link_create", "session_link_close",
            "live_session_share",
            "live_session_ask_get", "live_session_ask",
            # Agents' access, an admin's.
@@ -726,6 +762,19 @@ SECURITY = {
     # An embed terminal's files by a file grant too, an embedder's page's.
     "session_file_download": [{"session": []}, {"files": []}],
     "session_file_upload": [{"session": []}, {"files": []}],
+    # Its files, folders and transfers, alike; a download also by the key in its own address.
+    "session_files": [{"session": []}, {"files": []}],
+    "session_files_dismiss": [{"session": []}, {"files": []}],
+    "session_folder": [{"session": []}, {"files": []}],
+    "session_folder_create": [{"session": []}, {"files": []}],
+    "session_transfers": [{"session": []}, {"files": []}],
+    "session_transfer_create": [{"session": []}, {"files": []}],
+    "session_transfer": [{"session": []}, {"files": []}],
+    "session_transfer_cancel": [{"session": []}, {"files": []}],
+    "session_transfer_part": [{"session": []}, {"files": []}],
+    "session_transfer_data": [{"session": []}, {"files": []}, {"transfer_key": []}],
+    "session_link_create": [{"session": []}],
+    "session_link_close": [{"session": []}],
     # A person's own session, by a browser's sign-in alone.
     "live_session_share": [{"session": []}],
     # A person's own desktop, by a browser's sign-in alone.
@@ -869,7 +918,10 @@ UNEXERCISED = {("embed_events", 404), ("embed_files", 200), ("live_session_share
                ("live_session_ask", 413),
                # What needs a person's terminal session (files_flows).
                *((op, status) for op in ("session_file_download", "session_file_upload")
-                 for status in (200, 409, 413, 503))}
+                 for status in (200, 409, 413, 503)),
+               # And for its transfers (files_transfers_tests).
+               *((OPERATIONS[key][0], status) for key in TRANSFERS for status in OPERATIONS[key][1]
+                 if status not in (400, 401, 403, 404, 500))}
 JOB_STATUSES = {"queued", "running", "exited", "lost"}
 ENCODINGS = {"utf-8", "base64"}
 
@@ -1022,12 +1074,13 @@ def validate(doc_path):
     # in their own security take. `playback`, a playback grant,
     # `Authorization: Playback <grant>`, which only recording_records, recording_checkpoint and
     # recording_cast take.
-    # `files`, a file grant, `Authorization: Files <grant>`, which only session_file_download
-    # and session_file_upload take.
+    # `files`, a file grant, `Authorization: Files <grant>`, which only the operations on a
+    # session's files take. `transfer_key`, a download's own secret in its address, which only
+    # session_transfer_data takes.
     # `guacamole`, a sign-in by Guacamole's encrypted JSON, `Authorization: Guacamole
     # <session>`, which only launch_create takes.
-    if set(schemes) != {"dpop", "session", "playback", "files", "guacamole"}:
-        bad(f"components.securitySchemes are {sorted(schemes)}, not dpop, session, playback, files and guacamole")
+    if set(schemes) != {"dpop", "session", "playback", "files", "guacamole", "transfer_key"}:
+        bad(f"components.securitySchemes are {sorted(schemes)}, not dpop, session, playback, files, guacamole and transfer_key")
     dpop, session = schemes.get("dpop", {}), schemes.get("session", {})
     if dpop.get("type") != "http" or str(dpop.get("scheme", "")).lower() != "dpop":
         bad("security scheme dpop isn't http DPoP")
@@ -1037,6 +1090,9 @@ def validate(doc_path):
     files = schemes.get("files", {})
     if files.get("type") != "http" or str(files.get("scheme", "")).lower() != "files":
         bad("security scheme files isn't http Files")
+    key = schemes.get("transfer_key", {})
+    if (key.get("type"), key.get("in"), key.get("name")) != ("apiKey", "query", "key"):
+        bad("security scheme transfer_key isn't the query parameter key")
     guacamole = schemes.get("guacamole", {})
     if guacamole.get("type") != "http" or str(guacamole.get("scheme", "")).lower() != "guacamole":
         bad("security scheme guacamole isn't http Guacamole")
@@ -1716,7 +1772,8 @@ def agreement(doc, server):
 
 def routes(server):
     dummy = {"handle": H0, "job": J0, "name": "sbx-none", "id": U0, "approval": "ap-000000000000000000000000",
-             "path": "sbx-none", "chat": "slack", "template": "sbx-none"}
+             "path": "sbx-none", "chat": "slack", "template": "sbx-none", "offer": "drive-1",
+             "transfer": "t-" + "0" * 24, "file": "0"}
     for template in sorted({t for (_, t) in OPERATIONS}):
         path = template.format(**dummy)
         for method in METHODS:
@@ -1727,7 +1784,8 @@ def routes(server):
 
 def auth(server):
     dummy = {"handle": H0, "job": J0, "name": "sbx-none", "id": U0, "approval": "ap-000000000000000000000000",
-             "path": "sbx-none", "chat": "slack", "template": "sbx-none"}
+             "path": "sbx-none", "chat": "slack", "template": "sbx-none", "offer": "drive-1",
+             "transfer": "t-" + "0" * 24, "file": "0"}
     for (method, template) in OPERATIONS:
         path = template.format(**dummy)
         body = Raw("{}") if method == "post" else None
@@ -2621,6 +2679,21 @@ def files_flows(s):
         expect(s.call(method, f + "?path=a", body, auth=None), 404)
         # A file grant that is unknown is 401.
         expect(s.call(method, f + "?path=a", body, auth="Files " + "A" * 43), 401)
+    # The operations on its files, folders and transfers, alike: a parameter they don't name, or one
+    # that isn't what it must be, before the session is looked for.
+    for method, template in TRANSFERS:
+        op = OPERATIONS[(method, template)][0]
+        f = (template.replace("{id}", S0).replace("{transfer}", "t-" + "0" * 24).replace("{file}", "0")
+             .replace("{offer}", "drive-1"))
+        body = {"session_folder_create": {"path": "a"},
+                "session_transfer_create": {"direction": "download", "way": "folder", "paths": ["a"]},
+                "session_transfer_part": ""}.get(op)
+        q = "?offset=0" if op == "session_transfer_part" else ""
+        expect(s.call(method, f + "?bogus=1", body, auth=None), 400)
+        expect(s.call(method, f + q, body), 401)
+        expect(s.call(method, f + q, body, auth=None, origin="https://evil.example"), 403)
+        expect(s.call(method, f + q, body, auth=None), 404)
+        expect(s.call(method, f + q, body, auth="Files " + "A" * 43), 401)
     # openapi.sh's [embed] names the dev principal. A file grant is for an embed terminal
     # session, which needs a browser's SWP (its 200 is the router tests' and
     # embed-files.spec.ts's): no session has S0 (404).

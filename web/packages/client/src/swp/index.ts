@@ -10,6 +10,7 @@ export * from './cursor.ts';
 export * from './display.ts';
 export * from './errors.ts';
 export * from './feedback.ts';
+export * from './files.ts';
 export * from './frame.ts';
 export * from './input.ts';
 export * from './message.ts';

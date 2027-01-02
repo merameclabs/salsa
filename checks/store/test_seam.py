@@ -63,7 +63,7 @@ class Seam(unittest.TestCase):
 
     def test_the_checkouts_migrations_are_for_both_stores(self):
         self.assertEqual(seam.migration_faults(STORE, POSTGRES, set(seam.tracked(seam.ROOT))), [])
-        self.assertEqual(seam.versions(STORE)[-1], "runs_ended")
+        self.assertEqual(seam.versions(STORE)[-1], "files_via")
 
     def with_sqlite(self, entry: str, store: str = STORE) -> str:
         """store.rs with `entry` listed last in its `MIGRATIONS`."""

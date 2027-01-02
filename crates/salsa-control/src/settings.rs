@@ -81,12 +81,16 @@ impl<'a> Obj<'a> {
     }
 
     /// Every member `allowed` names is there, and no other: the unknown first.
+    /// Only `allowed` members, and every one of them but those of [`OPTIONAL`].
     fn members(&self, allowed: &[&str], schema: &str) -> Result<(), Problem> {
         if let Some(extra) = self.map.keys().find(|k| !allowed.contains(&k.as_str())) {
             let at = self.ptr(extra);
             return Err(problem(&at, format!("{at} isn't a member of {schema}")));
         }
-        if let Some(missing) = allowed.iter().find(|m| !self.map.contains_key(**m)) {
+        if let Some(missing) = allowed
+            .iter()
+            .find(|m| !self.map.contains_key(**m) && !OPTIONAL.contains(&(schema, **m)))
+        {
             let at = self.ptr(missing);
             return Err(problem(&at, format!("{at} is required ({schema})")));
         }
@@ -201,6 +205,15 @@ fn shown_at(at: &str) -> &str {
     if at.is_empty() { "the document" } else { at }
 }
 
+/// The members a document may leave out, each with its schema: later than the first release, whose
+/// clients don't send them.
+const OPTIONAL: [(&str, &str); 4] = [
+    ("VncSettings", "files"),
+    ("VncSettings", "files_via"),
+    ("RdpSettings", "files"),
+    ("RdpSettings", "files_via"),
+];
+
 /// Each kind's members, in the schema's order.
 const SSH_MEMBERS: [&str; 13] = [
     "name",
@@ -217,7 +230,7 @@ const SSH_MEMBERS: [&str; 13] = [
     "roles",
     "tags",
 ];
-const VNC_MEMBERS: [&str; 10] = [
+const VNC_MEMBERS: [&str; 12] = [
     "name",
     "kind",
     "address",
@@ -226,16 +239,20 @@ const VNC_MEMBERS: [&str; 10] = [
     "cert_sha256",
     "cert_ca",
     "clipboard",
+    "files",
+    "files_via",
     "roles",
     "tags",
 ];
-const RDP_MEMBERS: [&str; 11] = [
+const RDP_MEMBERS: [&str; 13] = [
     "name",
     "kind",
     "address",
     "cert_sha256",
     "login",
     "clipboard",
+    "files",
+    "files_via",
     "audio",
     "class",
     "session_hosts",
@@ -291,6 +308,7 @@ pub fn input(doc: &Value, name: &str) -> Result<TargetInput, Problem> {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),
@@ -390,17 +408,30 @@ pub fn input(doc: &Value, name: &str) -> Result<TargetInput, Problem> {
                 input.cert_ca = Some(ca);
             }
             clipboard(&top, &mut input)?;
+            desktop_files(&top, &mut input)?;
         }
         TargetKind::Rdp => {
             input.cert_sha256 = Some(top.string("cert_sha256")?);
             login(&top, &mut input)?;
             clipboard(&top, &mut input)?;
+            desktop_files(&top, &mut input)?;
             input.audio = Some(top.choice("audio", &RdpAudio::NAMES)?.to_owned());
             input.class = Some(top.choice("class", &RdpClass::NAMES)?.to_owned());
             input.session_hosts = session_hosts(&top)?;
         }
     }
     Ok(input)
+}
+
+/// A desktop's `files` and `files_via`, which a client from before they were there leaves out:
+/// a new target's directions are the clipboard's then, and it has no files connection
+/// ([`keep_files`] gives those of one that is there).
+fn desktop_files(top: &Obj<'_>, input: &mut TargetInput) -> Result<(), Problem> {
+    if top.map.contains_key("files") {
+        input.files = Some(top.choice("files", &Files::MODES)?.to_owned());
+    }
+    input.files_via = top.nullable_string("files_via")?;
+    Ok(())
 }
 
 /// The refusal of `host_trust` `none` at an address that isn't a Proxmox console (`url` its URL,
@@ -648,6 +679,27 @@ pub fn check(doc: &Value, name: &str) -> Result<Entry, Problem> {
     Ok(entry)
 }
 
+/// Whether `doc`, a desktop's, leaves out a member of [`OPTIONAL`].
+pub fn leaves_files_out(doc: &Value) -> bool {
+    matches!(doc["kind"].as_str(), Some("vnc" | "rdp"))
+        && ["files", "files_via"].iter().any(|m| doc.get(m).is_none())
+}
+
+/// Puts what `held`, the target `doc` is written over, has for its files in the members `doc`
+/// leaves out: a client that doesn't know them neither opens what an admin closed nor takes a files
+/// connection away.
+pub fn keep_files(doc: &mut Value, held: &Entry) {
+    if held.target.kind == TargetKind::Ssh || !leaves_files_out(doc) {
+        return;
+    }
+    let held = document(held);
+    for member in ["files", "files_via"] {
+        if doc.get(member).is_none() {
+            doc[member] = held[member].clone();
+        }
+    }
+}
+
 /// A stored entry as its `TargetSettings` document, normalized, members in the schema's order.
 pub fn document(entry: &Entry) -> Value {
     let t = &entry.target;
@@ -706,6 +758,8 @@ pub fn document(entry: &Entry) -> Value {
             "cert_sha256": t.cert_sha256(),
             "cert_ca": t.cert_ca(),
             "clipboard": clipboard,
+            "files": t.files.mode(),
+            "files_via": t.files_via,
             "roles": entry.roles,
             "tags": t.tags,
         }),
@@ -743,6 +797,8 @@ pub fn document(entry: &Entry) -> Value {
                 "cert_sha256": t.cert_sha256().unwrap_or_default(),
                 "login": {"auth": auth, "credentials": credentials, "logon": r.logon.as_str()},
                 "clipboard": clipboard,
+                "files": t.files.mode(),
+                "files_via": t.files_via,
                 "audio": t.rdp_audio.as_str(),
                 "class": t.rdp_class.as_str(),
                 "session_hosts": session_hosts,

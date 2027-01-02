@@ -13,12 +13,14 @@
 
 import { type AssetUrls, assetUrls } from './assets.ts';
 import { DEFAULT_CHORD, DEFAULT_ESCAPE_CHORD, type EscapeChord, parseEscapeChord } from './escape.ts';
+import type { FileMoves, FilesNotice, FileWay } from './file-transfers.ts';
 import { FullScreen } from './fullscreen.ts';
 import { Link } from './link.ts';
 import { type FromWorker, type NetState, type PromptState, type Proxmox, type Redirect, type SessionState, sessionBusy } from './net/protocol.ts';
 import { generatePopKey } from './net/pop.ts';
 import type { TicketSource } from './net/tickets.ts';
 import { type TransportMode, transportMode } from './net/transport.ts';
+import type { FilesMessage } from './swp/index.ts';
 import { type MadeKey, pictureShown, sessionKey } from './workers.ts';
 import { scriptUrl } from './trusted-types.ts';
 import { type WatchersDetail, watchersDetail } from './watchers.ts';
@@ -138,6 +140,8 @@ export interface SessionEventMap<Size> {
   prompt: CustomEvent<PromptDetail>;
   /** A policy or session notice: the worker's `Notice`s, and the session's own. */
   notice: CustomEvent<NoticeDetail>;
+  /** What the session's files have to say, to the page in control: for its `FileMoves`. */
+  files: CustomEvent<FilesNotice>;
   /** Who is attached, at each `Watchers`. */
   watchers: CustomEvent<WatchersDetail>;
   /** A watched agent session's lease, at its first `Lease` and at each change. */
@@ -149,6 +153,24 @@ export interface SessionEventMap<Size> {
    * session gives up the keyboard and its own full screen ends. Cancelable.
    */
   escape: CustomEvent<null>;
+}
+
+/** A message about files, as the page's `FileMoves` takes it. */
+function filesNotice(m: FilesMessage): FilesNotice {
+  switch (m.type) {
+    case 'FilesCopied':
+      return { type: 'copied', offer: m.offer, way: m.way as FileWay, count: m.count, names: m.names, bytes: m.bytes ?? null };
+    case 'FilesGone':
+      return { type: 'gone', offer: m.offer };
+    case 'FilesWanted':
+      return { type: 'wanted', transfer: m.transfer, file: m.file, offset: m.offset, until: m.until };
+    case 'TransferChanged':
+      return { type: 'changed', transfer: m.transfer, state: m.state, bytes: m.bytes, size: m.size ?? null };
+    case 'FilesChanged':
+      return { type: 'ways' };
+    case 'FileNotice':
+      return { type: 'notice', name: m.name ?? null, text: m.text };
+  }
 }
 
 /** A session's internal options, under `INTERNAL` in its options: the recording player's, for
@@ -751,6 +773,14 @@ export abstract class SalsaSession<Size> extends EventTarget {
     }
   }
 
+  /** Moves the session's files with `moves`, a `FileMoves` of this session: it hears what the
+   * server says of them here, and after a break asks how each transfer is. */
+  useFiles(moves: FileMoves): void {
+    this.addEventListener('files', (e) => moves.notice((e as CustomEvent<FilesNotice>).detail));
+    this.addEventListener('status', () => moves.refresh());
+    void moves.offer().catch(() => {});
+  }
+
   /** @internal Dispatches a `notice` event. */
   protected notice(kind: string, action: string, detail: string | null | undefined): void {
     this.emit('notice', { kind, action: action === 'allowed' ? 'allowed' : 'blocked', detail: detail ?? null });
@@ -778,6 +808,9 @@ export abstract class SalsaSession<Size> extends EventTarget {
         return;
       case 'notice':
         this.notice(m.notice.kind, m.notice.action, m.notice.detail);
+        return;
+      case 'files':
+        this.emit('files', filesNotice(m.message));
         return;
     }
     this.message(m);

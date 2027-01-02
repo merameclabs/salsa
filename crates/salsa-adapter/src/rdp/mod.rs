@@ -29,9 +29,9 @@
 //! - **Keys** come as keysyms by default: *translated* mode, where the
 //!   adapter finds a character's key in the server's layout, or sends it as a Unicode event
 //!   ([`keys`]). `Scancode` is physical mode.
-//! - **The clipboard** is the CLIPRDR static channel, for text alone,
-//!   attached only when the target's policy allows a direction ([`clip`]). The controller's keys
-//!   wait for the server's answer to an advertisement, at most a second.
+//! - **The clipboard** is the CLIPRDR static channel, for text, HTML and images ([`clip`]) and
+//!   files ([`clip_files`]), attached only when the target's policy allows a direction of either.
+//!   The controller's keys wait for the server's answer to an advertisement, at most a second.
 //! - **Autodetect**: a person's session connects with `connectionType = AUTODETECT`,
 //!   and its continuous autodetect requests are answered from the person's link, which the edge
 //!   tells it (`Link`), not by IronRDP from the target leg's ([`autodetect`]).
@@ -74,17 +74,25 @@ use crate::vnc::{Batch, DisplayBytes, Emit, RECORDER_HOLD};
 use crate::{Args, Failure, fail, ipc_writer};
 
 pub mod autodetect;
+mod bulk;
 pub mod clip;
+mod clip_files;
 pub mod connect;
 pub mod credssp;
 pub mod cursor;
 pub mod disp;
+pub mod drive;
+pub mod drive_file;
+pub mod drive_large;
+pub mod drive_names;
 pub mod dvc;
+mod files;
 pub mod gfx;
 pub mod input;
 pub mod kdc;
 pub mod keys;
 pub mod legacy;
+mod offered;
 pub mod reconnect;
 pub mod redirect;
 pub mod resample;
@@ -102,6 +110,8 @@ use stage::{Ended, Reader, Stage, Step, Writer, write};
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// From activation to the graphics channel's start, a pause not counted either.
 pub const GFX_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many of the session's turns a slice of a file waits at most ([`Serve::bulk`]).
+const BULK_TURNS: u32 = 4;
 /// How often waiting acks look at the recorder again.
 pub const ACK_CHECK: Duration = Duration::from_millis(10);
 
@@ -155,8 +165,11 @@ pub struct OpenRdp {
     pub login: RdpLogin,
     pub width: u16,
     pub height: u16,
-    /// The target's clipboard policy: with no direction allowed, no clipboard channel.
+    /// The target's clipboard policy: with no direction allowed, and none of `files`, no
+    /// clipboard channel.
     pub clipboard: ClipboardPolicy,
+    /// Which ways files may go.
+    pub files: salsa_ipc::FilesPolicy,
     /// An agent's session.
     pub agent: bool,
     /// The session's GFX profile: the capability sets it advertises.
@@ -196,6 +209,8 @@ pub enum Event {
     /// The controller's clipboard, which the edge allowed: plain text, or the rich
     /// clipboard's formats.
     Clipboard(RichClip),
+    /// The files the page offers and downloads.
+    File(files::FileEvent),
     /// Every pacer finished the frames up to this one; the edge's queue, for `queueDepth`,
     /// and the pacing screen's decode and render time, for QoE acks'
     /// `timeDiffEDR`.
@@ -481,6 +496,12 @@ fn ipc_reader(
                 | ToAdapter::RichClipboard { .. }
                 | ToAdapter::DesktopResize { .. }
                 | ToAdapter::Link { .. }
+                | ToAdapter::File { .. }
+                | ToAdapter::FileOffer { .. }
+                | ToAdapter::FileOfferEnd { .. }
+                | ToAdapter::FileBytes { .. }
+                | ToAdapter::CopiedEnd { .. }
+                | ToAdapter::FileMark { .. }
                 | ToAdapter::AuthAnswer { .. }),
             )) => match route(m) {
                 Some(event) => to_session(event),
@@ -576,7 +597,7 @@ pub(crate) fn route(m: ToAdapter) -> Option<Event> {
             kbps,
         })),
         ToAdapter::AuthAnswer { round, answers } => Some(Event::AuthAnswer { round, answers }),
-        _ => None,
+        m => files::FileEvent::from_edge(m).map(Event::File),
     }
 }
 
@@ -602,6 +623,7 @@ async fn session(
         width,
         height,
         clipboard,
+        files,
         agent,
         profile,
         keyboard,
@@ -634,13 +656,15 @@ async fn session(
         logon: login.logon,
         account,
     };
+    let tls = login.auth == salsa_ipc::RdpAuth::Tls;
     // ARC (PLAN §5.1): the login is kept for the session where it may reconnect, on a host that
     // doesn't reset in-channel, or a Video session's whose first H.264 frame after an `Epoch`
     // isn't an IDR ([`reconnect`]); zeroized when the session ends.
     let kept = (reconnect || profile == salsa_ipc::GfxProfile::Video).then(|| login.spare());
     // The connection and then the GFX wait share it, a pause of the whole VM not counted.
     let mut deadline = crate::pause::Deadline::after(OPEN_TIMEOUT);
-    let clip = clip::Clip::new(clipboard);
+    let clip = clip::Clip::new(clipboard).with_files(files);
+    let drive = drive::Drive::new(files);
     let inbox: Arc<Mutex<gfx::Inbox>> = Arc::default();
     let channels = || connect::Channels {
         // An agent's session advertises SMALL_CACHE, and holds its server to it.
@@ -653,6 +677,7 @@ async fn session(
         ),
         cliprdr: clip.processor(),
         rdpsnd: emit.stats.audio.as_ref().map(sound::Audio::channel),
+        drive: drive.as_ref().map(|d| d.channel(connect::session_code(id))),
     };
     let config_for = |target: &RdpTarget| {
         let config = connect::config(target, width, height, agent, keyboard, scale);
@@ -664,7 +689,7 @@ async fn session(
         let (tcp, mut dialer) = crate::Dialer::target(dial)
             .await
             .map_err(connect::ConnectFailure::Failed)?;
-        let _ = tcp.set_nodelay(true);
+        bulk::prompt(&tcp);
         let local = local_addr(&tcp).map_err(connect::ConnectFailure::Failed)?;
         // A broker target's login is kept for its session host.
         let spare = (!session_hosts.is_empty()).then(|| login.spare());
@@ -704,7 +729,7 @@ async fn session(
             .session_host(&hop.host.host)
             .await
             .map_err(connect::ConnectFailure::Failed)?;
-        let _ = tcp.set_nodelay(true);
+        bulk::prompt(&tcp);
         let local = local_addr(&tcp).map_err(connect::ConnectFailure::Failed)?;
         let host = hop.target(&target);
         let session_host = hop.host.host.clone();
@@ -758,7 +783,8 @@ async fn session(
     };
     report_login(id, &target, &connected.login, &emit);
     // A Windows server's logon is pending until its notification.
-    if connected.windows {
+    let windows = connected.windows;
+    if windows {
         let _ = emit.out.send(FromAdapter::Logon { complete: false });
     }
     let mut serve = Serve::new(
@@ -766,7 +792,11 @@ async fn session(
         connected.result,
         inbox,
         emit,
-        Seat { controller, clip },
+        Seat {
+            controller,
+            clip,
+            drive,
+        },
         &target,
         (width, height),
     );
@@ -779,6 +809,13 @@ async fn session(
             config_for(&target),
         )
     });
+    // Only Windows says when somebody is signed in, and not every host that calls itself Windows:
+    // xrdp, a tls target, does too.
+    if (tls || !windows)
+        && let Some(drive) = &mut serve.drive
+    {
+        drive.signed_in(Instant::now());
+    }
     serve.epoch_by_arc = reconnect;
     serve.agent = agent;
     serve.controls = serve.controls.for_agent(agent);
@@ -895,6 +932,7 @@ struct Seat {
     /// The controller's viewer id: its `Detach` releases the input it holds.
     controller: String,
     clip: clip::Clip,
+    drive: Option<drive::Drive>,
 }
 
 /// The connected session.
@@ -908,6 +946,12 @@ struct Serve<'a> {
     controls: keys::Controls,
     /// The session's clipboard.
     clip: clip::Clip,
+    /// The session's drive, when the target's files setting allows a direction.
+    drive: Option<drive::Drive>,
+    /// The files the page offers, and the host's reads of them.
+    offers: offered::Offers<offered::Reader>,
+    /// The loop's turns since a slice of the files that wait was written.
+    bulk_turns: u32,
     emit: Emit<Stats>,
     controller: String,
     /// For the `rdp connected` line: the user as given.
@@ -958,7 +1002,11 @@ impl<'a> Serve<'a> {
         result: ConnectionResult,
         inbox: Arc<Mutex<gfx::Inbox>>,
         emit: Emit<Stats>,
-        Seat { controller, clip }: Seat,
+        Seat {
+            controller,
+            clip,
+            drive,
+        }: Seat,
         target: &RdpTarget,
         requested: (u16, u16),
     ) -> Self {
@@ -978,6 +1026,9 @@ impl<'a> Serve<'a> {
             .with_layout(emit.stats.keyboard),
             stage,
             clip,
+            drive,
+            offers: offered::Offers::default(),
+            bulk_turns: 0,
             emit,
             controller,
             target: target.clone(),
@@ -1041,7 +1092,7 @@ impl<'a> Serve<'a> {
                     Some(event) => self.event(event, &mut writer).await,
                     None => Err(Ended::Stopped),
                 },
-                frame = stage::read(&mut reader), if !legacy_held => match frame {
+                frame = stage::read(&mut reader), if !legacy_held && !self.stage.behind() => match frame {
                     Ok((action, frame, at)) => self.frame(action, &frame, at, &mut writer).await,
                     Err(ended) => Err(ended),
                 },
@@ -1056,6 +1107,10 @@ impl<'a> Serve<'a> {
                 // The clipboard's timers: the keys' wait for an answer, and a text's for a
                 // channel that never became ready.
                 () = sleep_until_some(self.clip_deadline()) => self.clip_timers(&mut writer).await,
+                // The files' timers: bytes that didn't come, and the clipboard's locks.
+                () = sleep_until_some(self.files_deadline()) => {
+                    self.files_timers(&mut writer).await
+                }
                 // A re-advertise's confirm that never came.
                 () = sleep_until_some(self.confirm_deadline()) => {
                     self.confirm_expired(&mut writer).await
@@ -1073,8 +1128,16 @@ impl<'a> Serve<'a> {
                     }
                     Ok(())
                 }
+                // With nothing else to do, a slice of the files that wait.
+                () = std::future::ready(()), if self.stage.bulk_waits() => {
+                    self.bulk_turns = BULK_TURNS;
+                    Ok(())
+                }
             };
             if let Err(ended) = step {
+                break ended;
+            }
+            if let Err(ended) = self.bulk(&mut writer).await {
                 break ended;
             }
             // An ARC reconnect: the connection's halves are the new one's from here, its time to
@@ -1096,6 +1159,22 @@ impl<'a> Serve<'a> {
             self.disconnect(&mut writer).await;
         }
         step
+    }
+
+    /// Writes a slice of the files that wait, when the session has nothing else to do, and every
+    /// [`BULK_TURNS`] turns when it always has: a screen that never rests doesn't stop a file.
+    async fn bulk(&mut self, writer: &mut Writer) -> Step {
+        if !self.stage.bulk_waits() {
+            return Ok(());
+        }
+        self.bulk_turns += 1;
+        if self.bulk_turns < BULK_TURNS {
+            return Ok(());
+        }
+        self.bulk_turns = 0;
+        self.stage.write_bulk(writer).await?;
+        // There may be room for the host's next request now.
+        self.files_go(writer).await
     }
 
     /// The edge's and the recorder's events.
@@ -1120,6 +1199,7 @@ impl<'a> Serve<'a> {
             Event::NewEpoch => return self.new_epoch(writer).await,
             // A sign-in answer after the round: the account is already in use.
             Event::AuthAnswer { .. } => return Ok(()),
+            Event::File(event) => return self.file_event(event, writer).await,
             Event::Link(link) => {
                 self.stage.autodetect().set_link(link);
                 return Ok(());
@@ -1173,14 +1253,16 @@ impl<'a> Serve<'a> {
     /// Sends what the clipboard decided, and starts the keys' hold if it advertised a text.
     async fn clip_send(&mut self, did: clip::Did, writer: &mut Writer) -> Step {
         if !did.server.is_empty() {
-            let encoded = self.stage.encode_clip(did.server)?;
-            write(writer, &encoded).await?;
+            self.stage.send_clip(did.server, writer).await?;
         }
         for message in did.edge {
             let _ = self.emit.out.send(message);
         }
         if let Some(until) = did.hold_until {
             self.controls.hold(until);
+        }
+        if let Some(until) = did.drop_paste {
+            self.controls.drop_paste(until);
         }
         Ok(())
     }
@@ -1272,6 +1354,9 @@ impl<'a> Serve<'a> {
         }
         if framed.logged_on {
             let _ = self.emit.out.send(FromAdapter::Logon { complete: true });
+            if let Some(drive) = &mut self.drive {
+                drive.signed_in(Instant::now());
+            }
         }
         if let Some(cookie) = framed.cookie {
             let _ = self.emit.out.send(FromAdapter::Desk {
@@ -1290,9 +1375,15 @@ impl<'a> Serve<'a> {
             let _ = self.emit.out.send(notice);
         }
         if let Some(cliprdr) = self.stage.cliprdr() {
-            let did = self.clip.heard(cliprdr, now);
+            let did = self.clip.heard(cliprdr, &self.offers, now);
             self.clip_did(did, writer).await?;
         }
+        // And what the drive's did.
+        if let Some(drive) = &mut self.drive {
+            let did = drive.heard(now);
+            self.drive_did(did, writer).await?;
+        }
+        self.files_go(writer).await?;
         if framed.pointer.is_some() {
             self.pointer = framed.pointer;
         }
@@ -1682,7 +1773,11 @@ impl<'a> Serve<'a> {
         tracing::info!(session = %self.id, why = why.as_str(), cookie = arc.has_cookie(), "rdp auto-reconnect");
         self.disconnect(writer).await;
         *lock(&self.inbox) = gfx::Inbox::default();
-        self.clip.reconnected();
+        let did = self.clip.reconnected(&mut self.offers, Instant::now());
+        for message in did.edge {
+            let _ = self.emit.out.send(message);
+        }
+        self.drive_reconnects();
         let channels = self.channels();
         let size = self.desktop;
         *deadline = crate::pause::Deadline::after(OPEN_TIMEOUT);
@@ -1791,6 +1886,10 @@ impl<'a> Serve<'a> {
             ),
             cliprdr: self.clip.processor(),
             rdpsnd: audio.map(sound::Audio::channel),
+            drive: self
+                .drive
+                .as_ref()
+                .map(|d| d.channel(connect::session_code(self.id))),
         }
     }
 
@@ -1850,6 +1949,9 @@ async fn sleep_until_some(at: Option<tokio::time::Instant>) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod drive_tests;
 
 #[cfg(test)]
 mod open_tests;

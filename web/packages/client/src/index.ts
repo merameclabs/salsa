@@ -69,7 +69,34 @@ export {
   type FileSource,
   type FileUploadRequest,
   type FileUploaded,
+  fileGrantAccess,
   fileGrantSource,
 } from './files.ts';
+// A session's files of any size, by every way its target has: uploads in parts that go on after a
+// break, downloads the browser saves itself, the target's folders.
+export {
+  bestWay,
+  type DownloadOptions,
+  droppedFiles,
+  ended,
+  type FileMove,
+  FileMoves,
+  type FileMovesEventMap,
+  type FileMoveState,
+  type FilesAccess,
+  type FilesCopied,
+  type FilesNotice,
+  type FilesOffer,
+  type FileWay,
+  type FileWayOffer,
+  type FolderEntry,
+  type FolderListing,
+  type IfExists,
+  type Picked,
+  pickedFiles,
+  type PickedFile,
+  type SessionLink,
+  type UploadOptions,
+} from './file-transfers.ts';
 // How an agent's words are shown to the person who decides on them: `<salsa-agent>` and Salsa's app do.
 export { shown } from './shown.ts';

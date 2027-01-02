@@ -57,6 +57,9 @@ fallible-iterator = "0.2"
 # Per-action policy: the lean build, without the extension types.
 cedar-policy = { version = "4.14.1", default-features = false }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+# A ZIP archive's checksums, for a download of several files (salsa-edge's files/zip.rs): the
+# version the release's compressors already bring.
+crc32fast = "1"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 command-fds = { version = "0.3.3", features = ["tokio"] }
 # VNC authentication's DES: the version ssh-cipher already brings, with its key schedule

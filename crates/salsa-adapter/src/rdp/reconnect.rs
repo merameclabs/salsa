@@ -116,7 +116,7 @@ impl Arc {
             Some(host) => self.dialer.session_host(host).await?,
             None => self.dialer.again().await?,
         };
-        let _ = tcp.set_nodelay(true);
+        super::bulk::prompt(&tcp);
         let local = super::local_addr(&tcp)?;
         let login = match &self.session_host {
             Some(host) => self.login.copy().for_host(host),

@@ -211,14 +211,17 @@ test('the escape chord leaves the session for its toolbar @app', async ({ page }
   await expect(page.getByTestId('app-session-fullscreen')).toBeFocused();
   const ring = await page.getByTestId('app-session-fullscreen').evaluate((e) => getComputedStyle(e).outlineStyle);
   expect(ring).toBe('solid');
-  // Tab and Shift+Tab move along the actions (Agent, Full screen, the Session menu); Enter on Full
+  // Tab and Shift+Tab move along the actions (Agent, Files, Full screen, the Session menu); Enter on Full
   // screen works.
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('app-session-menu')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(page.getByTestId('app-session-fullscreen')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('app-session-files')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(page.getByTestId('app-session-agent')).toBeFocused();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('app-session-fullscreen')).toBeFocused();
   await page.keyboard.press('Enter');

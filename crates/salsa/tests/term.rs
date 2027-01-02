@@ -583,6 +583,49 @@ async fn term_session_lingers_then_exits() {
     );
 }
 
+/// An upload that goes keeps its session past the linger when its page is gone, and the session
+/// ends once the upload has.
+#[tokio::test]
+async fn term_an_upload_that_goes_holds_its_session() {
+    const LINGER: Duration = Duration::from_millis(1000);
+    let env = Env::start_with(false, Some(LINGER.as_millis() as u64));
+    let mut a = env.shell().await;
+    let adapter = env.adapter();
+    let base = format!("/api/v1/live-sessions/{}/transfers", a.session_id);
+    let dir = tempfile::tempdir().unwrap();
+    let ask = async |path: String, body: Vec<u8>| {
+        let headers = [
+            ("sec-fetch-site", "same-origin"),
+            ("content-type", "application/json"),
+        ];
+        let (status, bytes) =
+            salsa_dev::client::http_request(&env.url, "POST", &path, &headers, Some(&body), true)
+                .await
+                .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        assert!((200..300).contains(&status), "{path}: {status} {answer}");
+        answer
+    };
+    let upload = serde_json::json!({"direction": "upload", "way": "folder",
+        "path": dir.path(), "files": [{"name": "a", "size": 6}]});
+    let t = ask(base.clone(), upload.to_string().into_bytes()).await;
+    let part = format!("{base}/{}/files/0", t["id"].as_str().unwrap());
+    ask(format!("{part}?offset=0"), b"abc".to_vec()).await;
+
+    // What it is told of the files doesn't trouble a terminal.
+    a.settle(Duration::from_millis(200), STEP).await.unwrap();
+    a.into_client().drop_connection();
+    tokio::time::sleep(LINGER * 3).await;
+    assert!(exists(adapter), "the session ended under its upload");
+    ask(format!("{part}?offset=3"), b"def".to_vec()).await;
+    assert_eq!(std::fs::read(dir.path().join("a")).unwrap(), b"abcdef");
+    // It looks again every 5 s.
+    assert!(
+        gone_within(adapter, LINGER + Duration::from_secs(8)),
+        "the adapter outlived its upload"
+    );
+}
+
 /// Waits for `Closed` and returns its reason.
 async fn closed_reason(term: &mut Term) -> CloseReason {
     term.wait_closed(STEP).await.unwrap().reason

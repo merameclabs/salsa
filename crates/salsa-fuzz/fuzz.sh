@@ -3,8 +3,8 @@
 # the gate's checks (checks/51-m1-hardening-fuzzing-kill-9/fuzz.sh). Run it in the dev
 # shell, from anywhere.
 #
-#   fuzz.sh build                 the four binaries, in target/fuzz/<host triple>/release/
-#   fuzz.sh check                 type-checks the four targets as build compiles them (cargo fuzz
+#   fuzz.sh build                 the five binaries, in target/fuzz/<host triple>/release/
+#   fuzz.sh check                 type-checks the five targets as build compiles them (cargo fuzz
 #                                 check, the same flags and target directory), building nothing
 #   fuzz.sh bin TARGET            prints TARGET's binary's path
 #   fuzz.sh max-len TARGET        prints TARGET's -max_len
@@ -19,7 +19,7 @@ set -euo pipefail
 
 FUZZ_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$FUZZ_DIR/../.." && pwd)"
-TARGETS=(swp vt rfb gfx)
+TARGETS=(swp vt rfb gfx rdpdr)
 
 max_len() {
   case "$1" in
@@ -27,6 +27,7 @@ max_len() {
     vt) echo 65536 ;;
     rfb) echo 262144 ;;
     gfx) echo 524288 ;;
+    rdpdr) echo 65536 ;;
     *) echo "fuzz.sh: no target $1 (one of ${TARGETS[*]})" >&2; return 2 ;;
   esac
 }

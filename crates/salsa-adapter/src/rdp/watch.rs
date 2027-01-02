@@ -467,6 +467,7 @@ impl Watching {
                 drdynvc: super::drdynvc(relay, PROBE_DISPLAY_CONTROL, None),
                 cliprdr: None,
                 rdpsnd: None,
+                drive: None,
             };
             connect::connect(
                 tcp,

@@ -38,7 +38,7 @@ x509-parser.workspace = true
 # primary monitor, enigo sends input (SendInput; its default features are X11's). As a service:
 # windows-service talks to the service manager,
 # win-custody starts the helper in the console's session and carries its output on a named pipe,
-# winsafe follows the input desktop (OpenInputDesktop, SetThreadDesktop).
+# winsafe follows the input desktop (OpenInputDesktop, SetThreadDesktop) and lists the drives.
 [target.'cfg(windows)'.dependencies]
 display-info = "0.5.10"
 enigo = { version = "0.6.1", default-features = false }
@@ -48,6 +48,8 @@ windows-service = "0.8.1"
 winsafe = { version = "0.0.29", features = ["user"] }
 
 [dev-dependencies]
+# Its SFTP client, which the file server is for.
+salsa-adapter.workspace = true
 tempfile.workspace = true
 
 [lints]

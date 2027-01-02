@@ -9,7 +9,7 @@
 // in the dialog; when it reads the gap's last page and goes, the focus moves to the lines. Every
 // line is set as text.
 
-import type { RecordingLines } from '@salsa/api';
+import { ApiError, type RecordingLines } from '@salsa/api';
 import type { TerminalGap } from '@salsa/client';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
@@ -19,7 +19,6 @@ import { Dialog } from '../ds/dialog.tsx';
 import { Select } from '../ds/select.tsx';
 import { t } from '../messages/index.ts';
 import { href } from '../routes.ts';
-import { reasonOf } from './files.ts';
 import { type Read, answered, moreShown } from './skipped-read.ts';
 
 /** The most lines one request reads (the server's `count` limit). */
@@ -70,7 +69,7 @@ export function Skipped({ id, shown, onClose, returnFocus }: {
       (e: unknown) => {
         if (seq !== asked.current) return;
         if (isCode(e, 409, 'history_unavailable')) setRead({ state: 'ended' });
-        else setRead({ state: 'error', lines: had, message: reasonOf(e, messageOf(e)), pressed });
+        else setRead({ state: 'error', lines: had, message: e instanceof ApiError && e.detail !== '' ? e.detail : messageOf(e), pressed });
       },
     );
   };

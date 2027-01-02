@@ -15,10 +15,10 @@
 // reads a pattern of it (workspace/chord.ts).
 //
 // Two more of its keywords the form only checks: every object is closed (`additionalProperties:
-// false`) and every member `required`, or the form refuses the schema. The build makes that check
-// itself, with the form's own model on the whole schema (`checked`, which vite.app.config.ts gives
-// as schema-form.ts's `build`), and then leaves both out; the bundle's model, told so
-// (`__SALSA_SCHEMA_CHECKED__`), doesn't look for them. 0.2 kB more.
+// false`) and every member is `required` or has a default, or the form refuses the schema. The build
+// checks that itself, with the form's own model on the whole schema (`checked`, which
+// vite.app.config.ts gives as schema-form.ts's `build`), and then leaves both out; the bundle's
+// model, told so (`__SALSA_SCHEMA_CHECKED__`), doesn't look for them. 0.2 kB more.
 
 import path from 'node:path';
 import type { Plugin } from 'vite';

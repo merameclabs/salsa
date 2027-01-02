@@ -370,6 +370,23 @@ A format that is over its limit, or that the target doesn't take, is left out an
 crosses; a notice says so ("Left out the image: it is too large for this target"). A transfer
 with nothing left is blocked ("Blocked: this target doesn't accept pasted text").
 
+**Files** have two flags of their own, which the clipboard's don't govern:
+
+| Flag | | Default |
+|---|---|---|
+| `--files both\|upload\|download\|off` | Which directions people may move files in, whatever way they go | The directions of `--clipboard` |
+| `--files-via TARGET` | An `ssh` target whose SFTP shows this desktop's folders and moves its files: as a rule the same computer's | none |
+
+```sh
+salsa target add --name lab-vm --kind ssh --host 10.0.0.7 --port 22 --user alice --host-key SHA256:…
+salsa target add --name lab-desk --kind vnc --host 10.0.0.7 --port 5900 --files-via lab-vm
+```
+
+Salsa logs in to `lab-vm` beside the desktop when its folders are first used, with that target's
+certificate or password and its pinned host key, and asks it for SFTP alone. Whoever may use
+`lab-desk` moves files there as `alice`, with no right to open `lab-vm`, in the directions that
+`--files` of both targets allow. While a desktop names it, `lab-vm` can't be removed.
+
 **Every transfer is in the audit log:** `clipboard.transferred` with its direction, formats and
 size, and `clipboard.blocked` with the reason. Neither holds the content: each holds an HMAC of
 it under a key of your installation's own. Holding a leaked text, find the transfers that carried
@@ -393,6 +410,12 @@ Anything else refuses it, including an error or no answer within `timeout_ms`: t
 fails closed, the person sees "Blocked: the data-loss check didn't allow this paste" (or "copy"),
 and the audit log has a `clipboard.blocked` entry with the reason `dlp`. Keys typed after a paste
 wait for the decision, so a slow webhook is felt as lag after each paste.
+
+The webhook is asked about a desktop's files too, before the first byte moves: `"kind": "files"`,
+with `direction`, `way` (`folder`, `clipboard`, `drive` or `link`), `session`, `target`, `person`,
+`count`, and `files`, the `name` and `bytes` of up to 1,000 of them (`bytes` is `null` where the size
+isn't known). It never gets their content. A refusal, an error or a timeout stops the transfer
+from starting, and the audit log has it as `file.transferred`, `refused`.
 
 ## Sound
 

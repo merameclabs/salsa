@@ -93,6 +93,7 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
       echoAcks: (acks) => post({ type: 'echoAcks', acks }),
       modes: (modes) => post({ type: 'modes', modes }),
       notice: (notice) => post({ type: 'notice', notice }),
+      files: (message) => post({ type: 'files', message }),
       clipboard: (text) => post({ type: 'clipboard', text }),
       // A copy's image is its own buffer (the decoder copies it), so it is transferred.
       desktopClipboard: (clip) => post({ type: 'desktopClipboard', clip }, clip.png === undefined ? [] : [clip.png.buffer as ArrayBuffer]),

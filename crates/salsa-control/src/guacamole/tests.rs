@@ -445,9 +445,12 @@ fn user_mapping_xml_maps_its_users_connections() {
         .collect();
     assert!(
         text.iter()
-            .any(|t| t.starts_with("drive-path, enable-drive: ")),
+            .any(|t| t.starts_with("drive-path: a session's drive is named Salsa")),
         "{text:?}"
     );
+    // Its drive was on, and the other's wasn't.
+    assert_eq!(windows.target.files, Files::Both);
+    assert_eq!(entry(&plan, "windows-2").target.files, Files::Off);
     assert!(
         text.iter().any(|t| t.contains("parameter token")),
         "{text:?}"
@@ -1041,4 +1044,153 @@ fn read_on_a_balancing_group_admits_its_own_connections_alone() {
         plan.folders
     );
     assert_eq!(grants(&plan)["otto@example.com"], ["guac-user-otto"]);
+}
+
+/// Guacamole's SFTP beside a desktop is an SSH target of its own, which the desktop names as its
+/// files connection; an SSH connection to the same account serves, and one that can't be a target
+/// yet is left out of the desktop, which says so.
+#[test]
+fn sftp_beside_a_desktop_is_its_files_connection() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDvJ7zBHQ/WZUNvyK40kqkDdFH3XvDpYBDzaV4LQ8Ksj";
+    let connection = |name: &str, protocol: &str, params: &[(&str, &str)]| Connection {
+        key: name.to_owned(),
+        name: name.to_owned(),
+        folder: None,
+        group: None,
+        balancing: false,
+        protocol: protocol.to_owned(),
+        params: params
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        settings: Vec::new(),
+    };
+    let export = Export {
+        source: Source::UserMapping,
+        connections: vec![
+            connection(
+                "Desk",
+                "vnc",
+                &[
+                    ("hostname", "desk.example.com"),
+                    ("password", "vnc-password"),
+                    ("enable-sftp", "true"),
+                    ("sftp-username", "alice"),
+                    ("sftp-password", "sftp-password"),
+                    ("sftp-port", "2222"),
+                    ("sftp-host-key", key),
+                    ("sftp-disable-upload", "true"),
+                ],
+            ),
+            // The same account as the SSH connection's, whose target serves.
+            connection(
+                "Web desk",
+                "vnc",
+                &[
+                    ("hostname", "web.example.com"),
+                    ("username", "bob"),
+                    ("password", "bobs-password"),
+                    ("enable-sftp", "true"),
+                ],
+            ),
+            connection(
+                "Web",
+                "ssh",
+                &[
+                    ("hostname", "web.example.com"),
+                    ("username", "bob"),
+                    ("host-key", key),
+                    ("enable-sftp", "true"),
+                ],
+            ),
+            // The same account as an SSH connection whose people move no files: it stays so, and
+            // the desktop's go over a target of their own.
+            connection(
+                "Ops desk",
+                "rdp",
+                &[
+                    ("hostname", "ops.example.com"),
+                    ("username", "carol"),
+                    ("password", "carols-password"),
+                    ("enable-sftp", "true"),
+                    ("sftp-host-key", key),
+                    ("sftp-disable-download", "true"),
+                ],
+            ),
+            connection(
+                "Ops",
+                "ssh",
+                &[
+                    ("hostname", "ops.example.com"),
+                    ("username", "carol"),
+                    ("host-key", key),
+                ],
+            ),
+            // No host key yet.
+            connection(
+                "Lab",
+                "vnc",
+                &[
+                    ("hostname", "lab.example.com"),
+                    ("enable-sftp", "true"),
+                    ("sftp-username", "alice"),
+                ],
+            ),
+        ],
+        summary: String::new(),
+        users: Vec::new(),
+        groups: Vec::new(),
+        connection_groups: Vec::new(),
+        notes: Vec::new(),
+    };
+    let plan = plan(&export, &Options::default());
+    let names: Vec<&str> = plan.targets.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "desk",
+            "web-desk",
+            "web",
+            "ops-desk",
+            "ops",
+            "lab",
+            "desk-files",
+            "ops-desk-files",
+            "lab-files"
+        ]
+    );
+    let via = |name| entry(&plan, name).target.files_via.as_deref();
+    assert_eq!(via("desk"), Some("desk-files"));
+    assert_eq!(entry(&plan, "desk").target.files, Files::Download);
+    assert_eq!(via("web-desk"), Some("web"));
+    assert_eq!(entry(&plan, "web-desk").target.files, Files::Both);
+    assert_eq!(via("lab"), None);
+    let ssh = entry(&plan, "desk-files");
+    assert_eq!(ssh.target.kind, TargetKind::Ssh);
+    assert_eq!(
+        (
+            ssh.target.ssh.host.as_str(),
+            ssh.target.ssh.port,
+            ssh.target.ssh.user.as_str()
+        ),
+        ("desk.example.com", 2222, "alice")
+    );
+    assert!(ssh.roles.is_empty() && ssh.group.is_none());
+    // Both must allow a direction: each has its desktop's.
+    assert_eq!(ssh.target.files, Files::Download);
+    assert_eq!(entry(&plan, "ops").target.files, Files::Off);
+    let ops = entry(&plan, "ops-desk-files");
+    assert_eq!(ops.target.files, Files::Upload);
+    let secret = target(&plan, "desk-files").secret.as_ref().unwrap();
+    assert_eq!(
+        (secret.0.as_str(), secret.1.as_str()),
+        ("desk-files-password", "sftp-password")
+    );
+    assert!(target(&plan, "lab-files").needs_pin);
+    let lab = notes_about(&plan, "connection \"Lab\" (lab)");
+    assert!(
+        lab.iter()
+            .any(|n| n.level == Level::LeftOut && n.text.starts_with("its SFTP: lab-files")),
+        "{lab:?}"
+    );
 }

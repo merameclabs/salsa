@@ -73,10 +73,10 @@ def request(node, method: str, path: str, body: bytes | None = None,
 class Held:
     """`salsa-dev bench relay` with a terminal opened at node 1 and held through node 2."""
 
-    def __init__(self, n1, n2, samples: int = 5):
+    def __init__(self, n1, n2, samples: int = 5, hold_s: int = 30):
         self.proc = subprocess.Popen(
             [SALSA_DEV, "bench", "relay", "--direct", n1.url, "--via", n2.url, "--insecure",
-             "--terminal", "dev-ssh", "--rounds", "1", "--samples", str(samples), "--hold-s", "30"],
+             "--terminal", "dev-ssh", "--rounds", "1", "--samples", str(samples), "--hold-s", str(hold_s)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True,
             start_new_session=True)
         line = self.proc.stdout.readline()

@@ -428,21 +428,22 @@ test('on an Apple platform, a key pressed under Cmd is released with it', async 
 test('full screen locks the keyboard, and the escape chord leaves it', async ({ page }) => {
   desktop = await desktopFor(env('SALSA_E2E_STATE'));
   await openDesktop(page, desktop.target);
-  // The session's actions (Agent, Ask, Full screen, the Session menu), and its menu's keys
-  // and Paste, Pointer lock (the drawn cursor and pointer lock), the join link, Share a watch link,
+  // The session's actions (Agent, Files, Ask, Full screen, the Session menu), and its menu's keys
+  // and Paste, its files, Pointer lock (the drawn cursor and pointer lock), the join link, Share a watch link,
   // Teach a skill, then Close.
   // Ask shows once the server says the policy allows it there.
   await expect(page.getByTestId('app-session-ask')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('app-session-files')).toBeVisible();
   const toolbar = await page.getByTestId('app-session-toolbar').locator('button').evaluateAll((buttons) =>
     buttons.map((b) => (b as HTMLElement).dataset['testid']),
   );
-  expect(toolbar).toEqual(['app-session-agent', 'app-session-ask', 'app-session-fullscreen', 'app-session-menu']);
+  expect(toolbar).toEqual(['app-session-agent', 'app-session-files', 'app-session-ask', 'app-session-fullscreen', 'app-session-menu']);
   await page.getByTestId('app-session-menu').click();
   const items = await page
     .getByTestId('app-session-menu-list')
     .getByRole('menuitem')
     .evaluateAll((list) => list.map((b) => (b as HTMLElement).dataset['testid']));
-  expect(items).toEqual(['app-session-menu-ctrl-alt-del', 'app-session-menu-win', 'app-session-menu-alt-tab', 'app-session-menu-paste', 'app-session-menu-pointer-lock', 'app-session-menu-copy-link', 'app-session-menu-share', 'app-session-menu-teach', 'app-session-close']);
+  expect(items).toEqual(['app-session-menu-ctrl-alt-del', 'app-session-menu-win', 'app-session-menu-alt-tab', 'app-session-menu-paste', 'app-session-menu-upload', 'app-session-menu-download', 'app-session-menu-pointer-lock', 'app-session-menu-copy-link', 'app-session-menu-share', 'app-session-menu-teach', 'app-session-close']);
   await page.keyboard.press('Escape');
   const button = page.getByTestId('app-session-fullscreen');
   await expect(button).toHaveText('Full screen');

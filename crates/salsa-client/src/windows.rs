@@ -25,6 +25,7 @@
 
 use std::cell::RefCell;
 use std::io;
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +37,7 @@ use enigo::{Axis, Coordinate, Direction, Enigo, Keyboard as _, Mouse as _, Setti
 
 use crate::awake::{self, Awake};
 use crate::desktop::{Frame, Held, Screen, Steady};
+use crate::files::lock;
 use crate::input::{Button, Keyboard, Mouse, Sent, mouse_changes};
 
 /// The Run key's value that starts the client at logon.
@@ -169,6 +171,55 @@ fn follow() {
             eprintln!("salsa-client: following the input desktop: {e}");
         }
         Err(_) => {}
+    }
+}
+
+/// Whether this process's session shows the lock screen, the sign-in's or a UAC prompt, by the rule
+/// and the signs of [`crate::files::lock`]; `service` is the service's word, where there is one.
+pub fn locked(service: Option<bool>) -> bool {
+    let desktop =
+        winsafe::HDESK::OpenInputDesktop(None, false, winsafe::co::DESKTOP_RIGHTS::SWITCHDESKTOP);
+    let sign_in = win_custody::current_session_id().and_then(|session| {
+        let processes = win_custody::session_processes()?;
+        let named = processes.iter().map(|p| (p.session_id, p.name.as_deref()));
+        Ok(lock::sign_in_shown(session, named))
+    });
+    lock::locked(service, sign_in.ok().flatten(), desktop.is_ok())
+}
+
+/// Where an account's folders are, by the numbers Windows gives them.
+const USER_FOLDERS: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+const DOWNLOADS: &str = "{374DE290-123F-4565-9164-39C4925E467B}";
+
+/// The account's Downloads, wherever they were moved to; `home` is the account's own folder.
+pub fn downloads(home: &Path) -> PathBuf {
+    /// `reg.exe` with no console window of its own.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let asked = reg()
+        .args(["query", USER_FOLDERS, "/v", DOWNLOADS])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let said = asked.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    // `    {NUMBER}    REG_EXPAND_SZ    %USERPROFILE%\Downloads`
+    said.ok()
+        .as_deref()
+        .and_then(|said| said.lines().find_map(|line| line.split_once("_SZ    ")))
+        .map_or_else(
+            || home.join("Downloads"),
+            |(_, folder)| under(home, folder.trim_end()),
+        )
+}
+
+/// `said` with `%USERPROFILE%` as `home`: not what this process's environment says, which is the
+/// service's in a program the service started as a person.
+fn under(home: &Path, said: &str) -> PathBuf {
+    const PROFILE: &str = "%USERPROFILE%";
+    match said.get(..PROFILE.len()) {
+        Some(start) if start.eq_ignore_ascii_case(PROFILE) => {
+            home.join(said[PROFILE.len()..].trim_start_matches('\\'))
+        }
+        _ => PathBuf::from(said),
     }
 }
 
@@ -438,6 +489,18 @@ mod tests {
             crop(3, 1, rgba.clone(), (-2, 0), Some((2, 1))),
             (3, 1, rgba)
         );
+    }
+
+    #[test]
+    fn the_downloads_folder_is_the_account_s_own() {
+        let home = Path::new(r"C:\Users\a b");
+        for (said, want) in [
+            (r"%USERPROFILE%\Downloads", r"C:\Users\a b\Downloads"),
+            (r"%UserProfile%\In", r"C:\Users\a b\In"),
+            (r"D:\Downloads", r"D:\Downloads"),
+        ] {
+            assert_eq!(under(home, said), Path::new(want));
+        }
     }
 
     #[test]

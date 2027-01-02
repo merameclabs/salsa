@@ -779,10 +779,16 @@ struct AddArgs {
     /// [default: 8388608]. One over it is left out, and the rest crosses.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=i64::from(salsa_ipc::MAX_CLIPBOARD_IMAGE)))]
     clipboard_max_image_bytes: Option<i64>,
-    /// An ssh target's file transfers for people, from the session menu: both, upload,
-    /// download or off [default: both].
+    /// Which directions people may move files in, in this target's sessions: both, upload,
+    /// download or off [default: both; for a vnc or rdp target, the directions of --clipboard].
     #[arg(long, value_name = "MODE", value_parser = salsa_control::inventory::Files::MODES)]
     files: Option<String>,
+    /// The files connection of a vnc or rdp target: an ssh target of this inventory (the same
+    /// computer's, as a rule) whose SFTP lists its folders and moves its files. Whoever may use
+    /// this target moves files there as that target's login, with no right to open it, in the
+    /// directions that --files of both targets allows.
+    #[arg(long, value_name = "TARGET")]
+    files_via: Option<String>,
     /// An rdp target's class: full, or lean, where a person's passthrough session runs its
     /// adapter alone, with no salsa frame, and only its opener views it [default: full].
     #[arg(long, value_name = "CLASS", value_parser = salsa_control::inventory::RdpClass::NAMES)]
@@ -1736,6 +1742,7 @@ fn target_entry(add: AddArgs) -> Result<salsa_control::inventory::Entry> {
         clipboard_formats: add.clipboard_formats,
         clipboard_max_image_bytes: add.clipboard_max_image_bytes,
         files: add.files,
+        files_via: add.files_via,
         class: add.class,
         audio: add.audio,
         session_hosts: add.session_hosts,

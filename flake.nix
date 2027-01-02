@@ -296,6 +296,8 @@
           # The patched shadow server (freerdpGfxReset above), for `salsa-dev testenv
           # rdp --gfx-reset`.
           SALSA_SHADOW_GFX_RESET = "${freerdpGfxReset}/bin/freerdp-shadow-cli";
+          # xrdp, for `salsa-dev testenv xrdp`: off PATH, as only that runs it.
+          SALSA_XRDP = "${pkgs.xrdp}";
           # The patched MIT KDC's programs (krb5Kdc above), for `salsa-dev testenv kdc`.
           SALSA_KDC_BIN = "${krb5Kdc}/bin";
           # Nixpkgs' Claude Code (2.1.308), for the MCP checks only. Off PATH: a claude there

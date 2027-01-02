@@ -60,3 +60,8 @@ fn fuzz_rfb_corpus_replays() {
 fn fuzz_gfx_corpus_replays() {
     replay("gfx", salsa_fuzz::gfx, salsa_fuzz::MAX_LEN_GFX, 5);
 }
+
+#[test]
+fn fuzz_rdpdr_corpus_replays() {
+    replay("rdpdr", salsa_fuzz::rdpdr, salsa_fuzz::MAX_LEN_RDPDR, 5);
+}

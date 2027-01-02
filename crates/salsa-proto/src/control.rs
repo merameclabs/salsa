@@ -1,6 +1,7 @@
 //! Control-channel (channel 0) messages.
 
 use crate::DecodeError;
+use crate::files::{self, FilesMessage};
 use crate::message::{self, MessageWriter, put, read_message, required};
 use crate::terminal::{Theme, cell_px_value, theme_value};
 use crate::video::VideoCodecs;
@@ -773,6 +774,8 @@ pub enum ControlMessage {
     Watchers(Watchers),
     /// Server → client: the agent's marks over a watched desktop.
     Marks(Marks),
+    /// Server → client: what there is to do with files, and where a transfer stands.
+    Files(FilesMessage),
 }
 
 impl ControlMessage {
@@ -798,6 +801,7 @@ impl ControlMessage {
             Self::Lease { .. } => msg_type::LEASE,
             Self::Watchers(_) => msg_type::WATCHERS,
             Self::Marks(_) => msg_type::MARKS,
+            Self::Files(m) => m.msg_type(),
         }
     }
 
@@ -824,6 +828,7 @@ impl ControlMessage {
             Self::Lease { .. } => "Lease",
             Self::Watchers(_) => "Watchers",
             Self::Marks(_) => "Marks",
+            Self::Files(m) => m.name(),
         }
     }
 
@@ -1045,6 +1050,7 @@ impl ControlMessage {
                     .strings(4, &roles)
                     .uint(5, m.you);
             }
+            Self::Files(m) => m.write(&mut w),
             Self::Marks(m) => {
                 let kinds: Vec<String> = m.kinds.iter().map(|k| k.as_str().to_owned()).collect();
                 w.uints(1, &[m.screen.0.into(), m.screen.1.into()])
@@ -1575,6 +1581,9 @@ impl ControlMessage {
                     return Err(DecodeError::InvalidValue);
                 }
                 Ok(Self::Marks(marks))
+            }
+            files::msg_type::FILES_COPIED..=files::msg_type::FILE_NOTICE => {
+                FilesMessage::read(ty, fields).map(Self::Files)
             }
             _ => Err(DecodeError::UnknownMessageType),
         }

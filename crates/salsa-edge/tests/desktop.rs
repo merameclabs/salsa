@@ -16,6 +16,7 @@ use salsa_ipc::{DisplayOut, FromAdapter, ToAdapter};
 use salsa_proto::control::{CloseReason, ControlMessage, Egress, Open, Role};
 use salsa_proto::cursor::{CursorMessage, CursorShape};
 use salsa_proto::display::{CODEC_ZSTD_RAW, Codec, DisplayMessage, EpochReason};
+use salsa_proto::files::FilesMessage;
 use salsa_proto::video::VideoMessage;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -4191,6 +4192,89 @@ async fn clipboard_size_and_rate_are_enforced() {
 /// connection and to no other viewer; a viewer's `Text` gets `not_controller` and never reaches
 /// the adapter; a `recording` notice still reaches both; with no controller attached a text is
 /// dropped, and neither forwarded nor audited.
+/// What the target's side says of files: nothing in it, however bad, costs the person the session,
+/// whose page drops its connection at a message it can't read.
+#[tokio::test]
+async fn files_a_host_names_badly_end_no_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (url, stop) = start_edge(d).await;
+    let (mut a, _, _) = open_desktop(&url, d, Some(Egress::Rects)).await;
+    let notice = |path: &str, message: &str| FromAdapter::FileNotice {
+        path: path.into(),
+        message: message.into(),
+    };
+    let copied = |offer, path: &str, sizes: &[u64]| FromAdapter::FilesCopied {
+        offer,
+        way: salsa_ipc::FileWay::Clipboard,
+        files: (sizes.iter())
+            .map(|size| salsa_ipc::CopiedFile {
+                path: path.into(),
+                folder: false,
+                size: Some(*size),
+                modified_at: Some(i64::MAX),
+            })
+            .collect(),
+        left_out: 0,
+    };
+    step(
+        d,
+        1,
+        &[
+            // Text pasted while a clipboard download runs: about no file.
+            notice("", "what you paste goes once the download is over"),
+            notice("\u{1b}", "\u{7}"),
+            notice(&"é".repeat(4000), &"é".repeat(4000)),
+            copied(1, "a", &[1 << 62]),
+            copied(2, "", &[1 << 53]),
+            copied(3, "\u{1b}[2J", &[1 << 63, 1 << 63]),
+            copied(4, "b", &[u64::MAX, 1]),
+            marker(),
+        ],
+    );
+    let (mut notices, mut offers) = (Vec::new(), Vec::new());
+    while notices.len() < 2 || offers.len() < 4 {
+        match event(&mut a).await {
+            Event::Message(ControlMessage::Files(FilesMessage::Notice { name, text })) => {
+                notices.push((name, text));
+            }
+            Event::Message(ControlMessage::Files(FilesMessage::Copied {
+                names, bytes, ..
+            })) => {
+                offers.push((names.join("/"), bytes));
+            }
+            Event::Closed(code, why) => panic!("the session is lost: {code:?} {why}"),
+            _ => {}
+        }
+    }
+    let long = "é".repeat(512);
+    assert_eq!(
+        notices,
+        [
+            (
+                None,
+                "what you paste goes once the download is over".to_owned()
+            ),
+            (Some(long.clone()), long),
+        ]
+    );
+    let unsized_ = |names: &str| (names.to_owned(), None);
+    assert_eq!(
+        offers,
+        [
+            unsized_("a"),
+            unsized_("?"),
+            unsized_("[2J/[2J"),
+            unsized_("b/b")
+        ]
+    );
+    // The session goes on.
+    send_text(&mut a, "still here").await;
+    let text = "still here".into();
+    received(d, &ToAdapter::Clipboard { text }).await;
+    let _ = stop.send(());
+}
+
 #[tokio::test]
 async fn clipboard_goes_to_the_controller_only() {
     let dir = tempfile::tempdir().unwrap();

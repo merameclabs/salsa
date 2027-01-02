@@ -119,6 +119,8 @@ pub enum Event {
         sandbox: Option<(String, i64)>,
         /// The folder it is in, absent from the detail when none.
         group: Option<String>,
+        /// The ssh target whose SFTP moves a desktop's files, absent from the detail when none.
+        files_via: Option<String>,
     },
     /// A sandbox target's removal says why: `removed`, `expired`,
     /// `session_ended` or `restart`. Every other target's has no reason. The vault's secrets its
@@ -579,12 +581,26 @@ pub enum Event {
     /// does; `user` is absent from the detail of every other.
     FileTransferred {
         direction: &'static str,
+        /// How it went (`folder`, `clipboard`, `drive` or `link`); absent from the detail of the
+        /// operations that move one file in one request.
+        way: Option<&'static str>,
         path: String,
         bytes: u64,
         outcome: &'static str,
         reason: Option<String>,
         sha256: Option<String>,
         user: Option<String>,
+    },
+    /// A person made an address that the session's remote computer moves files by without a
+    /// sign-in, and until when it waits to be opened. Never the address. The one before it ended.
+    FileLinkMade {
+        expires_at: String,
+    },
+    /// Such an address was opened for the first time: from where, and by what (`browser` or
+    /// `command`). Nothing else gets through it from then on.
+    FileLinkOpened {
+        address: String,
+        by: &'static str,
     },
     /// A person signed in: how (`oidc` or `passkey`), and the address
     /// the request came from. The actor is the person; the subject is the login session's id
@@ -750,6 +766,8 @@ impl Event {
             Self::ClipboardTransferred { .. } => "clipboard.transferred",
             Self::ClipboardBlocked { .. } => "clipboard.blocked",
             Self::FileTransferred { .. } => "file.transferred",
+            Self::FileLinkMade { .. } => "file.link_made",
+            Self::FileLinkOpened { .. } => "file.link_opened",
             Self::SessionLease { .. } => "session.lease",
             Self::SessionHumanRequest { .. } => "session.human_request",
             Self::SessionEnded { .. } => "session.ended",
@@ -802,6 +820,7 @@ impl Event {
                 websocket,
                 sandbox,
                 group,
+                files_via,
             } => {
                 let mut detail = json!({
                     "replaced": replaced, "host": host, "port": port, "user": user,
@@ -827,6 +846,9 @@ impl Event {
                 }
                 if let Some(group) = group {
                     detail["group"] = json!(group);
+                }
+                if let Some(via) = files_via {
+                    detail["files_via"] = json!(via);
                 }
                 detail
             }
@@ -1100,6 +1122,7 @@ impl Event {
             }),
             Self::FileTransferred {
                 direction,
+                way,
                 path,
                 bytes,
                 outcome,
@@ -1111,11 +1134,16 @@ impl Event {
                     "direction": direction, "path": path, "bytes": bytes, "outcome": outcome,
                     "reason": reason, "sha256": sha256,
                 });
+                if let Some(way) = way {
+                    detail["way"] = json!(way);
+                }
                 if let Some(user) = user {
                     detail["user"] = json!(user);
                 }
                 detail
             }
+            Self::FileLinkMade { expires_at } => json!({"expires_at": expires_at}),
+            Self::FileLinkOpened { address, by } => json!({"address": address, "by": by}),
             Self::SessionLease {
                 handle,
                 op,

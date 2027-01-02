@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::groups::and_above;
-use crate::inventory::{Entry, RdpAudio, TargetInput, TargetKind};
+use crate::inventory::{Entry, Files, RdpAudio, TargetInput, TargetKind};
 use crate::rdp_login::RdpLoginInput;
 use crate::validate;
 
@@ -518,8 +518,6 @@ const RECORDED: &str = "Salsa records every session, always, and plays it back i
 const READ_ONLY: &str = "a target no one may type into isn't planned; a viewer of a session is \
                          read-only";
 const WOL: &str = "Wake-on-LAN isn't planned";
-const SFTP_DESKTOP: &str = "file transfer beside a desktop isn't there yet (an SSH target's \
-                            sessions move files)";
 
 fn param_use(protocol: &str, name: &str) -> Use {
     if name.starts_with("recording-")
@@ -563,6 +561,7 @@ fn param_use(protocol: &str, name: &str) -> Use {
         ("ssh", "sftp-root-directory") => {
             Use::LeftOut("transfers start in the account's home folder")
         }
+        ("ssh", "sftp-directory") => Use::Changed("an upload goes to the folder the person is in"),
         ("vnc" | "rdp", "disable-copy" | "disable-paste") => Use::Mapped,
         ("vnc", "color-depth" | "swap-red-blue" | "cursor" | "force-lossless")
         | ("vnc", "compress-level" | "quality-level" | "encodings") => Use::Changed(
@@ -608,10 +607,13 @@ fn param_use(protocol: &str, name: &str) -> Use {
         | ("rdp", "gateway-password" | "gateway-domain") => {
             Use::LeftOut("RD Gateway isn't there yet")
         }
-        ("rdp", "enable-audio-input" | "enable-printing" | "printer-name" | "enable-drive")
-        | ("rdp", "drive-name" | "drive-path" | "create-drive-path" | "static-channels")
-        | ("rdp", "disable-download" | "disable-upload") => {
-            Use::LeftOut("the microphone, printing, drives and static channels aren't there yet")
+        ("rdp", "enable-drive" | "disable-download" | "disable-upload") => Use::Mapped,
+        ("rdp", "drive-name" | "drive-path" | "create-drive-path") => Use::Changed(
+            "a session's drive is named Salsa, and its files go to and from the person's browser: \
+             the server keeps none",
+        ),
+        ("rdp", "enable-audio-input" | "enable-printing" | "printer-name" | "static-channels") => {
+            Use::LeftOut("the microphone, printing and static channels aren't there yet")
         }
         ("rdp", "remote-app" | "remote-app-dir" | "remote-app-args") => {
             Use::LeftOut("RemoteApp isn't there yet")
@@ -627,9 +629,8 @@ fn param_use(protocol: &str, name: &str) -> Use {
             Use::LeftOut("not planned yet")
         }
         (_, "read-only") => Use::LeftOut(READ_ONLY),
-        ("vnc" | "rdp", n) if n == "enable-sftp" || n.starts_with("sftp-") => {
-            Use::LeftOut(SFTP_DESKTOP)
-        }
+        // Its files connection's ([`with_files_connections`]), and its `files`.
+        ("vnc" | "rdp", n) if n == "enable-sftp" || n.starts_with("sftp-") => Use::Mapped,
         _ => Use::LeftOut("not a parameter Salsa knows"),
     }
 }
@@ -658,6 +659,134 @@ fn clipboard(params: &BTreeMap<String, String>) -> Option<String> {
         (false, true) => Some("from-remote".to_owned()),
         (true, true) => Some("off".to_owned()),
     }
+}
+
+/// The directions a connection's people could move files in, by SFTP or RDP's drive, whichever let
+/// them; `off` when neither was on.
+fn files_allowed(protocol: &str, p: &BTreeMap<String, String>) -> Files {
+    let ways = [
+        (
+            on(p, "enable-sftp"),
+            "sftp-disable-upload",
+            "sftp-disable-download",
+        ),
+        (
+            protocol == "rdp" && on(p, "enable-drive"),
+            "disable-upload",
+            "disable-download",
+        ),
+    ];
+    let allowed = |no: fn(&(bool, &'static str, &'static str)) -> &'static str| {
+        ways.iter().any(|way| way.0 && !on(p, no(way)))
+    };
+    match (allowed(|way| way.1), allowed(|way| way.2)) {
+        (true, true) => Files::Both,
+        (true, false) => Files::Upload,
+        (false, true) => Files::Download,
+        (false, false) => Files::Off,
+    }
+}
+
+/// The SSH connection Guacamole moves a desktop's files over (`enable-sftp` and the `sftp-*`
+/// parameters), as a connection of its own: what its files connection's target is made from.
+fn sftp_connection(c: &Connection) -> Option<Connection> {
+    if !matches!(c.protocol.as_str(), "rdp" | "vnc") || !on(&c.params, "enable-sftp") {
+        return None;
+    }
+    let p = &c.params;
+    // Files go over it as far as its own setting lets them, so it has the desktop's directions.
+    let files = files_allowed(&c.protocol, p);
+    let mut params = BTreeMap::from([
+        ("enable-sftp".to_owned(), "true".to_owned()),
+        (
+            "sftp-disable-upload".to_owned(),
+            (!files.uploads()).to_string(),
+        ),
+        (
+            "sftp-disable-download".to_owned(),
+            (!files.downloads()).to_string(),
+        ),
+    ]);
+    let mut put = |name: &str, value: Option<&str>| {
+        if let Some(value) = value {
+            params.insert(name.to_owned(), value.to_owned());
+        }
+    };
+    // What it doesn't name is the desktop's own; a password only with the desktop's account.
+    put(
+        "hostname",
+        param(p, "sftp-hostname").or(param(p, "hostname")),
+    );
+    put("port", param(p, "sftp-port"));
+    let user = param(p, "sftp-username").or(param(p, "username"));
+    put("username", user);
+    let own = (user == param(p, "username"))
+        .then(|| p.get("password"))
+        .flatten();
+    put(
+        "password",
+        (p.get("sftp-password").filter(|v| !v.is_empty()).or(own)).map(String::as_str),
+    );
+    for (theirs, ours) in [
+        ("sftp-host-key", "host-key"),
+        ("sftp-private-key", "private-key"),
+        ("sftp-passphrase", "passphrase"),
+        ("sftp-public-key", "public-key"),
+        ("sftp-root-directory", "sftp-root-directory"),
+        ("sftp-directory", "sftp-directory"),
+    ] {
+        put(ours, param(p, theirs));
+    }
+    Some(Connection {
+        key: format!("{}/sftp", c.key),
+        name: format!("{} files", c.name),
+        folder: c.folder.clone(),
+        group: None,
+        balancing: false,
+        protocol: "ssh".to_owned(),
+        params,
+        settings: Vec::new(),
+    })
+}
+
+/// The files connections of an export's desktops: the SSH connections to add for them, and each
+/// desktop's by key. Desktops with the same one share it, and an SSH connection of the export's
+/// own to the same account serves too, where its own people may move files in every direction the
+/// desktop's may: it isn't opened wider for them.
+fn files_connections(connections: &[Connection]) -> (Vec<Connection>, BTreeMap<String, String>) {
+    type Login = (Option<String>, Option<String>, Option<String>);
+    let login = |c: &Connection| -> Login {
+        let get = |name| param(&c.params, name).map(str::to_owned);
+        let port = get("port").or(Some("22".to_owned()));
+        (get("hostname"), port, get("username"))
+    };
+    let allowed = |c: &Connection| files_allowed(&c.protocol, &c.params);
+    let mut known: BTreeMap<Login, Vec<(String, Files)>> = BTreeMap::new();
+    for c in connections.iter().filter(|c| c.protocol == "ssh") {
+        let there = known.entry(login(c)).or_default();
+        there.push((c.key.clone(), allowed(c)));
+    }
+    let (mut added, mut of) = (Vec::new(), BTreeMap::new());
+    for c in connections {
+        let Some(ssh) = sftp_connection(c) else {
+            continue;
+        };
+        let wants = allowed(&ssh);
+        let there = known.entry(login(&ssh)).or_default();
+        let serves = |has: &Files| {
+            (has.uploads() || !wants.uploads()) && (has.downloads() || !wants.downloads())
+        };
+        let key = match there.iter().find(|(_, has)| serves(has)) {
+            Some((key, _)) => key.clone(),
+            None => {
+                there.push((ssh.key.clone(), wants));
+                added.push(ssh.clone());
+                ssh.key
+            }
+        };
+        of.insert(c.key.clone(), key);
+    }
+    (added, of)
 }
 
 /// A connection's target input (its roles left to the caller), or why it is skipped, with the
@@ -698,6 +827,7 @@ fn blank_input(name: &str, kind: TargetKind) -> TargetInput {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),
@@ -818,17 +948,7 @@ fn build(c: &Connection, name: &str, pin: Option<&str>) -> Result<Built, String>
                     ));
                 }
             }
-            let files = if on(p, "enable-sftp") {
-                match (on(p, "sftp-disable-upload"), on(p, "sftp-disable-download")) {
-                    (false, false) => "both",
-                    (false, true) => "upload",
-                    (true, false) => "download",
-                    (true, true) => "off",
-                }
-            } else {
-                "off"
-            };
-            input.files = Some(files.to_owned());
+            input.files = Some(files_allowed("ssh", p).mode().to_owned());
         }
         TargetKind::Vnc => {
             if pin.is_some() {
@@ -842,6 +962,7 @@ fn build(c: &Connection, name: &str, pin: Option<&str>) -> Result<Built, String>
                 input.user = user.to_owned();
             }
             input.clipboard = clipboard(p);
+            input.files = Some(files_allowed("vnc", p).mode().to_owned());
         }
         TargetKind::Rdp => {
             let pin = pin
@@ -909,6 +1030,7 @@ fn build(c: &Connection, name: &str, pin: Option<&str>) -> Result<Built, String>
                 ));
             }
             input.clipboard = clipboard(p);
+            input.files = Some(files_allowed("rdp", p).mode().to_owned());
             if on(p, "disable-audio") {
                 input.audio = Some(RdpAudio::Off.as_str().to_owned());
             }
@@ -1045,9 +1167,12 @@ fn places(groups: &[ConnectionGroup]) -> (BTreeMap<String, Place>, Vec<String>) 
 /// Maps an export to what the import does.
 pub fn plan(export: &Export, options: &Options) -> Plan {
     let mut names = BTreeSet::new();
+    // The SSH connections behind desktops' files come after the export's own, whose names stay.
+    let (for_files, files_via) = files_connections(&export.connections);
     let named: Vec<(&Connection, String)> = export
         .connections
         .iter()
+        .chain(&for_files)
         .map(|c| (c, target_name(&c.name, &mut names)))
         .collect();
     // The reader's notes on a connection name it as the report does, with its target.
@@ -1301,7 +1426,13 @@ pub fn plan(export: &Export, options: &Options) -> Plan {
                         text,
                     });
                 }
-                if roles.is_empty() {
+                if for_files.iter().any(|f| f.key == c.key) {
+                    notes.push(Note::changed(
+                        about.clone(),
+                        "the SFTP account Guacamole moved the desktop's files with, as an SSH \
+                         target of its own: no one may open it until you give it a role",
+                    ));
+                } else if roles.is_empty() {
                     notes.push(Note::changed(
                         about.clone(),
                         "no one imported may use it: a target with no roles is no one's until \
@@ -1340,6 +1471,33 @@ pub fn plan(export: &Export, options: &Options) -> Plan {
             group,
             secret,
         });
+    }
+    // A desktop names its files connection when that is a target.
+    let by_key: BTreeMap<&str, usize> = (named.iter().enumerate())
+        .map(|(i, (c, _))| (c.key.as_str(), i))
+        .collect();
+    for (desktop, ssh) in &files_via {
+        let (desktop, ssh) = (by_key[desktop.as_str()], by_key[ssh.as_str()]);
+        let via = targets[ssh].name.clone();
+        let there = match &targets[ssh].entry {
+            Ok(_) => true,
+            Err(_) => targets[ssh].needs_pin && options.existing.contains(&via),
+        };
+        let about = connection_about(named[desktop].0, &named[desktop].1);
+        let Ok(entry) = &mut targets[desktop].entry else {
+            continue;
+        };
+        if there {
+            entry.target.files_via = Some(via);
+        } else {
+            notes.push(Note::left_out(
+                about,
+                format!(
+                    "its SFTP: {via} wasn't imported (its own line says why); once it is a \
+                     target, name it as this one's files connection in Connections"
+                ),
+            ));
+        }
     }
     // The folders it makes or puts targets in, and what the report says of them.
     let from_of: BTreeMap<&str, &str> = places

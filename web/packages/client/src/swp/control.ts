@@ -2,6 +2,7 @@
 // vectors.
 
 import { DecodeError } from './errors.ts';
+import { FilesMsgType, type FilesMessage, readFilesMessage, writeFilesMessage } from './files.ts';
 import {
   MessageWriter,
   bool,
@@ -41,6 +42,7 @@ export const MsgType = {
   Lease: 18,
   Watchers: 19,
   Marks: 20,
+  ...FilesMsgType,
 } as const;
 
 export const MAX_USER_AGENT = 256;
@@ -410,7 +412,8 @@ export type ControlMessage =
   | AuthAnswer
   | Lease
   | Watchers
-  | Marks;
+  | Marks
+  | FilesMessage;
 
 export function encodeControl(m: ControlMessage): Uint8Array {
   const w = new MessageWriter(MsgType[m.type]);
@@ -508,6 +511,8 @@ export function encodeControl(m: ControlMessage): Uint8Array {
     case 'Marks':
       w.uints(1, m.screen).uints(2, m.ids).strings(3, m.kinds).uints(4, m.rects).strings(5, m.labels).strings(6, m.texts);
       break;
+    default:
+      writeFilesMessage(w, m);
   }
   return w.finish();
 }
@@ -982,7 +987,10 @@ export function decodeControl(payload: Uint8Array): ControlMessage {
       if (!validMarks(m)) throw new DecodeError('invalid_value');
       return m;
     }
-    default:
-      throw new DecodeError('unknown_message_type');
+    default: {
+      const m = readFilesMessage(msgType, fields);
+      if (m === null) throw new DecodeError('unknown_message_type');
+      return m;
+    }
   }
 }

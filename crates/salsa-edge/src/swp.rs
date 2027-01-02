@@ -2262,6 +2262,7 @@ impl Conn {
                     index: Some(crate::recording::index_of(&self.state)),
                 },
                 audit: self.state.audit.clone(),
+                files: self.state.files_setup(),
                 budget,
                 // A lean session's promotion for a joiner takes its place then.
                 ledger: lean.then(|| self.state.budget.clone()),
@@ -2766,6 +2767,7 @@ impl Conn {
                 sent
             }
             ConnEvent::Watchers(watchers) => self.send(&ControlMessage::Watchers(*watchers)).await,
+            ConnEvent::Files(message) => self.send(&ControlMessage::Files(*message)).await,
             ConnEvent::Marks(marks) => self.send(&ControlMessage::Marks(*marks)).await,
             ConnEvent::Lease { state, role, asked } => {
                 // A watcher's role follows the lease.
@@ -3013,7 +3015,8 @@ impl Conn {
                 | ControlMessage::AuthPrompt(_)
                 | ControlMessage::Lease { .. }
                 | ControlMessage::Watchers(_)
-                | ControlMessage::Marks(_)),
+                | ControlMessage::Marks(_)
+                | ControlMessage::Files(_)),
             ) => Err(End::protocol(format!("unexpected {}", m.name()))),
             Err(DecodeError::UnknownMessageType) => {
                 tracing::debug!("ignoring a control message of an unknown type");

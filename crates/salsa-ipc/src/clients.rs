@@ -26,6 +26,9 @@ pub enum ClientRequest {
         target: String,
         session: String,
     },
+    /// A stream to the file server of the Salsa client of `target`, for the files of the session
+    /// `session`: the same link, another stream.
+    OpenFiles { target: String, session: String },
 }
 
 /// Edge → dialer, on a request's own socket.

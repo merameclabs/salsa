@@ -105,10 +105,15 @@ export interface DesktopOutputs {
   scancode(code: number, down: boolean, keysym: number | null): void;
   /** The local clipboard's formats, at a paste: for the target. */
   clipboard(clip: ClipboardFormats): void;
+  /** Files copied on this computer, at a paste: whether the page takes them, and the chord's key
+   * with them. */
+  pasteFiles?(data: DataTransfer): boolean;
   /** A format of the local clipboard is over its limit: it was left out, and the rest sent. */
   clipboardTooLarge(format: ClipFormat): void;
   /** A copy chord went to the desktop: the local clipboard takes its next text. */
   copyChord(): void;
+  /** The keyboard left the desktop. */
+  left?(): void;
   /** The escape chord: focus leaves the desktop. */
   escape(): void;
   /** Whether the page controls the session: only the controller sends text or clipboard. */
@@ -122,7 +127,8 @@ export interface DesktopOutputs {
 /** What a desktop's keys send: X keysyms, or (an RDP desktop's physical mode) set-1 scancodes. */
 export type KeyMode = 'keysym' | 'scancode';
 
-/** A key the toolbar sends: its keysym, and its scancode for physical mode. */
+/** A key the toolbar sends: its keysym, and its scancode for physical mode, 0 when a US keyboard
+ * has no such key. */
 export type ToolbarKey = readonly [keysym: number, scancode: number];
 
 /** The Paste button's keystroke: Shift+Insert, which pastes in Windows'
@@ -179,6 +185,7 @@ export class DesktopView {
   /** The desktop's text field: where its keys, composed text and pastes arrive. */
   readonly #input: HTMLTextAreaElement;
   readonly #out: DesktopOutputs;
+  readonly #pasteFiles: DesktopOutputs['pasteFiles'];
   readonly #composer: Composer;
   readonly #filter: KeyFilter;
   readonly #lockSync: LockSync;
@@ -270,6 +277,7 @@ export class DesktopView {
       if (input.isConnected) this.focus();
       else (next ?? this.#canvas).focus({ preventScroll: true });
     });
+    this.#pasteFiles = out.pasteFiles;
     this.#pointer = new PointerSender((p) => out.pointer(p));
     this.#composer = new Composer(
       {
@@ -397,7 +405,10 @@ export class DesktopView {
       this.#release();
       const scan = this.#keyMode === 'scancode';
       const send = ([keysym, scancode]: ToolbarKey, down: boolean) => {
-        if (scan) this.#scancode(scancode, down, keysym);
+        // A character with no key of its own goes by its keysym, whatever the mode: 0 is no
+        // scancode, and the edge ends a connection that sends one.
+        if (scancode === 0) this.#key(keysym, down, null);
+        else if (scan) this.#scancode(scancode, down, keysym);
         else this.#key(keysym, down, scancode);
       };
       for (const key of keys) send(key, true);
@@ -960,27 +971,37 @@ export class DesktopView {
     // bytes come a moment later. The field takes none of it.
     t.addEventListener('paste', (e) => {
       e.preventDefault();
-      if (live()) this.#composer.paste(pastedFormats(e.clipboardData));
+      if (live()) {
+        if (e.clipboardData !== null && hasFiles(e.clipboardData) && this.#pasteFiles?.(e.clipboardData) === true) this.#composer.pasteTaken();
+        else this.#composer.paste(pastedFormats(e.clipboardData));
+      }
       t.value = '';
     });
     // A click on the canvas moves focus there for an instant, and the listener above brings it
     // straight back: that isn't the desktop losing the keyboard, and releases nothing (a release
     // then would let go of the button a drag has just pressed).
     t.addEventListener('blur', (e) => {
-      if (e.relatedTarget !== this.#canvas2d && e.relatedTarget !== this.#gl) this.#composer.blur();
+      if (e.relatedTarget !== this.#canvas2d && e.relatedTarget !== this.#gl) this.#left();
     });
     // The page's own events, removed by `dispose()`: a closed desktop's view mustn't stay reachable
     // from the page, nor release keys for it, in a page that opens several (the app's workspace).
     const signal = this.#page.signal;
-    window.addEventListener('blur', () => this.#composer.blur(), { signal });
+    window.addEventListener('blur', () => this.#left(), { signal });
+    // (Where the browser tells of it: a copy here that took no focus, as a screenshot's.)
+    navigator.clipboard?.addEventListener?.('clipboardchange', () => this.#out.left?.(), { signal });
     document.addEventListener('pointerlockchange', () => this.#lockChanged(), { signal });
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (document.visibilityState === 'hidden') this.#composer.blur();
+        if (document.visibilityState === 'hidden') this.#left();
       },
       { signal },
     );
+  }
+
+  #left(): void {
+    this.#composer.blur();
+    this.#out.left?.();
   }
 
   /** Removes the view's listeners on the window and the document: the session is over. */
@@ -988,6 +1009,13 @@ export class DesktopView {
     this.#unlock();
     this.#page.abort();
   }
+}
+
+/** Whether a `paste` event has files copied on this computer. A copied picture comes as a file too,
+ * `image.png`, alone: that is the picture. */
+export function hasFiles(data: DataTransfer): boolean {
+  const { files } = data;
+  return files.length > 0 && !(files.length === 1 && files[0]!.name === 'image.png');
 }
 
 /** A `paste` event's formats: its `text/plain`, its `text/html`, and its `image/png`'s bytes,

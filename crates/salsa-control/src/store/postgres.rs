@@ -66,6 +66,8 @@ pub(crate) const MIGRATIONS: [&str; super::MIGRATIONS.len() - BASELINE_VERSION] 
     migration!("skill_versions", postgres),
     migration!("run_keys", postgres),
     migration!("runs_ended", postgres),
+    migration!("client_files", postgres),
+    migration!("files_via", postgres),
 ];
 
 /// Version 29's changes: `store.rs`'s `SCHEMA_V29`.

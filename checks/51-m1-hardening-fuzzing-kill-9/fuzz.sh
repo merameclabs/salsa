@@ -3,7 +3,7 @@
 # - isolated: salsa-fuzz and libfuzzer-sys are in neither shipped binary's tree; deny.toml allows
 #   NCSA in one exception, for libfuzzer-sys alone; salsa-fuzz's manifest is cargo fuzz's.
 # - corpus: each target's committed corpus and regressions: counts, sizes, names, 10 MiB in all.
-# - check: the cargo fuzz build's quick part, before a merge: the four targets type-checked with
+# - check: the cargo fuzz build's quick part, before a merge: the five targets type-checked with
 #   its flags and build scripts (cargo fuzz check), with the tree unchanged.
 # - build: the cargo fuzz build (target/fuzz, ReleaseSafe libghostty-vt), with the tree unchanged.
 # - smoke: each target 30 s over its committed corpus and regressions, one at a time: exit 0, every
@@ -14,7 +14,7 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 FUZZ=crates/salsa-fuzz
-TARGETS=(swp vt rfb gfx)
+TARGETS=(swp vt rfb gfx rdpdr)
 fail() {
   echo "FAIL: $*" >&2
   exit 1
@@ -100,7 +100,7 @@ unchanged() {
 check() {
   bash "$FUZZ/fuzz.sh" check || fail "cargo fuzz check failed"
   unchanged
-  echo "ok: four fuzz targets type-check as cargo fuzz builds them"
+  echo "ok: five fuzz targets type-check as cargo fuzz builds them"
 }
 
 build() {
@@ -111,7 +111,7 @@ build() {
     [[ -x $bin ]] || fail "no binary $bin"
   done
   unchanged
-  echo "ok: four fuzz binaries built"
+  echo "ok: five fuzz binaries built"
 }
 
 # fuzz_each MODE: each target 30 s over its committed corpus and regressions, one at a time. Each

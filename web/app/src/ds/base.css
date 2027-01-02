@@ -485,7 +485,8 @@ a.ds-button:hover {
 }
 
 .ds-field .ds-description,
-.ds-radio-group .ds-description {
+.ds-radio-group .ds-description,
+.files-note {
   color: var(--salsa-color-text-muted);
   font-size: var(--salsa-font-size-1);
 }
@@ -568,7 +569,8 @@ a.ds-button:hover {
   cursor: pointer;
 }
 
-.ds-radio input {
+.ds-radio input,
+.files-entry > input {
   flex: none;
   width: 1.125rem;
   height: 1.125rem;
@@ -2606,7 +2608,8 @@ h2 + .run-list,
   color: var(--salsa-color-text-muted);
 }
 
-.folder-path [aria-current] {
+.folder-path [aria-current],
+.session-transfer-name {
   font-weight: var(--salsa-font-weight-medium);
 }
 
@@ -4241,62 +4244,198 @@ details.admin-setup {
   white-space: pre-wrap;
 }
 
-/* A terminal's file transfers, over the screen's bottom corner: each row's
-   words wrap (a name with no space in it too), its progress and its button beside them. */
+/* The cards of a session's files, over the screen's bottom corner; in the Files panel the same
+   rows are a list of it. */
 .session-transfers {
   position: absolute;
   right: var(--salsa-space-3);
   bottom: var(--salsa-space-3);
   z-index: 3;
-  width: min(28rem, calc(100% - 2 * var(--salsa-space-3)));
-  max-height: calc(100% - 2 * var(--salsa-space-3));
+  width: min(24rem, calc(100% - 2 * var(--salsa-space-3)));
+  max-height: min(24rem, calc(100% - 2 * var(--salsa-space-3)));
   overflow-y: auto;
-  padding: var(--salsa-space-2) var(--salsa-space-3);
+  padding: var(--salsa-space-1) var(--salsa-space-3);
   box-shadow: var(--salsa-shadow-lg);
 }
 
-.session-transfers ul {
-  display: grid;
-  gap: var(--salsa-space-2);
+.session-transfers[hidden] {
+  display: none;
+}
+
+.session-transfers ul,
+.files-panel :is(ul, ol) {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.session-transfer,
+.files-open {
+  display: flex;
+  gap: var(--salsa-space-2);
+  align-items: flex-start;
+}
+
 .session-transfer {
+  padding-block: var(--salsa-space-2);
+  font-size: var(--salsa-font-size-1);
+}
+
+.session-transfer + .session-transfer {
+  border-block-start: 1px solid var(--salsa-color-border-subtle);
+}
+
+.session-transfer > .ds-icon,
+.files-open > .ds-icon {
+  flex: none;
+  margin-block-start: 0.125rem;
+  color: var(--salsa-color-text-muted);
+}
+
+.session-transfer-body,
+.files-entry-words {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+
+.session-transfer-body {
+  gap: var(--salsa-space-1);
+}
+
+.session-transfer,
+.files-panel {
+  overflow-wrap: anywhere;
+}
+
+/* Figures as wide as each other: a speed that changes doesn't shake its line. */
+.session-transfer-text {
+  color: var(--salsa-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-transfer-text[data-error] {
+  color: var(--salsa-color-danger);
+}
+
+.session-transfer-progress {
+  inline-size: 100%;
+  block-size: 0.375rem;
+  accent-color: var(--salsa-color-accent);
+}
+
+.files-buttons {
   display: flex;
   flex-wrap: wrap;
+  gap: var(--salsa-space-2);
+  align-items: center;
+}
+
+/* Files dragged over the session, or over its panel. */
+.session-drop {
+  position: absolute;
+  inset: var(--salsa-space-3);
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  border: 2px dashed var(--salsa-color-accent);
+  background: var(--salsa-color-surface);
+  opacity: 0.92;
+  font-size: var(--salsa-font-size-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.files-panel[data-dragging] {
+  outline: 2px dashed var(--salsa-color-accent);
+}
+
+/* -- The Files panel ---------------------------------------------------------------------------- */
+
+/* In the agent panel's place (.agent-panel), its parts one under the other: the folder's list takes
+   the height the others leave, and scrolls. */
+.files-panel {
+  gap: var(--salsa-space-3);
+}
+
+.files-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.files-way {
+  display: grid;
+  gap: var(--salsa-space-2);
+}
+
+.files-way + :is(.files-way, .files-lists),
+details + .files-lists {
+  padding-block-start: var(--salsa-space-3);
+  border-block-start: 1px solid var(--salsa-color-border-subtle);
+}
+
+.files-panel > .files-buttons > * + :last-child {
+  margin-inline-start: auto;
+}
+
+.files-open,
+.files-crumb {
+  padding: var(--salsa-space-1);
+  border: 0;
+  border-radius: var(--salsa-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--salsa-font-size-2);
+  cursor: pointer;
+}
+
+.files-entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* (A folder above, a button that reads as the breadcrumb's links elsewhere do.) */
+.files-crumb {
+  padding: 0;
+  color: var(--salsa-color-accent);
+}
+
+.files-list {
+  flex: 1;
+  min-height: 10rem;
+  overflow-y: auto;
+  border-block: 1px solid var(--salsa-color-border-subtle);
+}
+
+.files-entry {
+  display: flex;
+  padding-inline-start: var(--salsa-space-1);
   align-items: center;
   gap: var(--salsa-space-2);
 }
 
-.session-transfer-text {
-  flex: 1 1 12rem;
+.files-entry:hover {
+  background: var(--salsa-color-sunken);
+}
+
+.files-open {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  text-align: start;
 }
 
-.session-transfer-progress {
-  flex: 1 1 6rem;
+.files-open:disabled {
+  color: var(--salsa-color-text-muted);
+  cursor: default;
 }
 
-/* Files dragged over a terminal that takes them. */
-.session-stage[data-dragging] {
-  outline: 2px dashed var(--salsa-color-accent);
+.files-open:focus-visible {
   outline-offset: -2px;
-}
-
-.session-drop {
-  position: absolute;
-  inset: auto var(--salsa-space-3) 50% var(--salsa-space-3);
-  z-index: 3;
-  margin: 0;
-  padding: var(--salsa-space-3);
-  border-radius: var(--salsa-radius-lg);
-  background: var(--salsa-color-surface);
-  box-shadow: var(--salsa-shadow-lg);
-  text-align: center;
-  pointer-events: none;
 }
 
 /* The task that wasn't started, over any page: at the page's own left edge, a session's toasts being

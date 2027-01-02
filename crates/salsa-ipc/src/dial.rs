@@ -55,6 +55,10 @@ pub enum DialRequest {
     /// target's row lists it (`target_rdp_session_hosts`), at the port listed, under the same
     /// policy as the target's dial; else `Denied`. Answered as `Dial` is.
     SessionHost { host: String },
+    /// A stream to the file server of the Salsa client of the binding's target, a client target:
+    /// `Denied` for any other. Answered as `Dial` is, the fd a connected stream socket that speaks
+    /// SFTP version 3 from its first byte. Each SFTP session asks for one of its own.
+    Files,
 }
 
 /// Dialer → adapter.

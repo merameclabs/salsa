@@ -24,7 +24,7 @@ phone's.
 | **The app is the first embedder.** | It shows sessions only through the published packages (`@salsa/elements`, `@salsa/client`) and reaches the server only through the documented API (`api/openapi.json`). Nothing in it is private to it. | `app.rules` (`checks/53-the-app-shell-design-system/rules.py`): every import in `web/app/src` is relative, one of the three `@salsa` packages' public entries, or Preact; `fetch` and its kin appear only in `sign-in.ts`. `app-contract.spec.ts` walks the app from a signed-out deep link to sign-out and fails on a request that isn't an operation of the document, a sign-in route, one of the app's own files or `/swp`. |
 | **Every action in the UI is an API call** an embedder could make. | A screen brings its API operations with it. | The same walk; `@salsa/api`, generated from the document, is the app's only client. |
 | **Few dependencies, a strict CSP, accessible.** | Dependencies are pinned and permissively licensed. The Content-Security-Policy is the same on every response. Every screen meets WCAG 2.2 AA, works from the keyboard, takes its words from a message catalogue, and has both themes and stable test ids. | `app.layout` (exact versions, licences, the tokens in both themes), `app.serve` (the CSP), `app-a11y.spec.ts` (axe on every route in both themes), `app-keyboard.spec.ts`, `app.messages` (the lint). |
-| **Small.** | The JavaScript a first load needs stays under a budget, and so does the whole app. | `checks/53-the-app-shell-design-system/gate.sh`'s `bundle` budgets, gzipped: 60 kB for what `/app/` loads before any session, 280 kB for all of the app's JavaScript (the client's workers and WebAssembly aside), 16 kB of CSS. |
+| **Small.** | The JavaScript a first load needs stays under a budget, and so does the whole app. | `checks/53-the-app-shell-design-system/gate.sh`'s `bundle` budgets, gzipped: 60 kB for what `/app/` loads before any session, 350 kB for all of the app's JavaScript (the client's workers and WebAssembly aside), 16 kB of CSS. |
 
 ## The stack
 
@@ -267,10 +267,11 @@ Every open session is a tab, as in a browser (`workspace/`).
   takes no room. A tab shows its kind, its name and a dot for its state (connecting, open,
   reconnecting, closed, failed, or waiting for the person); the state is read with the tab's name
   by a screen reader.
-- **The actions:** Agent (shows the agent panel beside a target's session), Ask (a question about
+- **The actions:** Agent (shows the agent panel beside a target's session), Files (shows the
+  target's files in the same place: one of the two at a time), Ask (a question about
   a desktop's screen), Full screen, and the **Session menu**, in four groups: what goes to the
   computer (Send Ctrl+Alt+Del, Send the Windows key, Send Alt+Tab and Paste from this computer for
-  a desktop; Upload a file… and Download a file… for a terminal), how the screen shows (Full
+  a desktop; Upload files… and Download files…), how the screen shows (Full
   screen with the mouse locked, Mute sound and Zoom for a desktop; Screen reader mode and Skipped
   lines… for a terminal), showing it to others (Copy join link and Share a watch link for people, a
   desktop's Teach a skill for an agent), and Details and Close. The escape

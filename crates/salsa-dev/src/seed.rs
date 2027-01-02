@@ -195,6 +195,7 @@ fn unreachable(name: &str, i: usize, role: String) -> TargetInput {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),

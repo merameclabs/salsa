@@ -15,8 +15,8 @@
 //! - **`GET /client/link`**, a WebSocket, with `Authorization: Bearer TOKEN`: the client's link,
 //!   one per target in the cluster (a newer one, on any node, ends the older, which is closed with
 //!   [`CLOSE_REPLACED`]). The edge sends text messages `{"open": "ID"}`, one per stream it wants
-//!   (`{"open": "ID", "stream": "ssh"}` for one to the computer's sshd), and
-//!   pings every [`PING_EVERY`]; a link that has said nothing for three of those is dropped. A
+//!   (`{"open": "ID", "stream": "ssh"}` for one to the computer's sshd, `"files"` for one to the
+//!   client's own file server), and pings every [`PING_EVERY`]; a link that has said nothing for three of those is dropped. A
 //!   link that ends because this node stops is closed with [`CLOSE_MOVED`], and the client links
 //!   again at once, to whichever node answers. Links open [`LINK_AT_ONCE`] at a time (a restart's
 //!   thousands queue for their turn, and the store stays free for people's requests); one that
@@ -30,6 +30,10 @@
 //!   the target's link for a stream and relays it to one end of a socketpair, whose other end
 //!   goes to the dialer, and from it to the session's adapter as its connected socket. A stream
 //!   ends with its session, with its link, and when its target is removed.
+//! - **Files:** a client says as it links whether it offers its computer's (`salsa-client-files:
+//!   on` or `off`, [`FILES_HEADER`]). One that says nothing is from before they were: it would open
+//!   its desktop for the ask, so it is never asked, and the person reads that it needs its update
+//!   ([`FilesOf`]). The store keeps the word beside the link, for the other nodes.
 //! - **`GET /download/{file}`**: `salsa-client-OS-ARCH` from `[client] downloads`, for anyone:
 //!   the program isn't secret, and a computer that fetches it has no session.
 //!
@@ -108,6 +112,8 @@ const MAX_MESSAGE: usize = 16 << 20;
 /// WebSocket's own 128 KiB, kept for each of thousands of idle links, was most of what a link
 /// cost a node. A longer message still arrives whole: the buffer grows for it.
 const LINK_READ_BUFFER: usize = 4 * 1024;
+/// The link's header that says whether the computer's files are offered: `on` or `off`.
+const FILES_HEADER: &str = "salsa-client-files";
 /// The download files' prefix.
 pub const DOWNLOAD_PREFIX: &str = "salsa-client-";
 /// The most key enrolments a node works on at once: one more is refused at
@@ -169,6 +175,9 @@ struct Inner {
     /// The client streams this node carries for other nodes' sessions: each one's
     /// ask to move, by a number of its own.
     carried: HashMap<u64, Arc<tokio::sync::Notify>>,
+    /// The sessions of the files connections this edge runs, each with the target it may ask the
+    /// files of: no other adapter is given them, whatever it asks the dialer for.
+    files: HashMap<String, String>,
     next: u64,
 }
 
@@ -191,6 +200,7 @@ struct Link {
     /// The streams to ask the client for: each one's id, and whether it is to the sshd.
     opens: mpsc::Sender<(String, Stream)>,
     peer: SocketAddr,
+    files: FilesOf,
     /// Cancelled when the link ends; its streams end with it.
     cancel: CancellationToken,
     /// Why another than the link ended it.
@@ -205,6 +215,89 @@ impl Link {
         let _ = self.why.set(why);
         self.cancel.cancel();
     }
+}
+
+/// What became of asking a link for a stream ([`Clients::ask`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Yes,
+    /// It serves no files, as this says.
+    NoFiles(FilesOf),
+    /// There is no link here.
+    Gone,
+}
+
+/// What a client target's computer does with files, as its client said when it linked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilesOf {
+    On,
+    /// Turned off on the computer (`--files off`, or enrolled before they could be offered), or it
+    /// offers no desktop.
+    Off,
+    /// A client from before they moved files.
+    Older,
+    /// It isn't connected.
+    Gone,
+}
+
+impl FilesOf {
+    /// What a link's headers, or its row in the store, say.
+    fn of(said: &str) -> Self {
+        match said {
+            "on" => Self::On,
+            "off" => Self::Off,
+            _ => Self::Older,
+        }
+    }
+
+    /// The word [`FilesOf::of`] reads.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+            Self::Older | Self::Gone => "",
+        }
+    }
+
+    /// Why the folder way isn't ready, as the API's `why_not` says it; none when it is.
+    pub(crate) fn why_not(self) -> Option<&'static str> {
+        match self {
+            Self::On => None,
+            Self::Off => Some("client_off"),
+            Self::Older => Some("client_old"),
+            Self::Gone => Some("target_unavailable"),
+        }
+    }
+
+    /// The same in words, for whoever opens `target`'s files.
+    pub(crate) fn words(self, target: &str) -> String {
+        match self {
+            Self::On => format!("the Salsa client of {target} moves files"),
+            Self::Off => {
+                format!(
+                    "the Salsa client of {target} offers no files: on that computer, \
+                     `salsa-client run --files on` offers them (`run --service --files on`, as \
+                     who installed it, where it is a service)"
+                )
+            }
+            Self::Older => format!(
+                "the Salsa client of {target} needs its update before it can move files: it is an \
+                 older one than this server"
+            ),
+            Self::Gone => not_connected(target),
+        }
+    }
+}
+
+/// What the computer of the client target `target` does with files now, from its link on whichever
+/// node, with no stream opened to ask it.
+pub(crate) async fn files_of(state: &AppState, target: &str) -> anyhow::Result<FilesOf> {
+    if let Some(files) = state.salsa_clients.files(target) {
+        return Ok(files);
+    }
+    let wanted = target.to_owned();
+    let said = state.db.run(move |s| s.client_files(&wanted)).await?;
+    Ok(said.map_or(FilesOf::Gone, |said| FilesOf::of(&said)))
 }
 
 /// A stream asked for: its stream, and the address it came from; or why the client couldn't open
@@ -224,14 +317,41 @@ struct Attached {
     why: Arc<OnceLock<Ended>>,
 }
 
+/// A files connection's leave to ask its computer's client for files, while it runs.
+pub(crate) struct MayAskFiles(Arc<Clients>, String);
+
+impl Drop for MayAskFiles {
+    fn drop(&mut self) {
+        self.0.lock().files.remove(&self.1);
+    }
+}
+
 impl Clients {
+    /// Lets `session`, a files connection this edge started, ask for `target`'s files.
+    pub(crate) fn may_ask_files(self: &Arc<Self>, session: &str, target: &str) -> MayAskFiles {
+        let mut inner = self.lock();
+        inner.files.insert(session.to_owned(), target.to_owned());
+        MayAskFiles(self.clone(), session.to_owned())
+    }
+
+    fn asks_files(&self, session: &str, target: &str) -> bool {
+        self.lock().files.get(session).is_some_and(|t| t == target)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Registers the link `key` (its `linked` event `seq`) for `target`, replacing (and ending)
     /// any it had here.
-    fn attach(&self, target: &str, key: &str, seq: i64, peer: SocketAddr) -> Attached {
+    fn attach(
+        &self,
+        target: &str,
+        key: &str,
+        seq: i64,
+        peer: SocketAddr,
+        files: FilesOf,
+    ) -> Attached {
         let mut inner = self.lock();
         inner.next += 1;
         let id = inner.next;
@@ -244,6 +364,7 @@ impl Clients {
             seq,
             opens,
             peer,
+            files,
             cancel: cancel.clone(),
             why: why.clone(),
             streams: Arc::new(()),
@@ -418,13 +539,26 @@ impl Clients {
         (rx, end)
     }
 
-    /// Asks this node's link of `target` for the stream `id`: false when it holds none.
-    async fn ask(&self, target: &str, id: &str, stream: Stream) -> bool {
-        let opens = self.lock().links.get(target).map(|l| l.opens.clone());
-        match opens {
-            Some(opens) => opens.send((id.to_owned(), stream)).await.is_ok(),
-            None => false,
+    /// Asks this node's link of `target` for the stream `id`. A client that serves no files isn't
+    /// asked for them.
+    async fn ask(&self, target: &str, id: &str, stream: Stream) -> Asked {
+        let link = self
+            .lock()
+            .links
+            .get(target)
+            .map(|l| (l.opens.clone(), l.files));
+        match link {
+            Some((_, files)) if stream == Stream::Files && files != FilesOf::On => {
+                Asked::NoFiles(files)
+            }
+            Some((opens, _)) if opens.send((id.to_owned(), stream)).await.is_ok() => Asked::Yes,
+            _ => Asked::Gone,
         }
+    }
+
+    /// What the client of `target`, if this node holds its link, said of its files.
+    fn files(&self, target: &str) -> Option<FilesOf> {
+        self.lock().links.get(target).map(|l| l.files)
     }
 
     /// Asks the client of `target`, whose link this node holds, for a stream, and waits for it: the
@@ -440,7 +574,7 @@ impl Clients {
         let id = stream_id(me);
         let (rx, _end) = self.expect(target, &id);
         let asked = self.ask(target, &id, stream).await;
-        let got = if asked {
+        let got = if asked == Asked::Yes {
             tokio::time::timeout(OPEN_TIMEOUT, rx)
                 .await
                 .ok()
@@ -449,6 +583,9 @@ impl Clients {
             None
         };
         self.lock().pending.remove(&id);
+        if let Asked::NoFiles(files) = asked {
+            return Err(files.words(target));
+        }
         match got {
             Some(Ok((ws, _))) => Ok(OpenStream {
                 ws,
@@ -458,7 +595,9 @@ impl Clients {
                 link: Some(busy),
             }),
             Some(Err(message)) => Err(format!("the Salsa client of {target}: {message}")),
-            None if !asked => Err(format!("the Salsa client of {target} has just gone")),
+            None if asked == Asked::Gone => {
+                Err(format!("the Salsa client of {target} has just gone"))
+            }
             None => Err(didnt_open(target)),
         }
     }
@@ -796,12 +935,14 @@ pub(crate) async fn link(
     }
     let peer = peer.map_or(crate::Peer::UNKNOWN, |p| p.0).0;
     let said = crate::client_updates::said(&headers);
+    let files = headers.get(FILES_HEADER).and_then(|v| v.to_str().ok());
+    let files = FilesOf::of(files.unwrap_or_default());
     ws.max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
         .read_buffer_size(LINK_READ_BUFFER)
         .on_upgrade(move |socket| {
             let (tx, rx) = socket.split();
-            run_link(state, tx, rx, target, peer, said, turn)
+            run_link(state, tx, rx, target, peer, (said, files), turn)
         })
 }
 
@@ -839,14 +980,15 @@ enum Ended {
 /// until it ends. It reads nothing of the store while it is open ([`watch`] does, for every link).
 /// `turn` is its place among the links being opened ([`LINK_AT_ONCE`]), given back once its row
 /// is written. `said` is what its client said of its build, which the same
-/// store call records, and which decides the build it is offered ([`crate::client_updates`]).
+/// store call records, and which decides the build it is offered ([`crate::client_updates`]), and
+/// of its files.
 async fn run_link<Tx, Rx>(
     state: AppState,
     mut tx: Tx,
     mut rx: Rx,
     target: String,
     peer: SocketAddr,
-    said: Option<ClientSaid>,
+    (said, files): (Option<ClientSaid>, FilesOf),
     turn: tokio::sync::OwnedSemaphorePermit,
 ) where
     Tx: Sink<Message> + Unpin,
@@ -868,7 +1010,7 @@ async fn run_link<Tx, Rx>(
         let (target, key, said) = (target.clone(), key.clone(), said.clone());
         state
             .db
-            .run(move |s| s.client_linked(&target, &key, said.as_ref(), now))
+            .run(move |s| s.client_linked(&target, &key, said.as_ref(), files.as_str(), now))
             .await
     };
     drop(turn);
@@ -899,7 +1041,7 @@ async fn run_link<Tx, Rx>(
         mut opens,
         cancel,
         why,
-    } = clients.attach(&target, &key, seq, peer);
+    } = clients.attach(&target, &key, seq, peer, files);
     tracing::info!(target, %peer, link = key, "a Salsa client connected");
     if let Some((build, why)) = said.as_ref().and_then(|s| s.failed.as_ref()) {
         tracing::warn!(
@@ -949,7 +1091,9 @@ async fn run_link<Tx, Rx>(
                 elsewhere.asked(&id, &me);
                 let open = match stream {
                     Stream::Desktop => json!({ "open": id }),
-                    Stream::Shell => json!({ "open": id, "stream": "ssh" }),
+                    Stream::Shell | Stream::Files => {
+                        json!({ "open": id, "stream": stream.as_str() })
+                    }
                 };
                 let open = Message::Text(open.to_string().into());
                 if tx.send(open).await.is_err() {
@@ -1113,8 +1257,9 @@ const MAX_CLUSTER_CLIENT_BODY: usize = 4096;
 
 /// `POST /cluster/client`: another node's ask about a Salsa client's stream, over
 /// a link its bound hello marked ([`crate::relay`]). `{"target", "open": ID, "stream":
-/// "desktop"|"ssh"}` sends the open down the target's link, which this node holds: 200, or 404
-/// `not_connected`. `{"target", "failed": ID, "message"}` is the client's word that it couldn't
+/// "desktop"|"ssh"|"files"}` sends the open down the target's link, which this node holds: 200, or
+/// 404 `not_connected`, or 409 `no_files` with the words for the person, for a client that serves
+/// none. `{"target", "failed": ID, "message"}` is the client's word that it couldn't
 /// open the stream ID, which this node waits for: 200, or 404 `no_such_stream`. A body that isn't
 /// one is 400 (first, as `POST /cluster/hello`'s is), and one on any other connection 403
 /// `not_a_node`.
@@ -1143,6 +1288,7 @@ pub(crate) async fn cluster_client(
     let stream = match asked.stream.as_deref() {
         None | Some("desktop") => Stream::Desktop,
         Some("ssh") => Stream::Shell,
+        Some("files") => Stream::Files,
         Some(_) => return malformed(),
     };
     if !link.as_ref().is_some_and(|l| l.node().is_some()) {
@@ -1155,18 +1301,22 @@ pub(crate) async fn cluster_client(
         );
     }
     match (asked.open, asked.failed) {
-        (Some(id), None) => {
-            if state.salsa_clients.ask(&asked.target, &id, stream).await {
+        (Some(id), None) => match state.salsa_clients.ask(&asked.target, &id, stream).await {
+            Asked::Yes => {
                 tracing::info!(target = %asked.target, stream = %id, "a client's stream asked by another node");
                 Json(json!({})).into_response()
-            } else {
-                answer(
-                    StatusCode::NOT_FOUND,
-                    "not_connected",
-                    &not_connected(&asked.target),
-                )
             }
-        }
+            Asked::NoFiles(files) => answer(
+                StatusCode::CONFLICT,
+                "no_files",
+                &files.words(&asked.target),
+            ),
+            Asked::Gone => answer(
+                StatusCode::NOT_FOUND,
+                "not_connected",
+                &not_connected(&asked.target),
+            ),
+        },
         (None, Some(id)) => match state.salsa_clients.take_pending(&id, &asked.target) {
             Some(tx) => {
                 let message = asked.message.unwrap_or_default();
@@ -1353,6 +1503,7 @@ pub(crate) async fn serve_dialer(state: AppState, socket: IpcSocket) {
                 tracing::info!(target, computer, session, "a shell through a Salsa client");
                 (computer, session, Stream::Shell)
             }
+            ClientRequest::OpenFiles { target, session } => (target, session, Stream::Files),
         };
         tokio::spawn(answer(state.clone(), target, session, stream, reply));
     }
@@ -1365,6 +1516,8 @@ pub(crate) enum Stream {
     Desktop,
     /// SSH, from the computer's sshd.
     Shell,
+    /// SFTP, from the client's own file server.
+    Files,
 }
 
 impl Stream {
@@ -1372,6 +1525,7 @@ impl Stream {
         match self {
             Self::Desktop => "desktop",
             Self::Shell => "ssh",
+            Self::Files => "files",
         }
     }
 }
@@ -1405,6 +1559,15 @@ pub(crate) async fn open_elsewhere(
             .await
             .map_err(|_| didnt_open(target))
             .and_then(|r| r.map_err(|_| format!("the Salsa client of {target} has just gone"))),
+        Ok((StatusCode::CONFLICT, answer)) if answer["error"] == "no_files" => {
+            let words = answer["reason"].as_str().unwrap_or_default();
+            Err(words.chars().take(300).collect())
+        }
+        // A node from before files were moved doesn't know the ask, in a rolling upgrade.
+        Ok((StatusCode::BAD_REQUEST, _)) if stream == Stream::Files => Err(format!(
+            "the Salsa client of {target} is linked to the node {node}, which needs its update \
+             before it can move files"
+        )),
         Ok((status, answer)) => {
             tracing::info!(target, %node, %status, %answer, "a client's stream refused by its link's node");
             Err(not_connected(target))
@@ -1434,6 +1597,23 @@ pub(crate) async fn open_elsewhere(
     }
 }
 
+/// Whether `session` is a files connection to `target`, whose setting lets files go some way now.
+/// The adapters of desktops read what a computer sends them, and aren't trusted to ask for no more
+/// than their session has.
+async fn may_move_files(state: &AppState, session: &str, target: &str) -> bool {
+    if !state.salsa_clients.asks_files(session, target) {
+        return false;
+    }
+    let name = target.to_owned();
+    match state.db.run(move |s| s.target(&name)).await {
+        Ok(target) => target.is_some_and(|t| t.files.uploads() || t.files.downloads()),
+        Err(e) => {
+            tracing::warn!(target, "reading the target failed: {e:#}");
+            false
+        }
+    }
+}
+
 /// Answers one ask on its own socket: the stream's socket, or why there is none. `target` is the
 /// client target whose link carries it.
 async fn answer(
@@ -1450,6 +1630,16 @@ async fn answer(
     // roles and its folder already keep people out; this holds for `--dev` too.
     let computer = target.clone();
     let opened = match state.db.run(move |s| s.client_waiting(&computer)).await {
+        Ok(false)
+            if stream == Stream::Files && !may_move_files(&state, &session, &target).await =>
+        {
+            tracing::warn!(
+                target,
+                session,
+                "a stream of files asked for by a session that has none"
+            );
+            Err(format!("this session may not move {target}'s files"))
+        }
         Ok(true) => Err(salsa_ipc::unreachable(
             salsa_ipc::UNREACHABLE_WAITING,
             &format!(
@@ -1830,9 +2020,9 @@ pub(crate) mod tests {
                 .unwrap_err()
                 .contains("isn't connected")
         );
-        let first = clients.attach("box", "cl-1", 1, peer());
+        let first = clients.attach("box", "cl-1", 1, peer(), FilesOf::On);
         assert!(clients.connected("box"));
-        let second = clients.attach("box", "cl-2", 2, peer());
+        let second = clients.attach("box", "cl-2", 2, peer(), FilesOf::On);
         assert!(first.cancel.is_cancelled());
         assert_eq!(first.why.get(), Some(&Ended::Replaced));
         // The first link's end doesn't take the second's place.
@@ -1890,7 +2080,8 @@ pub(crate) mod tests {
         for name in ["box-1", "box-2"] {
             client_target(&state, name).await;
         }
-        let (mut from_edge, _to_edge) = link_halves_saying(&state, "box-1", Some(said(None)));
+        let (mut from_edge, _to_edge) =
+            link_halves_saying(&state, "box-1", Some(said(None)), FilesOf::On);
         let offer = tokio::time::timeout(Duration::from_secs(10), from_edge.recv())
             .await
             .unwrap()
@@ -1911,7 +2102,7 @@ pub(crate) mod tests {
 
         // box-2 couldn't take it: halted, here at once and in the store.
         let (mut second, _to_second) =
-            link_halves_saying(&state, "box-2", Some(said(Some(sha('b')))));
+            link_halves_saying(&state, "box-2", Some(said(Some(sha('b')))), FilesOf::On);
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while state
             .db
@@ -1946,7 +2137,8 @@ pub(crate) mod tests {
             [Message::Text(r#"{"update":null}"#.into())],
             "box-1's offer of the halted build wasn't taken back"
         );
-        let (mut third, _to_third) = link_halves_saying(&state, "box-1", Some(said(None)));
+        let (mut third, _to_third) =
+            link_halves_saying(&state, "box-1", Some(said(None)), FilesOf::On);
         assert_eq!(
             offers(&mut third).await,
             [],
@@ -1968,7 +2160,7 @@ pub(crate) mod tests {
             node: node.into(),
             link: link.into(),
         };
-        let own = clients.attach("box", "cl-a", 10, peer());
+        let own = clients.attach("box", "cl-a", 10, peer(), FilesOf::On);
         clients.apply("n1", &event(10, ClientEventKind::Linked, "n1", "cl-a"));
         assert!(!own.cancel.is_cancelled(), "its own event ended it");
         // An older event of another node's link (read late) ends nothing.
@@ -1980,7 +2172,7 @@ pub(crate) mod tests {
         assert_eq!(own.why.get(), Some(&Ended::Replaced));
         assert!(!clients.connected("box"));
 
-        let link = clients.attach("box", "cl-c", 13, peer());
+        let link = clients.attach("box", "cl-c", 13, peer(), FilesOf::On);
         clients.apply("n1", &event(12, ClientEventKind::Enrolled, "n2", ""));
         assert!(
             !link.cancel.is_cancelled(),
@@ -2027,7 +2219,7 @@ pub(crate) mod tests {
     async fn an_open_asks_the_link_and_times_out_without_a_stream() {
         use std::sync::Arc;
         let clients = Arc::new(Clients::default());
-        let mut link = clients.attach("box", "cl-1", 1, peer());
+        let mut link = clients.attach("box", "cl-1", 1, peer(), FilesOf::On);
         tokio::time::pause();
         let opening = {
             let clients = clients.clone();
@@ -2060,13 +2252,79 @@ pub(crate) mod tests {
         );
     }
 
+    /// A client is asked for its files only if it said it serves them: an older one would answer with
+    /// its desktop. The refusal comes at once, with words for the person, and the other streams
+    /// of the same link open as ever.
+    #[tokio::test]
+    async fn only_a_client_that_serves_files_is_asked_for_them() {
+        let clients = Clients::default();
+        for (said, code, words) in [
+            ("", "client_old", "needs its update"),
+            ("off", "client_off", "run --files on"),
+        ] {
+            let files = FilesOf::of(said);
+            assert_eq!(files.as_str(), said);
+            assert_eq!(files.why_not(), Some(code));
+            let mut link = clients.attach("box", "cl-1", 1, peer(), files);
+            let e = clients.open("box", Stream::Files, "n1").await.unwrap_err();
+            assert!(e.contains(words), "{e}");
+            assert!(link.opens.try_recv().is_err(), "{said:?}: it was asked");
+            assert_eq!(clients.ask("box", "st-1", Stream::Shell).await, Asked::Yes);
+        }
+        let mut link = clients.attach("box", "cl-2", 2, peer(), FilesOf::of("on"));
+        assert_eq!(clients.files("box"), Some(FilesOf::On));
+        assert_eq!(clients.ask("box", "st-2", Stream::Files).await, Asked::Yes);
+        let asked = link.opens.recv().await.unwrap();
+        assert_eq!(asked, ("st-2".to_owned(), Stream::Files));
+        assert_eq!(
+            clients.ask("other", "st-3", Stream::Files).await,
+            Asked::Gone
+        );
+    }
+
+    /// What a client said is known from its link here, and from the store for a link elsewhere.
+    #[tokio::test]
+    async fn a_computer_s_files_are_known_with_no_stream_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dev_state(dir.path()).await;
+        client_target(&state, "box").await;
+        assert_eq!(files_of(&state, "box").await.unwrap(), FilesOf::Gone);
+        let (_from_edge, _to_edge) = link_halves_saying(&state, "box", None, FilesOf::Off);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.salsa_clients.links() < 1 {
+            assert!(Instant::now() < deadline, "the link didn't open");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(files_of(&state, "box").await.unwrap(), FilesOf::Off);
+    }
+
+    /// The adapter of a desktop's own session, which reads what the computer sends, gets no stream
+    /// of its files by asking: only a files connection does, for its own target, while it runs and
+    /// the target's setting lets files go some way.
+    #[tokio::test]
+    async fn files_are_given_to_a_files_connection_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dev_state(dir.path()).await;
+        client_target(&state, "box").await;
+        client_target(&state, "other").await;
+        assert!(!may_move_files(&state, "s-1", "box").await);
+        let leave = state.salsa_clients.may_ask_files("s-1", "box");
+        assert!(may_move_files(&state, "s-1", "box").await);
+        assert!(!may_move_files(&state, "s-1", "other").await);
+        assert!(!may_move_files(&state, "s-2", "box").await);
+        drop(leave);
+        assert!(!may_move_files(&state, "s-1", "box").await);
+        let _gone = state.salsa_clients.may_ask_files("s-1", "gone");
+        assert!(!may_move_files(&state, "s-1", "gone").await);
+    }
+
     /// A drained node tells each link that holds no stream of its own sessions to
     /// move, keeps one that does, and asks each stream it carries for another node to move.
     #[tokio::test]
     async fn a_drain_moves_idle_links_and_asks_carried_streams_to_move() {
         let clients = Arc::new(Clients::default());
-        let idle = clients.attach("idle", "cl-1", 1, peer());
-        let busy = clients.attach("busy", "cl-2", 2, peer());
+        let idle = clients.attach("idle", "cl-1", 1, peer(), FilesOf::On);
+        let busy = clients.attach("busy", "cl-2", 2, peer(), FilesOf::On);
         let held = clients.lock().links["busy"].streams.clone();
         let (ask, carried) = clients.carry();
         assert_eq!(clients.carried(), 1);
@@ -2183,6 +2441,7 @@ pub(crate) mod tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),
@@ -2246,7 +2505,7 @@ pub(crate) mod tests {
         mpsc::UnboundedReceiver<Message>,
         mpsc::UnboundedSender<Result<Message, axum::Error>>,
     ) {
-        link_halves_saying(state, target, None)
+        link_halves_saying(state, target, None, FilesOf::On)
     }
 
     /// [`link_halves`], for a client that said `said` of its build.
@@ -2254,6 +2513,7 @@ pub(crate) mod tests {
         state: &AppState,
         target: &str,
         said: Option<ClientSaid>,
+        files: FilesOf,
     ) -> (
         mpsc::UnboundedReceiver<Message>,
         mpsc::UnboundedSender<Result<Message, axum::Error>>,
@@ -2278,7 +2538,7 @@ pub(crate) mod tests {
                 Box::pin(stream),
                 target,
                 peer(),
-                said,
+                (said, files),
                 turn,
             )
             .await;

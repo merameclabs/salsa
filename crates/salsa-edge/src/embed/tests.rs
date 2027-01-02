@@ -75,6 +75,7 @@ fn add_ssh(s: &mut salsa_control::Store, name: &str, roles: &[&str]) -> anyhow::
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),

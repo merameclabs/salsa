@@ -47,17 +47,17 @@ added c-ws "$(jq -cn --arg k "$PIN" --arg h "$HEX" '{name: "c-ws", kind: "ssh", 
   osc52: "deny", osc8_schemes: ["http", "https"], files: "both", roles: [], tags: []}')" \
   --url wss://a.example/x --header x-token=tok-1 --cert-sha256 "$HEX" --user u --host-key "$PIN"
 added c-vnc '{"name": "c-vnc", "kind": "vnc", "address": {"type": "tcp", "host": "192.0.2.21", "port": 5901},
-  "user": null, "password_ref": "v-pw", "cert_sha256": null, "cert_ca": null, "clipboard": {"mode": "to-remote", "max_bytes": 100, "formats": "text-html-image", "max_image_bytes": 8388608}, "roles": ["lab"], "tags": []}' \
+  "user": null, "password_ref": "v-pw", "cert_sha256": null, "cert_ca": null, "clipboard": {"mode": "to-remote", "max_bytes": 100, "formats": "text-html-image", "max_image_bytes": 8388608}, "files": "upload", "files_via": null, "roles": ["lab"], "tags": []}' \
   --kind vnc --host 192.0.2.21 --port 5901 --password-ref v-pw --clipboard to-remote --clipboard-max-bytes 100 --role lab
 added c-rdp "$(jq -cn --arg h "$HEX" '{name: "c-rdp", kind: "rdp", address: {type: "tcp", host: "win1.corp.example", port: 3389},
   cert_sha256: $h, login: {auth: {type: "kerberos", realm: "CORP.EXAMPLE", kdc: "tcp://kdc.corp.example",
   kdc_cert_sha256: null, spn_host: null}, credentials: {type: "vault", user: "svc", password_ref: "r-pw"},
-  logon: "restricted-admin"}, clipboard: {mode: "both", max_bytes: 1048576, formats: "text-html-image", max_image_bytes: 8388608}, audio: "on", class: "full", session_hosts: [], roles: ["ops"], tags: []}')" \
+  logon: "restricted-admin"}, clipboard: {mode: "both", max_bytes: 1048576, formats: "text-html-image", max_image_bytes: 8388608}, audio: "on", class: "full", session_hosts: [], files: "download", files_via: "c-ssh", roles: ["ops"], tags: []}')" \
   --kind rdp --host win1.corp.example --port 3389 --user svc --password-ref r-pw --cert-sha256 "$HEX_COLONS" \
-  --realm corp.example --kdc tcp://kdc.corp.example --role ops
+  --realm corp.example --kdc tcp://kdc.corp.example --files download --files-via c-ssh --role ops
 added c-rdp-prompt "$(jq -cn --arg h "$HEX" '{name: "c-rdp-prompt", kind: "rdp", address: {type: "tcp", host: "192.0.2.22",
   port: 3390}, cert_sha256: $h, login: {auth: {type: "ntlm"}, credentials: {type: "prompt"}, logon: "delegate"},
-  clipboard: {mode: "both", max_bytes: 1048576, formats: "text-html-image", max_image_bytes: 8388608}, audio: "off", class: "lean", session_hosts: [], roles: [], tags: []}')" \
+  clipboard: {mode: "both", max_bytes: 1048576, formats: "text-html-image", max_image_bytes: 8388608}, audio: "off", class: "lean", session_hosts: [], files: "both", files_via: null, roles: [], tags: []}')" \
   --kind rdp --host 192.0.2.22 --port 3390 --cert-sha256 "$HEX" --auth ntlm --credentials prompt --class lean --audio off
 echo "ok: a target of each kind added by the CLI reads back through the API as its document"
 
@@ -73,7 +73,7 @@ put a-ssh "$(jq -cn --arg c "$CA_KEY host-ca" '{name: "a-ssh", kind: "ssh", addr
   osc52: "deny", osc8_schemes: ["https"], files: "off", roles: ["staff"], tags: []}')"
 put a-rdp "$(jq -cn --arg h "$HEX" '{name: "a-rdp", kind: "rdp", address: {type: "tcp", host: "192.0.2.32", port: 3389},
   cert_sha256: $h, login: {auth: {type: "ntlm"}, credentials: {type: "vault", user: "CORP\\svc", password_ref: "a-rdp-pw"},
-  logon: "delegate"}, clipboard: {mode: "off", max_bytes: 1, formats: "text-html-image", max_image_bytes: 8388608}, audio: "off", class: "lean", session_hosts: [], roles: [], tags: []}')"
+  logon: "delegate"}, clipboard: {mode: "off", max_bytes: 1, formats: "text-html-image", max_image_bytes: 8388608}, audio: "off", class: "lean", session_hosts: [], files: "upload", files_via: "a-ssh", roles: [], tags: []}')"
 tcli list target list --json
 want_rc list 0
 jq -e --arg c "$CA_KEY" --arg h "$HEX" '[.targets[] | {key: .name, value: .}] | from_entries as $t

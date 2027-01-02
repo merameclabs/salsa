@@ -331,13 +331,15 @@ impl Store {
 
     /// The link `link` of the client target `target` is made on this connection's node, at
     /// `now`: its row (in place of any other node's) and its `linked` event's number, which ends an
-    /// older link wherever it is, with what its client `said` of its build,
-    /// in the same transaction. `None`: the target is no client's now.
+    /// older link wherever it is, with what its client `said` of its build, and of its `files`
+    /// (`on`, `off`, or empty for an older client, which says nothing), in the same transaction.
+    /// `None`: the target is no client's now.
     pub fn client_linked(
         &mut self,
         target: &str,
         link: &str,
         said: Option<&crate::client_updates::ClientSaid>,
+        files: &str,
         now: i64,
     ) -> Result<Option<i64>> {
         let node = self.node.clone().unwrap_or_default();
@@ -353,6 +355,11 @@ impl Store {
              ON CONFLICT (target) DO UPDATE SET node = excluded.node, link = excluded.link, \
                seq = excluded.seq, since = excluded.since",
             params![target, node, link, seq, now],
+        )?;
+        tx.execute(
+            "INSERT INTO client_link_files (target, link, files) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (target) DO UPDATE SET link = excluded.link, files = excluded.files",
+            params![target, link, files],
         )?;
         if let Some(said) = said {
             crate::client_updates::record(&tx, target, said, now)?;
@@ -382,6 +389,23 @@ impl Store {
                  WHERE l.target = ?1",
             )?
             .query_row(params![target, since], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// What `target`'s client said of its files as it linked ([`Store::client_linked`]), if a node
+    /// that is up holds its link. Empty: nothing, as an older client, or one linked by a node too
+    /// old to ask.
+    pub fn client_files(&self, target: &str) -> Result<Option<String>> {
+        let since = self.store_clock_ms()? - crate::nodes::GONE_AFTER.as_millis() as i64;
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT COALESCE(f.files, '') FROM client_links l \
+                 LEFT JOIN client_link_files f ON f.target = l.target AND f.link = l.link \
+                 JOIN nodes n ON n.name = l.node AND n.stopped_at = 0 AND n.seen_at >= ?2 \
+                 WHERE l.target = ?1",
+            )?
+            .query_row(params![target, since], |r| r.get(0))
             .optional()?)
     }
 
@@ -665,13 +689,19 @@ mod tests {
         };
 
         // A link on n1, then one on n2 takes the row; n1's end then leaves n2's row.
-        let first = n1.client_linked("box", "l-1", None, 100).unwrap().unwrap();
+        let first = n1
+            .client_linked("box", "l-1", None, "", 100)
+            .unwrap()
+            .unwrap();
         assert!(first > start);
         assert_eq!(
             n2.client_link_node("box").unwrap().map(|(n, _)| n),
             Some("n1".into())
         );
-        let second = n2.client_linked("box", "l-2", None, 101).unwrap().unwrap();
+        let second = n2
+            .client_linked("box", "l-2", None, "on", 101)
+            .unwrap()
+            .unwrap();
         assert!(second > first);
         assert!(!n1.client_unlinked("box", "l-1").unwrap());
         assert_eq!(
@@ -687,12 +717,16 @@ mod tests {
         );
         // No node row: the link's node isn't up, so the target's state names none.
         assert_eq!(n1.client_state("box", 101).unwrap().unwrap().linked, None);
+        // Nor says anything of its files, until that node is up.
+        assert_eq!(n1.client_files("box").unwrap(), None);
         assert!(n2.client_unlinked("box", "l-2").unwrap());
         assert_eq!(n1.client_link_node("box").unwrap(), None);
 
         // A new code alone is no event and leaves the link: only an enrolment with it ends the
         // link (the operator's guide says so, and an operator may make one to shut a computer out).
-        n1.client_linked("box", "l-c", None, 109).unwrap().unwrap();
+        n1.client_linked("box", "l-c", None, "", 109)
+            .unwrap()
+            .unwrap();
         let before_code = cli.client_events_last().unwrap();
         let code = n1.client_code("box", "u-admin", 110).unwrap().unwrap();
         assert_eq!(cli.client_events_last().unwrap(), before_code);
@@ -710,7 +744,9 @@ mod tests {
             kinds(&cli, after),
             [(ClientEventKind::Enrolled, "n2".into(), String::new())]
         );
-        n1.client_linked("box", "l-3", None, 112).unwrap().unwrap();
+        n1.client_linked("box", "l-3", None, "", 112)
+            .unwrap()
+            .unwrap();
         let mut addressed = vnc_client("box");
         addressed.client = false;
         addressed.host = Some("10.0.0.3".into());
@@ -723,7 +759,7 @@ mod tests {
         );
         // Its row went with its enrolment, and a link to it now is refused.
         assert_eq!(n1.client_link_node("box").unwrap(), None);
-        assert_eq!(n1.client_linked("box", "l-4", None, 113).unwrap(), None);
+        assert_eq!(n1.client_linked("box", "l-4", None, "", 113).unwrap(), None);
         // Editing a target that is no client's writes nothing.
         let last = cli.client_events_last().unwrap();
         add(&mut cli, {
@@ -744,7 +780,13 @@ mod tests {
         // Old events are pruned as new ones are written, the newest always kept.
         add(&mut cli, vnc_client("old"));
         let newest = n1
-            .client_linked("old", "l-5", None, crate::store::now() + EVENTS_KEPT_S + 1)
+            .client_linked(
+                "old",
+                "l-5",
+                None,
+                "",
+                crate::store::now() + EVENTS_KEPT_S + 1,
+            )
             .unwrap()
             .unwrap();
         let kept = cli.client_events_after(0).unwrap();

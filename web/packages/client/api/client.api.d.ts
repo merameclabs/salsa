@@ -15,7 +15,8 @@ export { type DesktopDetails, type DesktopEgress, type DesktopEventMap, type Des
 export type { KeyboardLayoutId } from './swp/index.ts';
 export { type CheckpointPicture, type NoCheckpoint, type Rgba, type PlayerEventMap, type PlayerOptions, type PlayerSpeed, type PlayerState, type PlayerStateDetail, type PlayerTimeDetail, type PlayerTimelineDetail, RecordingPlayer, type RecordingKind, type RecordingRequest, type RecordingSource, type TimelineEntry, } from './player/recording-player.ts';
 export { type PlaybackGrant, type PlaybackGrantSource, playbackSource } from './player/playback-source.ts';
-export { type FileDownloadRequest, type FileGrant, type FileGrantSource, type FileSource, type FileUploadRequest, type FileUploaded, fileGrantSource, } from './files.ts';
+export { type FileDownloadRequest, type FileGrant, type FileGrantSource, type FileSource, type FileUploadRequest, type FileUploaded, fileGrantAccess, fileGrantSource, } from './files.ts';
+export { bestWay, type DownloadOptions, droppedFiles, ended, type FileMove, FileMoves, type FileMovesEventMap, type FileMoveState, type FilesAccess, type FilesCopied, type FilesNotice, type FilesOffer, type FileWay, type FileWayOffer, type FolderEntry, type FolderListing, type IfExists, type Picked, pickedFiles, type PickedFile, type SessionLink, type UploadOptions, } from './file-transfers.ts';
 export { shown } from './shown.ts';
 
 // src/net/tickets.d.ts
@@ -304,7 +305,7 @@ import type { NetAudioStats } from '../audio/protocol.ts';
 import type { ClipboardFormats } from '../clipboard.ts';
 import type { DialAhead, TicketRequest } from './tickets.ts';
 import type { TransportMode, TransportName } from './transport.ts';
-import type { Appearance, CursorShape, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec } from '../swp/index.ts';
+import type { Appearance, CursorShape, Egress, KeyboardLayoutId, Key, LeaseRequest, LeaseState, Modes, Mouse, VisibilityState, Notice, Pointer, Role, Marks, Act, VideoCodec, FilesMessage } from '../swp/index.ts';
 /** `idle` until the first launch: the page connects only to attach. */
 export type ConnStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'error';
 /** Where a connection went (`NetState.path`). */
@@ -656,6 +657,11 @@ export type FromWorker = {
 } | {
     type: 'notice';
     notice: NoticeState;
+}
+/** What the session's files have to say (control types 21 to 26). */
+ | {
+    type: 'files';
+    message: FilesMessage;
 } | {
     type: 'clipboard';
     text: string;
@@ -1243,6 +1249,7 @@ export * from './cursor.ts';
 export * from './display.ts';
 export * from './errors.ts';
 export * from './feedback.ts';
+export * from './files.ts';
 export * from './frame.ts';
 export * from './input.ts';
 export * from './message.ts';
@@ -1394,8 +1401,15 @@ export declare function isPng(data: Uint8Array): boolean;
 export declare function decodeClipboard(payload: Uint8Array): ClipboardMessage;
 
 // src/swp/control.d.ts
+import { type FilesMessage } from './files.ts';
 import { type VideoCodec } from './video.ts';
 export declare const MsgType: {
+    readonly FilesCopied: 21;
+    readonly FilesGone: 22;
+    readonly FilesWanted: 23;
+    readonly TransferChanged: 24;
+    readonly FilesChanged: 25;
+    readonly FileNotice: 26;
     readonly Hello: 1;
     readonly Welcome: 2;
     readonly Ping: 3;
@@ -1701,11 +1715,74 @@ export interface Marks {
     labels: string[];
     texts: string[];
 }
-export type ControlMessage = Hello | Welcome | Ping | Pong | ErrorMessage | Open | Opened | Close | Closed | Join | Joined | Resume | Resumed | Challenge | Proof | AuthPrompt | AuthAnswer | Lease | Watchers | Marks;
+export type ControlMessage = Hello | Welcome | Ping | Pong | ErrorMessage | Open | Opened | Close | Closed | Join | Joined | Resume | Resumed | Challenge | Proof | AuthPrompt | AuthAnswer | Lease | Watchers | Marks | FilesMessage;
 export declare function encodeControl(m: ControlMessage): Uint8Array;
 /** `Open.scale` and `Resize.scale`: a *uint*, `MIN_DESKTOP_SCALE`–`MAX_DESKTOP_SCALE`. */
 export declare const desktopScale: (raw: Uint8Array) => number;
 export declare function decodeControl(payload: Uint8Array): ControlMessage;
+
+// src/swp/files.d.ts
+import { type MessageWriter, collect } from './message.ts';
+export declare const FilesMsgType: {
+    readonly FilesCopied: 21;
+    readonly FilesGone: 22;
+    readonly FilesWanted: 23;
+    readonly TransferChanged: 24;
+    readonly FilesChanged: 25;
+    readonly FileNotice: 26;
+};
+/** Files copied on the target, or written to the session's drive, to download. */
+export interface FilesCopied {
+    type: 'FilesCopied';
+    offer: string;
+    /** `clipboard` or `drive`. */
+    way: string;
+    /** How many there are. */
+    count: number;
+    /** The first ones' names, 1–3. */
+    names: string[];
+    /** Their sizes in all, when the host says them. */
+    bytes?: number;
+}
+/** `offer` can no longer be downloaded. */
+export interface FilesGone {
+    type: 'FilesGone';
+    offer: string;
+}
+/** The remote reads this file of an upload: send its bytes from `offset` up to `until`, and drop
+ * what was being sent of it from elsewhere. */
+export interface FilesWanted {
+    type: 'FilesWanted';
+    transfer: string;
+    file: number;
+    offset: number;
+    until: number;
+}
+/** Where a transfer stands. */
+export interface TransferChanged {
+    type: 'TransferChanged';
+    transfer: string;
+    state: string;
+    bytes: number;
+    size?: number;
+    /** Why it failed. */
+    code?: string;
+}
+/** What `GET files` answers changed: ask again. */
+export interface FilesChanged {
+    type: 'FilesChanged';
+}
+/** What the target's side of a way refused or put off, in words. */
+export interface FileNotice {
+    type: 'FileNotice';
+    /** The file it is about, if it is about one. */
+    name?: string;
+    text: string;
+}
+export type FilesMessage = FilesCopied | FilesGone | FilesWanted | TransferChanged | FilesChanged | FileNotice;
+export declare function writeFilesMessage(w: MessageWriter, m: FilesMessage): void;
+/** The message of `type`, or null when it isn't one of these. */
+export declare function readFilesMessage(type: number, fields: Parameters<typeof collect>[0]): FilesMessage | null;
 
 // src/swp/video.d.ts
 export declare const VideoMsgType: {
@@ -2289,6 +2366,7 @@ export declare function decodeVarint(buf: Uint8Array, offset?: number): [value: 
 
 // src/session.d.ts
 import { type AssetUrls } from './assets.ts';
+import type { FileMoves, FilesNotice } from './file-transfers.ts';
 import { type PromptState, type Proxmox, type Redirect, type SessionState } from './net/protocol.ts';
 import type { TicketSource } from './net/tickets.ts';
 import { type WatchersDetail } from './watchers.ts';
@@ -2409,6 +2487,8 @@ export interface SessionEventMap<Size> {
     prompt: CustomEvent<PromptDetail>;
     /** A policy or session notice: the worker's `Notice`s, and the session's own. */
     notice: CustomEvent<NoticeDetail>;
+    /** What the session's files have to say, to the page in control: for its `FileMoves`. */
+    files: CustomEvent<FilesNotice>;
     /** Who is attached, at each `Watchers`. */
     watchers: CustomEvent<WatchersDetail>;
     /** A watched agent session's lease, at its first `Lease` and at each change. */
@@ -2494,6 +2574,9 @@ export declare abstract class SalsaSession<Size> extends EventTarget {
     answer(round: number, answers: readonly string[]): void;
     /** Closes the session, ends its workers and removes its DOM. */
     dispose(): void;
+    /** Moves the session's files with `moves`, a `FileMoves` of this session: it hears what the
+     * server says of them here, and after a break asks how each transfer is. */
+    useFiles(moves: FileMoves): void;
 }
 /** A prompt round as the `prompt` event carries it. */
 export declare function promptDetail(p: PromptState): PromptDetail;
@@ -2524,6 +2607,290 @@ export declare const ASSET_NAMES: {
 export declare function assetUrls(base?: string | URL): AssetUrls;
 /** `url`'s module, compiled once (CSP: `'wasm-unsafe-eval'`, and `connect-src` for the fetch). */
 export declare function compiledWasm(url: string): Promise<WebAssembly.Module>;
+
+// src/file-transfers.d.ts
+/** How files move to and from a target: its folders, the remote clipboard, the Salsa drive of an
+ * RDP session, or a one-time link opened on the remote computer. */
+export type FileWay = 'folder' | 'clipboard' | 'drive' | 'link';
+/** One way a session's files can move, as `GET files` says it. */
+export interface FileWayOffer {
+    readonly way: FileWay;
+    readonly upload: boolean;
+    readonly download: boolean;
+    /** Whether it can be used now. */
+    readonly ready: boolean;
+    /** Why it can't: a code, else null. */
+    readonly why_not?: string | null;
+}
+/** Files the remote computer has for the person: copied there, or saved on the Salsa drive. */
+export interface FilesCopied {
+    readonly offer: string;
+    readonly way: FileWay;
+    readonly count: number;
+    /** The first few names. */
+    readonly names: readonly string[];
+    /** Their size in all, when the remote computer said it. */
+    readonly bytes: number | null;
+}
+/** What a session can do with files. */
+export interface FilesOffer {
+    readonly ways: readonly FileWayOffer[];
+    readonly copied: readonly FilesCopied[];
+    /** The largest file the server takes, or null: any. */
+    readonly max_bytes: number | null;
+    /** The session's address that is good now (the link way), and who opened it; null: none. */
+    readonly link: {
+        readonly expires_at: string;
+        readonly opened: {
+            readonly at: string;
+            readonly address: string;
+            readonly by: 'browser' | 'command';
+        } | null;
+    } | null;
+}
+/** An address for the remote computer to open, which takes the session's files and gives its own. */
+export interface SessionLink {
+    readonly url: string;
+    /** When it closes if nobody has opened it. */
+    readonly expires_at: string;
+    /** `self_signed`: the remote's browser warns of it, and shows `certificate_sha256`. */
+    readonly certificate: 'trusted' | 'self_signed';
+    readonly certificate_sha256: string | null;
+}
+export interface FolderEntry {
+    readonly name: string;
+    readonly kind: 'file' | 'folder' | 'other';
+    readonly size: number | null;
+    /** RFC 3339, when the target says it. */
+    readonly modified_at: string | null;
+    /** False for a name that isn't text: it only comes down inside its folder. */
+    readonly usable: boolean;
+}
+/** A folder of the target, whole: folders first, then by name. */
+export interface FolderListing {
+    /** Its absolute path, `/` between its parts. */
+    readonly path: string;
+    /** The folder it is in, or null at the top. */
+    readonly parent: string | null;
+    readonly entries: readonly FolderEntry[];
+    /** It has more than were read (`MOST_ENTRIES`). */
+    readonly more: boolean;
+}
+/** A file to send, with the name it goes by: its path in the folder dropped or chosen with it. */
+export interface PickedFile {
+    readonly file: Blob;
+    /** `/` between its parts: `photos/2026/a.jpg`. */
+    readonly name: string;
+}
+/** What a person chose or dropped: its files, and the folders that hold none. */
+export interface Picked {
+    readonly files: readonly PickedFile[];
+    readonly folders: readonly string[];
+}
+/**
+ * Where a transfer is:
+ * - `queued`: behind the others of this page;
+ * - `waiting`: for the remote computer to read it (an offer), or for the browser to begin a download;
+ * - `going`, `retrying` (the connection broke: it goes on by itself), `paused`;
+ * - `stranded`: an upload of a page since reloaded, which needs its files chosen again (`give`);
+ * - ended: `done`, `failed`, `cancelled`.
+ */
+export type FileMoveState = 'queued' | 'waiting' | 'going' | 'retrying' | 'paused' | 'stranded' | 'done' | 'failed' | 'cancelled';
+/** A transfer, as the page shows it. */
+export interface FileMove {
+    /** The page's own number for it, from 1. */
+    readonly id: number;
+    readonly direction: 'upload' | 'download';
+    readonly way: FileWay;
+    /** The file's name, or the folder's; the first file's of several. */
+    readonly name: string;
+    /** How many files it has. */
+    readonly count: number;
+    /** The remote computer's offer a download is of; else null. */
+    readonly offer: string | null;
+    /** An upload's folder on the target, or where its one file is once done; else null. */
+    readonly path: string | null;
+    readonly state: FileMoveState;
+    /** The bytes moved, and in all (null: not known). */
+    readonly done: number;
+    readonly total: number | null;
+    /** Bytes a second of late, or null before it is known. */
+    readonly rate: number | null;
+    /** Seconds left at that rate, or null. */
+    readonly left: number | null;
+    /** Why it failed (`code`), with the server's words; else null. */
+    readonly error: {
+        readonly code: string;
+        readonly message: string;
+    } | null;
+    /** The files of it that failed while the rest went on. */
+    readonly failed: readonly {
+        readonly name: string;
+        readonly code: string;
+        readonly message: string;
+    }[];
+}
+/** What to do about a file that is there already. */
+export type IfExists = 'replace' | 'keep_both' | 'fail';
+export interface UploadOptions {
+    /** `folder` by default. */
+    readonly way?: FileWay;
+    /** The folder way's folder on the target; empty or absent is the account's home. */
+    readonly path?: string;
+    /** `fail` by default. */
+    readonly ifExists?: IfExists;
+}
+export interface DownloadOptions {
+    readonly way?: FileWay;
+    /** The folder way's files and folders; several come as one ZIP. */
+    readonly paths?: readonly string[];
+    /** The clipboard way's: `FilesCopied.offer`. */
+    readonly offer?: string;
+    /** What the row calls it until the server has named it. */
+    readonly name?: string;
+}
+/** Where a session's files are in Salsa's API, and what a request there carries. `fresh` asks for
+ * a new grant: the last was refused. */
+export type FilesAccess = (session: string, signal: AbortSignal, fresh: boolean) => Promise<{
+    readonly url: string;
+    readonly authorization: string | null;
+}>;
+/** What the server tells a session's page of its files, over the session. */
+export type FilesNotice = ({
+    readonly type: 'copied';
+} & FilesCopied) | {
+    readonly type: 'gone';
+    readonly offer: string;
+} | {
+    readonly type: 'wanted';
+    readonly transfer: string;
+    readonly file: number;
+    readonly offset: number;
+    readonly until: number;
+} | {
+    readonly type: 'changed';
+    readonly transfer: string;
+    readonly state: string;
+    readonly bytes: number;
+    readonly size: number | null;
+}
+/** What the session can do with files has changed. */
+ | {
+    readonly type: 'ways';
+}
+/** The remote computer was refused something, or it waits: of the file `name`, if about one. */
+ | {
+    readonly type: 'notice';
+    readonly name: string | null;
+    readonly text: string;
+};
+/** The speed of late, from how far something had got at each moment. */
+export declare class Rate {
+    #private;
+    /** `done` bytes in all had moved at `at` (ms). */
+    saw(at: number, done: number): void;
+    /** Bytes a second, or null before half a second of it. */
+    get value(): number | null;
+    forget(): void;
+}
+/** How large the next part is, and whether it may go now. */
+export declare class Pace {
+    #private;
+    /** The next part's size, of a transfer whose parts are at most `most`. */
+    size(most: number): number;
+    /** Whether another part may go beside what is on its way. */
+    room(): boolean;
+    sent(bytes: number): void;
+    /** A part of `bytes` ended; whether the server took it. */
+    ended(bytes: number, taken: boolean): void;
+}
+/** Whether a transfer in `state` has ended. */
+export declare function ended(state: FileMoveState): boolean;
+/** The way a person's files go best, of those `offer` has now: pasted where they want them on a
+ * desktop that takes that, else into a folder, else through the Salsa drive or a link. */
+export declare function bestWay(offer: FilesOffer, direction: 'upload' | 'download'): FileWay | null;
+/** `FileMoves` events. */
+export interface FileMovesEventMap {
+    /** The list changed. */
+    change: Event;
+    /** What the remote computer has for the person changed. */
+    copied: Event;
+    /** What the session can do with files was read: `offered`. */
+    ways: Event;
+    /** The remote computer was refused something, or it waits: of the file `name`, if about one. */
+    notice: CustomEvent<{
+        readonly name: string | null;
+        readonly text: string;
+    }>;
+}
+/** The files of one session: what it can do, the target's folders, and the page's transfers. */
+export declare class FileMoves extends EventTarget {
+    #private;
+    /** The session whose files these are. */
+    readonly session: string;
+    constructor(session: string, access: FilesAccess);
+    addEventListener: <K extends keyof FileMovesEventMap>(type: K, listener: (event: FileMovesEventMap[K]) => void, options?: AddEventListenerOptions | boolean) => void;
+    removeEventListener: <K extends keyof FileMovesEventMap>(type: K, listener: (event: FileMovesEventMap[K]) => void, options?: EventListenerOptions | boolean) => void;
+    /** The page's transfers in this session, oldest first. */
+    get list(): readonly FileMove[];
+    /** What the remote computer has for the person, newest last. */
+    get copied(): readonly FilesCopied[];
+    /** What the session can do with files, as `offer()` last said; null before. */
+    get offered(): FilesOffer | null;
+    /** Whether leaving the page would lose something: an upload that hasn't ended. */
+    get unfinished(): boolean;
+    /** Which ways the session's files can move now. */
+    offer(signal?: AbortSignal): Promise<FilesOffer>;
+    /** The folder `path` of the target, or the account's home. */
+    folder(path?: string, signal?: AbortSignal): Promise<FolderListing>;
+    /** Makes the folder `path`, and those it is in. */
+    makeFolder(path: string): Promise<string>;
+    /** Sends what a person chose or dropped. */
+    upload(picked: Picked, options?: UploadOptions): FileMove;
+    /** Sends what was dropped, the best way the target has (`bestWay`), beside what is there already:
+     * null when nothing was, or the target takes none. To be called in the `drop` event itself. */
+    drop(data: DataTransfer): Promise<FileMove | null>;
+    /** Asks for files of the target, and has the browser save them. */
+    download(options: DownloadOptions): FileMove;
+    /** Stops sending an upload until `resume`. */
+    pause(id: number): void;
+    /** Goes on with a paused upload, or tries again what failed: the whole transfer, or the files of
+     * it that did. `ifExists` is what the person chose for those that were there already. */
+    resume(id: number, ifExists?: IfExists): void;
+    /** Ends a transfer: what has been sent of a file that isn't whole is removed there. */
+    cancel(id: number): void;
+    /** Takes an ended transfer off the list. */
+    dismiss(id: number): void;
+    /**
+     * The uploads an earlier page left half sent in this session: each is on the list as `stranded`,
+     * until `give` has its files again. How many there are.
+     */
+    recover(): Promise<number>;
+    /** Goes on with a `stranded` upload, with its files chosen again: whether they are the same
+     * (every file it still needs, by its name and size). */
+    give(id: number, picked: Picked): boolean;
+    /** What the server said over the session. */
+    notice(n: FilesNotice): void;
+    /** Says the person doesn't want what the remote computer has for them: a program there that waits
+     * for it to be taken goes on. */
+    decline(offer: string): Promise<void>;
+    /** Makes the session's address, to open on the remote computer (the link way): the one before it
+     * is closed. It is told once; `offer()` says whether it was opened. */
+    openLink(): Promise<SessionLink>;
+    /** Closes the session's address. */
+    closeLink(): Promise<void>;
+    /** The address this page made, while it is good; null before, and once it is closed. */
+    get link(): SessionLink | null;
+    /** The session is back after a break: what it said meanwhile is asked. */
+    refresh(): void;
+    /** Ends the engine: nothing is sent or told any more. What the browser is saving goes on. */
+    close(): void;
+}
+/** The files of a file picker's list, or a folder picker's with their paths in it. */
+export declare function pickedFiles(list: Iterable<File>): Picked;
+/** The files and folders of a drop, its folders read to their ends. To be called in the `drop`
+ * event itself: what was dropped is gone after it. */
+export declare function droppedFiles(data: DataTransfer): Promise<Picked>;
 
 // src/watchers.d.ts
 import type { WatchersState } from './net/protocol.ts';
@@ -2831,6 +3198,7 @@ export interface TerminalTheme {
 
 // src/desktop-session.d.ts
 import { type ClipboardFormats } from './clipboard.ts';
+import { type FileMoves } from './file-transfers.ts';
 import type { FromDisplay } from './display/protocol.ts';
 import { type LayoutSetting } from './keyboard.ts';
 import { type DesktopSize, SalsaSession, type SessionEventMap, type SessionOptions } from './session.ts';
@@ -2918,6 +3286,11 @@ export declare class DesktopSession extends SalsaSession<DesktopSize> {
     /** Presses the chord's modifiers and key, then releases them in reverse, in the session's key
      * mode, while the session is open and this is its controller. */
     sendKeys(chord: string): void;
+    /** Moves the session's files with `moves` (`SalsaSession.useFiles`). Where the desktop's clipboard
+     * takes files, a paste of files copied on this computer puts them there first; and while files
+     * of the page's are there, a paste leaves them there until this computer's clipboard has
+     * something new. */
+    useFiles(moves: FileMoves): void;
     /** Sends `text` as the desktop's clipboard, then its paste keys (Shift+Insert). */
     paste(text: string): void;
     /** Sends a clipboard's formats as the desktop's clipboard, then its paste keys (Shift+Insert):
@@ -3603,6 +3976,7 @@ export type PlaybackGrantSource = (request: {
 export declare function playbackSource(grants: PlaybackGrantSource): RecordingSource;
 
 // src/files.d.ts
+import type { FilesAccess } from './file-transfers.ts';
 /** An upload: `file` to `path` on the target of the terminal session `session`. */
 export interface FileUploadRequest {
     readonly session: string;
@@ -3648,6 +4022,9 @@ export interface FileGrant {
 export type FileGrantSource = (request: {
     readonly session: string;
 }, signal: AbortSignal) => Promise<FileGrant>;
+/** An embedder's page's access to its sessions' files (`FileMoves`), with a file grant from
+ * `grants`, asked for again near its end. */
+export declare function fileGrantAccess(grants: FileGrantSource): FilesAccess;
 /**
  * A `FileSource` that moves each file with Salsa itself, with a file grant from `grants`:
  * `<salsa-terminal>`'s `files`. It asks for a grant once per session and keeps it while it lives,

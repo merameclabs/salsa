@@ -42,6 +42,7 @@ use super::input::Input;
 pub const SHIFT: [u16; 2] = [0x2A, 0x36];
 pub const CONTROL: [u16; 2] = [0x1D, 0xE01D];
 pub const ALT: [u16; 2] = [0x38, 0xE038];
+const INSERT: u16 = 0xE052;
 pub const META: [u16; 2] = [0xE05B, 0xE05C];
 
 /// The dev stats' `keys`: presses sent as scancodes, from either message; Unicode
@@ -82,7 +83,7 @@ pub fn named(keysym: u32) -> Option<u16> {
         0xFF55 => 0xE049, // Prior
         0xFF56 => 0xE051, // Next
         0xFF57 => 0xE04F, // End
-        0xFF63 => 0xE052, // Insert
+        0xFF63 => INSERT,
         0xFFFF => 0xE053, // Delete
         0xFF67 => 0xE05D, // Menu
         0xFF61 => 0xE037, // Print
@@ -157,6 +158,10 @@ pub struct Controls {
     waiting: VecDeque<Waiting>,
     /// Keys wait until this: the answer, or the deadline.
     hold_until: Option<Instant>,
+    /// A paste's keystroke that comes before this is dropped: what it pastes isn't there.
+    no_paste: Option<Instant>,
+    /// The key of the one that was, until its release.
+    unpasted: Option<Key>,
     /// The server takes Unicode keyboard events: its input capabilities' `INPUT_FLAG_UNICODE`.
     unicode: bool,
     /// The layout the session connected with. Only with US does a character go by the US table.
@@ -174,6 +179,8 @@ impl Controls {
             down: Vec::new(),
             waiting: VecDeque::new(),
             hold_until: None,
+            no_paste: None,
+            unpasted: None,
             unicode,
             layout: KeyboardLayout::Us,
             agent: false,
@@ -234,6 +241,46 @@ impl Controls {
         self.hold_until.get_or_insert(until);
     }
 
+    /// What the controller pasted isn't on the server's clipboard, and won't be for now: the
+    /// keystroke that comes with it, by `until`, is dropped. It would paste what is there.
+    pub fn drop_paste(&mut self, until: Instant) {
+        self.no_paste = Some(until);
+    }
+
+    /// Whether `key` is that keystroke, or its repeat or release: the first key with Ctrl, in any
+    /// layout, or Shift+Insert.
+    fn unpasted(&mut self, key: Key) -> bool {
+        let (pressed, down) = match key {
+            Key::KeySym { keysym, down } => (Key::KeySym { keysym, down: true }, down),
+            Key::Scancode { code, down } => (Key::Scancode { code, down: true }, down),
+            Key::Sync { .. } => return false,
+        };
+        if self.unpasted == Some(pressed) {
+            self.unpasted.take_if(|_| !down);
+            return true;
+        }
+        let Some(until) = self.no_paste.filter(|_| down) else {
+            return false;
+        };
+        let code = match key {
+            Key::KeySym { keysym, .. } => named(keysym),
+            Key::Scancode { code, .. } => Some(code),
+            Key::Sync { .. } => None,
+        };
+        let held = |codes: [u16; 2]| codes.iter().any(|c| self.input.holds(*c));
+        let modifier = code.is_some_and(|c| [CONTROL, SHIFT, ALT].iter().any(|m| m.contains(&c)));
+        let pastes = held(CONTROL) && !modifier || held(SHIFT) && code == Some(INSERT);
+        if Instant::now() >= until {
+            self.no_paste = None;
+            return false;
+        }
+        if pastes {
+            self.no_paste = None;
+            self.unpasted = Some(pressed);
+        }
+        pastes
+    }
+
     /// When the hold ends by itself, if keys are held.
     pub fn hold_deadline(&self) -> Option<Instant> {
         self.hold_until
@@ -274,11 +321,16 @@ impl Controls {
     pub fn release(&mut self) -> Vec<FastPathInputEvent> {
         self.waiting.clear();
         self.hold_until = None;
+        self.no_paste = None;
+        self.unpasted = None;
         self.down.clear();
         self.input.release()
     }
 
     fn send(&mut self, key: Key) -> Vec<FastPathInputEvent> {
+        if self.unpasted(key) {
+            return Vec::new();
+        }
         match key {
             Key::Scancode { code, down } => {
                 if down {

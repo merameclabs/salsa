@@ -66,6 +66,10 @@ use salsa_rec::kind;
 
 use crate::recorder::{Recorder, lock};
 
+/// The largest message let through on RDPSND's static channel: a PDU there gives the length of its
+/// body in 16 bits.
+pub const MAX_MESSAGE: usize = 128 * 1024;
+
 /// Samples a channel in one 20 ms frame at 48 kHz.
 pub const FRAME: usize = 960;
 /// A partial frame goes out, filled with silence, when no wave has come for this long.

@@ -24,8 +24,9 @@ SWP integers are QUIC variable-length integers (RFC 9000 §16).
 - Decoders accept any valid form, including non-minimal ones (`40 25` decodes to 37).
 - Input that ends inside a varint is `truncated`.
 - The TypeScript port represents integers as JavaScript numbers. It decodes values up to
-  2⁵³−1 (`Number.MAX_SAFE_INTEGER`) and reports larger ones as `invalid_value`. No protocol
-  value comes close: channel ids, versions, nonces and timeouts are all small.
+  2⁵³−1 (`Number.MAX_SAFE_INTEGER`) and reports larger ones as `invalid_value`. Few
+  protocol values come close: channel ids, versions, nonces and timeouts are all small. The
+  files messages (21–26), whose sizes others choose, allow no number over 2⁵³−1 in either port.
 
 ## 2. Frames
 
@@ -281,6 +282,12 @@ reports every message as `unknown_message_type`.
 | 18 | `Lease` | server → client | 1 `state`: string, `agent`, `paused` or `person` · 2 `role`: string, `controller` or `viewer` (both required) · 3 `request`: string, optional, `captcha`, `2fa`, `login`, `approval` or `other` · 4 `reason`: string, optional, 1–500 bytes |
 | 19 | `Watchers` | server → client | 1 `count`: uint, ≥ 1 · 2 `numbers`: uints, 1–64 entries, each ≥ 1, strictly increasing, at most `count` of them · 3 `names`: strings, as many as `numbers`, each 1–256 bytes · 4 `roles`: strings, as many as `numbers`, each `controller` or `viewer` · 5 `you`: uint, one of `numbers` (all required) |
 | 20 | `Marks` | server → client | 1 `screen`: uints, exactly 2, width and height, each 1–8192 · 2 `ids`: uints, 0–16 entries, each ≥ 1, strictly increasing · 3 `kinds`: strings, as many as `ids`, each `point`, `box`, `circle` or `note` · 4 `rects`: uints, four per mark (x, y, width, height) · 5 `labels`: strings, as many as `ids`, each 0–256 bytes · 6 `texts`: strings, as many as `ids`, each 0–1,120 bytes (all required) |
+| 21 | `FilesCopied` | server → client | 1 `offer`: string, 1–64 bytes · 2 `way`: string, 1–64 bytes · 3 `count`: uint, ≥ 1 · 4 `names`: strings, 1–3, each 1–1,024 bytes (these required) · 5 `bytes`: uint, optional |
+| 22 | `FilesGone` | server → client | 1 `offer`: string, required, 1–64 bytes |
+| 23 | `FilesWanted` | server → client | 1 `transfer`: string, 1–64 bytes · 2 `file`: uint · 3 `offset`: uint · 4 `until`: uint (all required) |
+| 24 | `TransferChanged` | server → client | 1 `transfer`: string, 1–64 bytes · 2 `state`: string, 1–64 bytes · 3 `bytes`: uint (these required) · 4 `size`: uint, optional · 5 `code`: string, optional, 1–64 bytes |
+| 25 | `FilesChanged` | server → client | none |
+| 26 | `FileNotice` | server → client | 1 `name`: string, optional, 1–1,024 bytes · 2 `text`: string, required, 1–1,024 bytes |
 
 - An empty `versions`, an unknown `client_mode`, a `user_agent` over 256 bytes and a `ticket`
   over 4,096 bytes are `invalid_value`.
@@ -419,6 +426,26 @@ reports every message as `unknown_message_type`.
   and texts are the agent's words, shown as text, never markup. A person may dismiss a mark on
   their own view; it stays dismissed while its id is sent. In vectors, `screen`, `ids` and
   `rects` are arrays of numbers, and `kinds`, `labels` and `texts` arrays of strings.
+- **The files messages** (21–26) go only to the connection of the person in control of a session,
+  a terminal's or a desktop's, and carry no file's bytes: those go over HTTPS, by the API's
+  `/live-sessions/{id}/transfers`, whose ids and states they use.
+  - `FilesCopied` says files were copied on the target (`way` `clipboard`) or written to the
+    session's drive (`drive`), which the page may download as `offer`; the same `offer` again is
+    the same files, renamed. `FilesGone` says it no longer may.
+  - `FilesWanted` is the remote reading file `file` of an upload the page offered: the page sends
+    the bytes from `offset` up to `until`, and drops what it was sending from elsewhere. An
+    `offset` may go back: the remote reads where it likes, and more than once.
+  - `TransferChanged` comes at each change of a transfer's state, and at most twice a second while
+    it goes. One the page doesn't know is a transfer the target's side started.
+  - `FilesChanged` says that what the session can do with files changed (`GET files` answers
+    something else now).
+  - `FileNotice` is what the target's side of a way refused or put off, in words, of the file `name`
+    when it is about one: shown as text, never markup.
+  - Names, sizes and words in them come from the target. The server makes each fit before it sends
+    it: one line without control characters, cut between two characters; a size over 2⁵³−1 is left
+    out.
+
+  A client that doesn't know them ignores them, as every unknown control message.
 
 ## 6a. Terminal messages (channel 3)
 

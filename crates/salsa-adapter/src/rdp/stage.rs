@@ -37,13 +37,21 @@ use ironrdp_tokio::bytes::BytesMut;
 use salsa_ipc::FailCode;
 
 use super::autodetect::{Autodetect, Intercepted};
+use super::bulk::{Bulk, SLICE};
 use super::clip::{self, Admit, Guard};
+use super::drive::{self, DriveChannel};
+use super::sound::{self, Sound};
 use super::{connect, cursor, dvc, input};
 use crate::{Failure, fail};
 
 /// The most steps of its own a (re)activation takes after one PDU of the server's: the Confirm
 /// Active's four (Synchronize, Control Cooperate, Request Control, Font List), and room.
 const OWN_STEPS: usize = 8;
+
+/// The most put together of a message on a static channel whose messages are short: one of
+/// DRDYNVC's is at most 1,600 bytes (MS-RDPEDYC 2.2.3), and this leaves room for a host that
+/// fills a whole chunk, of up to 16,256.
+const MAX_SMALL: usize = 64 * 1024;
 
 /// One PDU of the server's through a reactivation's `sequence`, then every step of the client's
 /// own that waits for no PDU, as IronRDP's connector is driven at a connect (its
@@ -74,6 +82,8 @@ pub(super) fn reactivate(
 
 /// How long the graceful disconnect may take: the adapter exits within 2 s of `Shutdown`.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+/// The most bytes that wait for the host while it is still read ([`Stage::behind`]).
+const MAX_BACKLOG: usize = 16 * 1024 * 1024;
 
 pub type Stream = connect::Tls<tokio::net::TcpStream>;
 pub type Reader = ironrdp_tokio::TokioFramed<tokio::io::ReadHalf<Stream>>;
@@ -155,8 +165,20 @@ pub struct Stage {
     reactivating: Option<ConnectionActivationSequence>,
     /// The clipboard channel's guard, when the session has that channel.
     clip_guard: Option<Guard>,
+    /// The clipboard's channel, when the session has it.
+    clip_channel: Option<u16>,
+    /// The drive's channel and its guard, when the session has one.
+    drive_channel: Option<u16>,
+    drive_guard: Option<Guard>,
+    /// The sound's channel, and RDPDR's in a session with sound and no drive: a message too large
+    /// for either is dropped.
+    small_guards: Vec<Guard>,
+    /// What of the files' channels waits to be written ([`bulk`](super::bulk)).
+    bulk: Bulk,
     /// Data for a dynamic channel that isn't open is dropped ([`dvc`]).
     dvc_guard: Option<dvc::Guard>,
+    /// And a message there that is longer than any ends the session.
+    dvc_size: Option<Guard>,
     /// The server's input capabilities have `INPUT_FLAG_UNICODE`: it takes Unicode key events.
     unicode_input: bool,
     /// And `INPUT_FLAG_MOUSE_RELATIVE`: it takes relative mouse events (pointer lock).
@@ -185,9 +207,32 @@ impl Stage {
             suppress_output_support,
             ..
         } = result;
-        let clip_guard = static_channels
-            .get_channel_id_by_type::<ironrdp_cliprdr::CliprdrClient>()
-            .map(|channel| Guard::new(channel, clip_max));
+        let clip_channel =
+            static_channels.get_channel_id_by_type::<ironrdp_cliprdr::CliprdrClient>();
+        let clip_guard = clip_channel.map(|channel| Guard::new(channel, clip_max));
+        let drive_channel = static_channels.get_channel_id_by_type::<DriveChannel>();
+        let drive_guard = drive_channel.map(|channel| Guard::new(channel, drive::MAX_MESSAGE));
+        // With no sound to play, nothing on its channel is put together.
+        let small_guards = [
+            (
+                static_channels.get_channel_id_by_type::<Sound>(),
+                sound::MAX_MESSAGE,
+            ),
+            (
+                static_channels.get_channel_id_by_type::<drive::NoSound>(),
+                0,
+            ),
+            (
+                static_channels.get_channel_id_by_type::<ironrdp_rdpdr::Rdpdr>(),
+                MAX_SMALL,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(channel, max)| Some(Guard::new(channel?, max)))
+        .collect();
+        let dvc_size = static_channels
+            .get_channel_id_by_type::<DrdynvcClient>()
+            .map(|channel| Guard::new(channel, MAX_SMALL));
         let dvc_guard = static_channels
             .get_channel_id_by_type::<DrdynvcClient>()
             .map(dvc::Guard::new);
@@ -218,7 +263,13 @@ impl Stage {
             activation: activation_factory,
             reactivating: None,
             clip_guard,
+            clip_channel,
+            drive_channel,
+            drive_guard,
+            small_guards,
+            bulk: Bulk::default(),
             dvc_guard,
+            dvc_size,
             unicode_input: input_flags.contains(InputFlags::UNICODE),
             relative_input: input_flags.contains(InputFlags::MOUSE_RELATIVE),
             autodetect,
@@ -259,16 +310,93 @@ impl Stage {
         self.stage.get_svc_processor_mut()
     }
 
-    /// Clipboard-channel messages, as bytes for the server.
-    pub fn encode_clip(&self, messages: Vec<ironrdp_svc::SvcMessage>) -> Step<Vec<u8>> {
-        self.stage
+    /// Writes clipboard-channel messages to the server, or has them wait behind a file's bytes.
+    pub async fn send_clip(
+        &mut self,
+        messages: Vec<ironrdp_svc::SvcMessage>,
+        writer: &mut Writer,
+    ) -> Step {
+        let encoded = self
+            .stage
             .process_svc_processor_messages::<ironrdp_cliprdr::CliprdrClient>(messages.into())
             .map_err(|e| {
                 Ended::Failed(fail(
                     FailCode::Internal,
                     format!("encoding a clipboard message: {e}"),
                 ))
-            })
+            })?;
+        self.send_on(self.clip_channel, encoded, writer).await
+    }
+
+    /// Writes the drive's messages to the server, or has them wait behind a file's bytes.
+    pub async fn send_drive(
+        &mut self,
+        messages: Vec<ironrdp_svc::SvcMessage>,
+        writer: &mut Writer,
+    ) -> Step {
+        let encoded = self
+            .stage
+            .process_svc_processor_messages::<DriveChannel>(messages.into())
+            .map_err(|e| {
+                Ended::Failed(fail(
+                    FailCode::Internal,
+                    format!("encoding a drive message: {e}"),
+                ))
+            })?;
+        self.send_on(self.drive_channel, encoded, writer).await
+    }
+
+    /// Writes a static channel's encoded messages: at once, unless they are long, or some of its
+    /// own wait already ([`Self::write_bulk`]).
+    async fn send_on(
+        &mut self,
+        channel: Option<u16>,
+        encoded: Vec<u8>,
+        writer: &mut Writer,
+    ) -> Step {
+        match channel {
+            Some(channel) if encoded.len() > SLICE || self.bulk.holds(channel) => {
+                self.bulk.push(channel, encoded);
+                Ok(())
+            }
+            _ if encoded.is_empty() => Ok(()),
+            _ => write(writer, &encoded).await,
+        }
+    }
+
+    /// The bytes of files that wait to be written.
+    pub fn backlog(&self) -> usize {
+        self.bulk.len()
+    }
+
+    /// A host that asks and doesn't read: it is read no more until it has taken some of its answers.
+    pub fn behind(&self) -> bool {
+        self.bulk.len() > MAX_BACKLOG
+    }
+
+    /// Whether [`Self::write_bulk`] has something to write. Nothing goes while the server
+    /// reactivates.
+    pub fn bulk_waits(&self) -> bool {
+        !self.bulk.is_empty() && self.reactivating.is_none()
+    }
+
+    /// Writes the next slice of what waits.
+    pub async fn write_bulk(&mut self, writer: &mut Writer) -> Step {
+        match self.bulk.next() {
+            Some(slice) => write(writer, &slice).await,
+            None => Ok(()),
+        }
+    }
+
+    /// The files' static channel `frame` came on, if it is one: what it is answered with goes
+    /// behind what waits there.
+    fn file_channel(&self, action: Action, frame: &[u8]) -> Option<u16> {
+        if action != Action::X224 || (self.clip_channel, self.drive_channel) == (None, None) {
+            return None;
+        }
+        let ctx = ironrdp_pdu::mcs::decode_send_data_indication(frame).ok()?;
+        let channel = Some(ctx.channel_id);
+        channel.filter(|_| channel == self.clip_channel || channel == self.drive_channel)
     }
 
     /// Whether the server takes Suppress Output PDUs.
@@ -369,6 +497,50 @@ impl Stage {
                 }
             }
         }
+        if action == Action::X224
+            && self
+                .small_guards
+                .iter_mut()
+                .any(|guard| guard.admit(frame) != Admit::Pass)
+        {
+            return Ok(Framed::default());
+        }
+        // The drive's too: a write too large to put together goes to it in parts, and any other
+        // request as large is refused.
+        if action == Action::X224
+            && let Some(guard) = &mut self.drive_guard
+        {
+            let verdict = guard.admit(frame);
+            let chunk = || {
+                let ctx = ironrdp_pdu::mcs::decode_send_data_indication(frame).ok()?;
+                Some(ctx.user_data)
+            };
+            let drive = self.stage.get_svc_processor_mut::<DriveChannel>();
+            match verdict {
+                Admit::Pass => {}
+                Admit::Drop => {
+                    if let (Some(drive), Some(chunk)) = (drive, chunk()) {
+                        drive.go_on_large(chunk);
+                    }
+                    return Ok(Framed::default());
+                }
+                Admit::TooLarge { .. } => {
+                    if let (Some(drive), Some(chunk)) = (drive, chunk())
+                        && !drive.begin_large(chunk)
+                        && let Some(refusal) = chunk.get(8..).and_then(drive::refuse)
+                    {
+                        self.send_drive(vec![refusal], writer).await?;
+                    }
+                    return Ok(Framed::default());
+                }
+                Admit::Violation => {
+                    return Err(Ended::Failed(fail(
+                        FailCode::TargetProtocol,
+                        "the RDP server's drive message outgrew its declared length",
+                    )));
+                }
+            }
+        }
         // Data for a dynamic channel the client refused, or never had, is dropped: IronRDP would
         // end the session on it.
         if action == Action::X224
@@ -383,6 +555,15 @@ impl Stage {
             if !guard.admit(frame, open) {
                 return Ok(Framed::default());
             }
+        }
+        if action == Action::X224
+            && let Some(guard) = &mut self.dvc_size
+            && guard.admit(frame) != Admit::Pass
+        {
+            return Err(Ended::Failed(fail(
+                FailCode::TargetProtocol,
+                "the RDP server sent a dynamic channel message longer than any",
+            )));
         }
         // A legacy host's drawing updates come out of the fast path here: IronRDP would decode
         // them (D1). What else the PDU held goes on. The slow path's Bitmap Updates (xrdp hosts)
@@ -412,6 +593,7 @@ impl Stage {
         } else {
             frame
         };
+        let channel = self.file_channel(action, frame);
         let outputs = self
             .stage
             .process(&mut self.image, action, frame, at)
@@ -424,9 +606,7 @@ impl Stage {
         for output in outputs {
             match output {
                 ActiveStageOutput::ResponseFrame(bytes) => {
-                    if !bytes.is_empty() {
-                        write(writer, &bytes).await?;
-                    }
+                    self.send_on(channel, bytes, writer).await?;
                 }
                 ActiveStageOutput::PointerDefault => {
                     framed.pointer = Some(cursor::Pointer::Default);

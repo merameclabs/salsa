@@ -43,7 +43,11 @@ FIVE = {"me", "target_list", "target_get", "launch_create", "ticket_redeem"}
 # The operations a playback grant (the scheme `playback`) may call.
 PLAYBACK = {"recording_cast", "recording_records", "recording_checkpoint"}
 # The operations a file grant (the scheme `files`) may call.
-FILES = {"session_file_download", "session_file_upload"}
+FILES = {"session_file_download", "session_file_upload",
+         "session_files", "session_files_dismiss", "session_folder", "session_folder_create", "session_transfers", "session_transfer_create",
+         "session_transfer", "session_transfer_cancel", "session_transfer_part", "session_transfer_data"}
+# The operation a transfer's own key takes too (the scheme `transfer_key`): a download's address.
+TRANSFER_KEY = {"session_transfer_data"}
 # The operations a JSON sign-in's session in the iframe page at Guacamole's address (the scheme
 # `guacamole`) may call.
 GUACAMOLE = {"launch_create"}
@@ -57,6 +61,9 @@ BINARY = {("recording_cast", 200): "application/x-asciicast",
           ("approval_screen", 200): "image/png, image/jpeg",
           # A file of a person's own terminal session.
           ("session_file_download", 200): "application/octet-stream",
+          # A transfer's file, whole or the range a browser asked for, or several as an archive.
+          ("session_transfer_data", 200): "application/octet-stream, application/zip",
+          ("session_transfer_data", 206): "application/octet-stream",
           # A desktop recording's video, whole or the range a player asked for (HTTP's
           # Range, which the contract describes rather than lists: a header parameter is an edit's).
           ("recording_video", 200): "video/mp4",
@@ -139,6 +146,7 @@ def validate(path: str) -> None:
                 {"dpop", "session"}
                 | ({"playback"} if op_id in PLAYBACK else set())
                 | ({"files"} if op_id in FILES else set())
+                | ({"transfer_key"} if op_id in TRANSFER_KEY else set())
                 | ({"guacamole"} if op_id in GUACAMOLE else set())
             )
             for req in sec:
@@ -335,7 +343,7 @@ def live(url: str, ca: str) -> None:
         check_problem(f"GET {path}?bogus=1", s.get(path + "?bogus=1"), 400, "invalid_request", "bogus")
     check_problem("GET /targets/no-such-target", s.get("/targets/no-such-target"), 404, "not_found")
     st, ctype, body = s.get("/targets/bulk-vnc-1")
-    if (st, body) != (200, {"name": "bulk-vnc-1", "kind": "vnc", "files": "off"}) or not ctype.startswith("application/json"):
+    if (st, body) != (200, {"name": "bulk-vnc-1", "kind": "vnc", "files": "both"}) or not ctype.startswith("application/json"):
         bad(f"GET /targets/bulk-vnc-1: {st} {ctype} {body}")
 
 

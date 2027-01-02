@@ -430,6 +430,14 @@ pub fn target(c: &Connection, name: &str) -> Result<Mapped, String> {
         }
         .to_owned());
     }
+    if super::sftp_connection(c).is_some() {
+        built.notes.push((
+            super::Level::LeftOut,
+            "enable-sftp: a JSON sign-in's desktop has no files connection: an RDP one's files go \
+             by its clipboard and its drive"
+                .to_owned(),
+        ));
+    }
     let notes = built
         .notes
         .into_iter()

@@ -17,6 +17,8 @@
 //   and the one the settings name. Set a password makes a new one and chooses it; Change the
 //   password replaces a listed one's value; a note says when the secret named isn't bound to the
 //   target or doesn't exist.
+// - The SSH connection a desktop's files go through is picked from the inventory's; a name that
+//   isn't among them (deleted since) stays a choice, so that the form shows what is stored.
 // - The form is in four sections: where it is (the kind, the address, and how its host is
 //   trusted), how Salsa signs in, who may open it (its roles, folder and tags), and More options:
 //   the settings few people change, folded until opened, and open from the start for a stored
@@ -77,11 +79,13 @@ const PASSWORD = '/password_ref';
  * target's certificate's. */
 const SSH_PIN = '/host_trust/sha256';
 const RDP_PIN = '/cert_sha256';
+/** The SSH connection a desktop's files go through. */
+const FILES_VIA = '/files_via';
 /** The folder's field's id. */
 const GROUP = 'app-admin-group';
 
 /** The settings few people change, by the settings' members: folded under More options. */
-const MORE = ['session_hosts', 'sudo_path', 'clipboard', 'audio', 'class', 'osc52', 'osc8_schemes', 'files', 'max_sessions'];
+const MORE = ['session_hosts', 'sudo_path', 'clipboard', 'audio', 'class', 'osc52', 'osc8_schemes', 'files', 'files_via', 'max_sessions'];
 
 /** The form's sections, by the settings' members (of every kind). `moreOpen`: More options starts
  * open. */
@@ -211,6 +215,18 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
     });
   };
   useEffect(loadSecrets, []);
+
+  // The SSH connections a desktop's files may go through, each with its own File transfers; null
+  // until they are read, or if they can't be: the field is then typed.
+  const desktop = isDesktop(values[KIND] ?? '');
+  const [ssh, setSsh] = useState<ReadonlyMap<string, string> | null>(null);
+  useEffect(() => {
+    if (desktop) allPages((page) => api.adminTargetList({ ...page, kind: 'ssh' })).then((items) => setSsh(new Map(items.flatMap(({ settings: s }) => (s.kind === 'ssh' ? [[s.name, s.files] as const] : [])))), () => setSsh(null));
+  }, [desktop]);
+  const via = values[FILES_VIA] ?? '';
+  const viaChoices = new Map(
+    ssh === null ? [] : [[FILES_VIA, [{ value: '', label: t('admin.files-via.none') }, ...[...new Set(via === '' ? ssh.keys() : [...ssh.keys(), via])].map((name) => ({ value: name, label: name }))]]],
+  );
 
   const fail = (list: FormError[], at: Map<string, string>) => setErrors((old) => ({ list, at, seq: old.seq + 1 }));
   /** One error, at the name's field. */
@@ -520,9 +536,20 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
   const fetchBefore = (pointer: string) => (fetchFirst && isPin(pointer) ? fetchAfter(pointer) : null);
 
   /** After a pin's field, its Fetch, for a target reached at a host and port; after the roles, its
-   * folder, whose roles may open it too. (After an ssh target's password, how its host's sshd
-   * takes Salsa's certificates: `secretField`.) */
+   * folder, whose roles may open it too; after the SSH connection for files, what its own setting
+   * keeps back. (After an ssh target's password, how its host's sshd takes Salsa's certificates:
+   * `secretField`.) */
   const fetchAfter = (pointer: string) => {
+    if (pointer === FILES_VIA) {
+      const files = ssh?.get(via) ?? 'both';
+      // (`files.` in a literal would take the Files panel's words into this view's: catalogue-split.ts.)
+      // (Always there, so that the field stays the same element, and keeps the focus.)
+      return (
+        <p class="ds-description" role="status" hidden={files === 'both'} data-testid="app-admin-files-via-narrow">
+          {files === 'both' ? '' : t('admin.files-via.narrow', { name: via, setting: label(`${pathOf('/files')}.${files}`) })}
+        </p>
+      );
+    }
     if (pointer === '/roles') {
       return (
         // A text area of one line that grows (`#app-admin-group`), not an <input>: a path may be
@@ -667,6 +694,7 @@ export function Editor({ mode }: { readonly mode: EditorMode }) {
             after={(pointer) => (fetchFirst && isPin(pointer) ? null : fetchAfter(pointer))}
             rows={[['/address/host', '/address/port']]}
             sections={sections(moreOpen)}
+            choices={viaChoices}
             // A new name typed against its rule says so as its field is left; an empty one at Save.
             check={(pointer, value) => (pointer === NAME && !editing && value !== '' ? (nameProblem(value) ?? undefined) : undefined)}
             hidden={new Set(Object.keys(consoleFields(values, DEFAULTS) ?? {}))}

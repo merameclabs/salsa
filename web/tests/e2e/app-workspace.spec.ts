@@ -140,7 +140,7 @@ test('three sessions open at once in tabs, and each is still right after the oth
   await terminalShows(page, sshId, '\none-42');
 
   // By keys: dev-rdp by a click, its desktop clicked; the chord puts the focus on Full screen;
-  // Shift+Tab past Ask and Agent reaches its tab; ArrowLeft selects dev-vnc, whose picture shows;
+  // Shift+Tab past Ask, Files and Agent reaches its tab; ArrowLeft selects dev-vnc, whose picture shows;
   // Enter gives it the keyboard.
   await tab(rdp.target).click();
   const rdpAt = await panelPoint(r, 200, 100);
@@ -151,6 +151,8 @@ test('three sessions open at once in tabs, and each is still right after the oth
   await expect(r.getByTestId('app-session-fullscreen')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(r.getByTestId('app-session-ask')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(r.getByTestId('app-session-files')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(r.getByTestId('app-session-agent')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -685,9 +687,10 @@ test('every request the workspace makes is an operation of api/openapi.json @app
   // Home's task box reads the person's targets, providers and skills (the runs view's form).
   // Home reads the folders at the top.
   // Preferences reads the person's links in chats.
-  // A person's own desktop reads whether its policy lets them Ask about it.
+  // A person’s own session reads how its files move; their own desktop, whether its policy lets
+  // them Ask about it.
   expect([...called].sort()).toEqual([
-    'chat_link_get', 'launch_create', 'live_session_ask_get', 'live_session_list', 'me', 'preferences_get', 'preferences_put', 'provider_list', 'recent_target_list', 'skill_list', 'target_get',
+    'chat_link_get', 'launch_create', 'live_session_ask_get', 'live_session_list', 'me', 'preferences_get', 'preferences_put', 'provider_list', 'recent_target_list', 'session_files', 'skill_list', 'target_get',
     'target_group_list', 'target_list', 'waiting_get',
   ]);
   expect(violations).toEqual([]);

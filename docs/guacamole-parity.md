@@ -24,8 +24,8 @@ links to its section.
 | [The menu inside a session (Ctrl+Alt+Shift)](#the-menu-inside-a-session-ctrlaltshift) | 14 | 12 | 0 | 2 | `█████████░` 86 % |
 | [Connections and connection groups](#connections-and-connection-groups) | 12 | 7 | 0 | 5 | `██████░░░░` 58 % |
 | [SSH](#ssh) | 15 | 9 | 0 | 6 | `██████░░░░` 60 % |
-| [VNC](#vnc) | 15 | 10 | 0 | 5 | `███████░░░` 67 % |
-| [RDP](#rdp) | 20 | 11 | 0 | 9 | `██████░░░░` 55 % |
+| [VNC](#vnc) | 15 | 11 | 0 | 4 | `███████░░░` 73 % |
+| [RDP](#rdp) | 21 | 13 | 0 | 8 | `██████░░░░` 62 % |
 | [Telnet and Kubernetes](#telnet-and-kubernetes) | 2 | 0 | 0 | 2 | `░░░░░░░░░░` 0 % |
 | [Users, user groups and permissions](#users-user-groups-and-permissions) | 14 | 12 | 0 | 2 | `█████████░` 86 % |
 | [Sharing profiles](#sharing-profiles) | 4 | 2 | 0 | 2 | `█████░░░░░` 50 % |
@@ -33,7 +33,7 @@ links to its section.
 | [History](#history) | 4 | 4 | 0 | 0 | `██████████` 100 % |
 | [Recordings and their playback](#recordings-and-their-playback) | 9 | 8 | 1 | 0 | `█████████░` 89 % |
 | [Preferences and languages](#preferences-and-languages) | 6 | 3 | 0 | 3 | `█████░░░░░` 50 % |
-| **All of it** | **150** | **103** | **1** | **46** | `███████░░░` 69 % |
+| **All of it** | **151** | **106** | **1** | **44** | `███████░░░` 70 % |
 <!-- glance:end -->
 
 - **Salsa has** is not always "the same": where Salsa does it differently (a passkey where
@@ -42,7 +42,7 @@ links to its section.
 - **Not planned** is mostly one of four things, and each row says which: passwords and their
   policies (Salsa keeps none), settings a target doesn't need in Salsa, phones and tablets, and
   what [the architecture](PLAN.md#10-designed-not-built) lists as designed and not built (RD
-  Gateway, RDP's drive, printer and microphone, RemoteApp, Kubernetes, SAML).
+  Gateway, RDP's printer and microphone, RemoteApp, Kubernetes, SAML).
 - **What Salsa has that Guacamole doesn't** is not counted: the table follows Guacamole's own
   screens. That is AI agents as users with a policy, confirmations and a kill switch, AV1 video
   over WebTransport, a terminal whose state is synced, recordings that are encrypted and
@@ -58,11 +58,8 @@ likely to reach for and not find.
 - **Signing in with LDAP, SAML, CAS or a header.** Salsa takes OpenID Connect and passkeys, and keeps no passwords: a directory is reached through an identity
   provider that speaks OIDC. There is no TOTP or Duo of Salsa's own either, since a passkey or the
   provider's MFA takes their place.
-- **Files on a desktop.** A person uploads and downloads files in an SSH session (the download by
-  its path, with no browser of the folder). There is no SFTP beside a VNC or RDP connection and
-  no RDP drive.
-- **RDP beyond the desktop itself.** No RD Gateway, RemoteApp, printing, microphone or drive
-  redirection, no security mode but NLA and TLS, and none of the per-connection performance flags.
+- **RDP beyond the desktop itself.** No RD Gateway, RemoteApp, printing or microphone,
+  no security mode but NLA and TLS, and none of the per-connection performance flags.
 - **Telnet and Kubernetes connections.** Salsa has SSH, VNC and RDP.
 - **Phones and tablets.** No on-screen keyboard, text-input box or touch mouse modes.
 - **Sharing a session with someone who has no account.** A shared watch link works for another
@@ -166,8 +163,8 @@ row names no work, and when the counts above aren't the rows'.
 | Input method: the on-screen keyboard, with Ctrl, Alt, Esc and Tab keys that latch | not planned | On a desktop computer the session menu sends what the local keyboard can't (Ctrl+Alt+Del, Win, Alt+Tab: `e2e:app-session-controls.spec.ts:the session menu sends Ctrl+Alt+Del`); a touch keyboard belongs with mobile (VISION's ninth item), which has no item yet. |
 | Mouse mode: absolute (pointer) or relative (touchpad), for touch screens | not planned | With mobile, as above. A mouse has pointer lock and relative motion in full screen (`e2e:desktop-cursor.spec.ts:a locked pointer's motion reaches an rdp host as relative input`). |
 | Zoom: a scale for the remote display, and auto-fit to the window | has | A desktop larger than its panel opens fitted to it, and the Session menu's Zoom has Fit to window and Actual size (100%), kept per tab; no free scale (Guacamole's 10–300%). `e2e:app-desktop-fit.spec.ts:a vnc desktop larger than its panel opens fitted, a click lands on the pixel under it fitted and at 100%, and the Session menu switches between them`. An RDP desktop takes the window's size, and a VNC one where its server can: `e2e:desktop-resize.spec.ts:the desktop follows the window once a resize ends`. |
-| Devices: a file browser of the connection's SFTP filesystem or RDP drive, to download from | has | Differently, and for SSH targets: the Session menu's Download a file… takes the file's path (no browser of the folder), over the session's own SSH connection, as its account; a desktop's files are below (SFTP beside VNC, RDP). `e2e:app-files.spec.ts:a person uploads and downloads files in an ssh session, from the session menu and by dropping one`, `rust:files_download_in_pieces_within_the_limit` |
-| File transfers: upload by dropping a file on the session, with progress | has | In an SSH session: Upload a file… in the Session menu, or a file dropped on the terminal; each transfer shows its progress with Cancel, then what came of it. `e2e:app-files.spec.ts:a person uploads and downloads files in an ssh session, from the session menu and by dropping one`, `rust:files_upload_whole_or_not_at_all` |
+| Devices: a file browser of the connection's SFTP filesystem or RDP drive, to download from | has | The session's Files browses the account's folders, a page at a time, takes files and whole folders (as one ZIP) from them, and makes new ones: over the session's own connection for SSH, and for a desktop over the SSH target it names or its Salsa client. `e2e:app-files.spec.ts:a folder goes up whole and comes down as one ZIP, and a new folder is made there`, `rust:folders_are_listed_a_page_at_a_time_and_made`, `check:desktop.files.via` |
+| File transfers: upload by dropping a file on the session, with progress | has | In every kind of session: files and whole folders dropped on it, or chosen in its Files panel; each transfer shows its progress, speed and time left, with Pause and Cancel, and goes on after a broken connection. `e2e:app-files.spec.ts:a person uploads and downloads files in an ssh session, from the session menu and by dropping one`, `e2e:app-files-rdp.spec.ts:files dropped on an rdp desktop are pasted there`, `e2e:app-files-desktop.spec.ts:a vnc desktop moves files over the ssh connection picked in its form`, `rust:files_upload_whole_or_not_at_all` |
 | Share: a link from a sharing profile, for another person to join | has | A join link opens the session for a second window as a viewer, and the opener sees who watches. `e2e:app-workspace.spec.ts:a join link opens the session in a second window as a viewer`, `e2e:desktop-watch.spec.ts:the opener sees who is watching, and a banner when someone joins`. Another person's join is the next row. |
 | The share link opened by another person (a join with no account of its own, or another user) | has | Differently: **Share a watch link** lets another signed-in user who may use the target watch; nobody joins without an account. `e2e:app-share.spec.ts:who may use its target watches it` |
 | Who has joined: "N users" and "X joined" notices | has | `e2e:desktop-watch.spec.ts:the opener sees who is watching, and a banner when someone joins`, `e2e:app-live.spec.ts:an admin sees, watches and ends live sessions` |
@@ -212,7 +209,7 @@ as Guacamole's form has them.
 | Behavior: backspace code, terminal type | not planned | Salsa's terminal is xterm-compatible (`check:03.term.vttest`); not asked for. |
 | Typescript: a text log of the session | has | Every terminal session is recorded, and its lines read as text. `check:18.history.lines`, `e2e:history.spec.ts:an agent session's recording plays as a transcript` |
 | Recording: a path to record to, opt-in per connection, with output, mouse and keys in or out | has | Every session is recorded, always, verified and anchored (VISION's guardrails), and nothing is set per target. `check:16.rec.capture`, `check:16.rec.input`, `check:16.rec.failclosed` |
-| SFTP: file transfer in the session, its root, upload and download each allowed or not | has | The SSH target's File transfers setting (both, upload, download or off), checked at each transfer and audited when it refuses; the files are the account's, from its home folder (no other root). At most 1 GiB a file. `e2e:app-files.spec.ts:a target with file transfers off refuses an upload and a download`, `rust:files_obey_the_targets_setting_the_sessions_owner_and_the_limits` |
+| SFTP: file transfer in the session, its root, upload and download each allowed or not | has | The SSH target's File transfers setting (both, upload, download or off), checked at each transfer and audited when it refuses; the files are the account's, from its home folder (no other root). A file has no size limit but one the operator sets. `e2e:app-files.spec.ts:a target with file transfers off refuses an upload and a download`, `rust:files_obey_the_targets_setting_the_sessions_owner_and_the_limits` |
 
 ### VNC
 
@@ -232,7 +229,7 @@ as Guacamole's form has them.
 | Reverse connection: the VNC server connects to guacd | not planned | A computer that Salsa can't dial runs the Salsa client, which connects out and carries its VNC server's desktop (`design/reliability-and-scale.md`, "Several nodes"). |
 | Audio: PulseAudio from the VNC host | not planned | Not asked for; RDP has sound. |
 | Recording (as SSH's) | has | Every desktop session is recorded and plays back. `e2e:desktop-playback.spec.ts:a vnc desktop's recording plays back to its last picture` |
-| SFTP beside the VNC connection | not planned | A person's files move in SSH sessions (File transfers, above); a desktop's need a channel of their own, as RDP's drive redirection does, which is designed, not built. |
+| SFTP beside the VNC connection | has | The desktop names an SSH target (**Move files over SSH**, `--files-via`), whose login and host key its files use; each of the two File transfers settings must allow a direction. An import makes that target of Guacamole's `sftp-*` parameters. `check:desktop.files.via`, `rust:sftp_beside_a_desktop_is_its_files_connection` |
 
 ### RDP
 
@@ -251,13 +248,14 @@ as Guacamole's form has them.
 | Display: read-only | not planned | A viewer is read-only (`e2e:desktop-rdp.spec.ts:a viewer who joins an rdp session sees it over V and can't type into it`); a read-only target isn't asked for. |
 | Clipboard: normalize line endings, disable copy, disable paste | has | Text both ways, per target both, either direction or off. `check:29.kc.clipboard`, `e2e:desktop-clipboard.spec.ts:a from-remote target blocks a paste, with a notice` |
 | Device redirection: audio out (or kept on the host, or off) | has | Out, or off per target: an rdp target's **Sound** off (Guacamole's `disable-audio`, which the import maps) joins no sound channel, so nobody who opens it hears anything, whatever their own Mute says. It is in the target form, the API's `RdpSettings.audio`, `salsa target add --audio off` and `salsa target list --json`'s `audio`. Kept on the host (`console-audio`) isn't planned. `e2e:desktop-audio.spec.ts:an rdp desktop plays the target's sound over WebTransport datagrams`, `e2e:desktop-audio.spec.ts:Mute silences the sound and stays on after a reload`, `e2e:desktop-audio.spec.ts:an rdp target whose sound is off plays none, whatever Mute says, and plays once the form turns it on`, `rust:rdp_audio_is_a_target_s_own_and_its_edit_is_kept`, `rust:rdp_person_sessions_join_rdpsnd_and_agents_and_the_probe_do_not` |
-| Device redirection: microphone, printing (to PDF), a drive, static channels | not planned | Microphone, RDPDR and Print-to-PDF are designed, not built; a person's files move in SSH sessions meanwhile (File transfers, above). |
+| Device redirection: a drive, its upload and download each allowed or not | has | The Salsa drive, which holds what the person offers and takes what is copied to it; the target's File transfers setting says which directions. `rust:rdp_drive_files_cross_both_ways`, `rust:no_direction_no_drive` |
+| Device redirection: microphone, printing (to PDF), static channels | not planned | Microphone and Print-to-PDF are designed, not built. |
 | Performance: wallpaper, theming, font smoothing, full-window drag, desktop composition, menu animations, the caches | not planned | Salsa asks the host for GFX with its own capabilities, by the target's class (`full` or `lean`) and never by these flags (`check:27.rdp.progressive`). |
 | RemoteApp: one application instead of the desktop | not planned | Designed, not built. |
 | Preconnection PDU (Hyper-V and VM consoles) | not planned | Hyper-V consoles are designed, not built. |
 | Load balancing info (an RDS connection broker's cookie) | has | Differently: no cookie to type. Salsa follows a broker's redirection to the session hosts the target lists, and to no other. `rust:a_redirect_is_followed_to_a_listed_host_by_its_fqdn`, `rust:a_redirect_that_isn_t_to_a_listed_fqdn_fails_closed` |
 | Recording (as SSH's, with touch) | has | `e2e:desktop-playback.spec.ts:an rdp passthrough recording plays back to the live session's last picture` |
-| SFTP beside the RDP connection | not planned | As VNC's: RDPDR, a drive of the person's files, is designed, not built, as printing is. |
+| SFTP beside the RDP connection | has | As VNC's. `check:desktop.files.via`, `rust:sftp_beside_a_desktop_is_its_files_connection` |
 
 ### Telnet and Kubernetes
 

@@ -120,8 +120,8 @@ declare const __SALSA_SCHEMA_CHECKED__: boolean | undefined;
 const CHECKED = typeof __SALSA_SCHEMA_CHECKED__ !== 'undefined' && __SALSA_SCHEMA_CHECKED__;
 
 /** The tree of the JSON Schema `schema` (its `$defs` hold what its `$ref`s name). `checked`: the
- * schema is one whose objects were found closed, with every member required, and comes without
- * those two keywords (the app's bundle's). */
+ * schema is one whose objects were found closed, with every member required or with a default, and
+ * comes without those two keywords (the app's bundle's). */
 export function build(schema: Schema, checked: boolean = CHECKED): Node {
   const defs = isSchema(schema.$defs) ? schema.$defs : {};
   const root: Schema = Object.fromEntries(Object.entries(schema).filter(([k]) => !META.includes(k)));
@@ -174,7 +174,8 @@ export function build(schema: Schema, checked: boolean = CHECKED): Node {
       const required = Array.isArray(s.required) ? s.required : [];
       const members = Object.entries(properties).map(([key, member]) => {
         if (!isSchema(member)) throw new Error(`schema-form: ${where}/${key} isn't a schema`);
-        if (!checked && !required.includes(key)) throw new Error(`schema-form: ${where}/${key} isn't required: every member is on the wire`);
+        // (A write may leave such a member out; the form never does.)
+        if (!checked && !required.includes(key) && member.default === undefined) throw new Error(`schema-form: ${where}/${key} isn't required, and has no default`);
         return { key, node: node(member, `${where}/${key}`, [...path, key]) };
       });
       return { kind: 'object', ...common, members };
@@ -288,7 +289,7 @@ export function fromDocument(tree: Node, doc: Json): Values {
         return;
       case 'string':
       case 'integer':
-        out[pointer] = value === null || value === undefined ? '' : String(value);
+        out[pointer] = value === undefined ? String(node.fallback ?? '') : value === null ? '' : String(value);
         return;
       case 'list':
         out[pointer] = Array.isArray(value) ? value.map(String).join(' ') : '';

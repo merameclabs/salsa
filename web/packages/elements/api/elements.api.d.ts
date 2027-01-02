@@ -1,12 +1,18 @@
 // The public API of @salsa/elements 0.2.0: tsc's declarations of src/index.ts and every module they reach.
 
 // src/index.d.ts
-import { type ClipboardDetail, type ClipboardFormats, type DesktopDetails, type DesktopEgress, type DesktopSize, DesktopSession, type DesktopZoom, type ErrorDetail, type FileSource, type GapDetail, type KeyboardLayoutSetting, type LeaseDetail, type NoticeDetail, type PlayerSpeed, type PlayerState, type PlayerStateDetail, type PlayerTimeDetail, type PlayerTimelineDetail, type PromptDetail, type ReadyDetail, type RecordingKind, RecordingPlayer, type RecordingSource, type StatusDetail, type TerminalGap, type TerminalSize, TerminalSession, type TicketSource, type TimelineEntry, type Transport, type WatchersDetail } from '@salsa/client';
+import { type ClipboardDetail, type ClipboardFormats, type DesktopDetails, type DesktopEgress, type DesktopSize, DesktopSession, type DesktopZoom, type ErrorDetail, type FileMove, FileMoves, type FilesAccess, type FilesCopied, type FileSource, type GapDetail, type KeyboardLayoutSetting, type LeaseDetail, type NoticeDetail, type PlayerSpeed, type PlayerState, type PlayerStateDetail, type PlayerTimeDetail, type PlayerTimelineDetail, type PromptDetail, type ReadyDetail, type RecordingKind, RecordingPlayer, type RecordingSource, type StatusDetail, type TerminalGap, type TerminalSize, TerminalSession, type TicketSource, type TimelineEntry, type Transport, type WatchersDetail } from '@salsa/client';
 export * from './lists.ts';
 import { SalsaAgentElement } from './agent.ts';
 import { type FileTransfer, type TransferDetail } from './files.ts';
 export { type FileTransfer, MAX_FILE_BYTES, MAX_TRANSFERS, type TransferDetail, type TransferState } from './files.ts';
 export { AGENT_MESSAGES, type AgentEvent, type AgentEvents, type AgentMessages, type AgentProvider, type AgentRun, type AgentSource, type AgentMoment, type AgentWatch, RUN_ENDED, SalsaAgentElement, type SalsaAgentElementEventMap, agentWatch, } from './agent.ts';
+/** `salsa-files`: the page's transfers in this session, oldest first, and what was copied on the
+ * target (or saved on its Salsa drive) for the person to download. */
+export interface FilesDetail {
+    readonly list: readonly FileMove[];
+    readonly copied: readonly FilesCopied[];
+}
 /** The events the elements dispatch, each a `CustomEvent` that bubbles and is composed. */
 export interface SalsaElementEventMap<Size> {
     'salsa-status': CustomEvent<StatusDetail>;
@@ -25,6 +31,8 @@ export interface SalsaElementEventMap<Size> {
     'salsa-prompt': CustomEvent<PromptDetail>;
     /** A policy or session notice. */
     'salsa-notice': CustomEvent<NoticeDetail>;
+    /** The session's files changed: a transfer of `fileMoves`, or what the target has to download. */
+    'salsa-files': CustomEvent<FilesDetail>;
     /** Who is attached, at each change. */
     'salsa-watchers': CustomEvent<WatchersDetail>;
     /**
@@ -141,6 +149,22 @@ declare abstract class SalsaElement extends HTMLElement {
      */
     get escapeChord(): string;
     set escapeChord(value: string);
+    /**
+     * How the page reaches its sessions' files: `@salsa/client`'s `fileGrantAccess`, with a file grant
+     * the host's backend asks for (`embed_files`). Null (the default) moves none through `fileMoves`.
+     */
+    fileAccess: FilesAccess | null;
+    /**
+     * The open session's files (`FileMoves`): uploads and downloads of any size, by every way its
+     * target has, and the target's folders. Null without an open session or a `fileAccess`. It is the
+     * session's: another is made for the next. `salsa-files` says each change of its `list` and of
+     * its `copied`.
+     */
+    get fileMoves(): FileMoves | null;
+    /** Whether files dropped on the element are uploaded (`fileMoves.drop`): the boolean attribute
+     * `file-drop`. */
+    get fileDrop(): boolean;
+    set fileDrop(on: boolean);
     /** Who is attached to the session, or null. */
     get watchers(): WatchersDetail | null;
     /** A watched agent session's lease, or null. */
@@ -199,13 +223,15 @@ export declare class SalsaTerminalElement extends SalsaElement {
      * Uploads `file` to `path` on the session's target (a path that isn't absolute is in the
      * account's home folder; a file there is replaced), through `files`. `salsa-transfer` says it
      * at each change, as the returned transfer's `ended` does at its end. At most 4 go at once, the
-     * rest wait; one over 1 GiB fails at once, unsent. A `TypeError` without `files`, a `file` or a
-     * `path`; an `InvalidStateError` without an open session.
+     * rest wait. The file goes as one request, which a broken connection ends: `fileMoves` sends
+     * parts and goes on by itself. A `TypeError` without `files`, a `file` or a `path`; an
+     * `InvalidStateError` without an open session.
      */
     upload(file: Blob, path: string): FileTransfer;
     /**
      * Downloads `path` on the session's target through `files`: once done, its `salsa-transfer`
-     * (and `ended`) has the file's bytes as `file`, for the host to save. As `upload()`, otherwise.
+     * (and `ended`) has the file's bytes as `file`, for the host to save: it is held in the page's
+     * memory, which `fileMoves.download()` never does. As `upload()`, otherwise.
      */
     download(path: string): FileTransfer;
     /** Gives the keyboard to the terminal. Before its terminal is made (a `focus()` just after
@@ -1000,7 +1026,8 @@ export declare function agentWatch(events: readonly AgentEvent[], target?: strin
 
 // src/files.d.ts
 import type { ErrorDetail, FileSource } from '@salsa/client';
-/** The largest file one transfer moves, either way: the server's `MAX_FILE_BYTES`. */
+/** @deprecated A file has no largest size. What was the most one transfer moved, for a host that still
+ * reads it. */
 export declare const MAX_FILE_BYTES: number;
 /** The most transfers going at once in a session: the server's `MAX_TRANSFERS`. */
 export declare const MAX_TRANSFERS = 4;
@@ -1044,6 +1071,6 @@ export declare class Transfers {
     upload(source: FileSource, session: string, file: Blob, path: string): FileTransfer;
     /** Downloads `path` of `session`'s target, through `source`. */
     download(source: FileSource, session: string, path: string): FileTransfer;
-    /** Cancels every transfer that hasn't ended: the element's removal. */
+    /** Cancels every transfer that hasn't ended, the waiting ones first: the element's removal. */
     cancelAll(): void;
 }

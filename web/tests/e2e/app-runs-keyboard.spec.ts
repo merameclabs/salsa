@@ -71,7 +71,7 @@ test('a task typed, a held act confirmed and a run stopped in the agent panel wi
   const button = p.getByTestId('app-session-agent');
 
   // The desktop has the keyboard, and keeps Tab. The chord leaves it for the bar's actions;
-  // Shift+Tab reaches Ask just before Full screen, and again Agent; Enter
+  // Shift+Tab reaches Ask just before Full screen, then Files, then Agent; Enter
   // opens the panel with the focus on the task.
   await expect.poll(() => focused(page)).toBe('app-session-desktop');
   await expect(p.getByTestId('app-session-ask')).toBeVisible({ timeout: 15_000 });
@@ -79,6 +79,8 @@ test('a task typed, a held act confirmed and a run stopped in the agent panel wi
   await expect(p.getByTestId('app-session-fullscreen')).toBeFocused();
   await keys.press('Shift+Tab');
   await expect(p.getByTestId('app-session-ask')).toBeFocused();
+  await keys.press('Shift+Tab');
+  await expect(p.getByTestId('app-session-files')).toBeFocused();
   await keys.press('Shift+Tab');
   await expect(button).toBeFocused();
   await keys.press('Enter');

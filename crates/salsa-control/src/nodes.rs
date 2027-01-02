@@ -1299,13 +1299,42 @@ mod tests {
             (input.host, input.port, input.host_key_sha256) = (None, None, None);
             input.user = String::new();
             on.add_target(&input.check().unwrap(), true, 1).unwrap();
-            on.client_linked(target, "l-1", None, 1).unwrap().unwrap();
+            on.client_linked(target, "l-1", None, "", 1)
+                .unwrap()
+                .unwrap();
         }
         let a = store.node("a").unwrap().unwrap();
         assert_eq!((a.runs, a.links), (2, 1));
         assert_eq!(a.holding(), ["2 runs", "1 client link"]);
         let b = store.node("b").unwrap().unwrap();
         assert_eq!((b.runs, b.links), (1, 1));
+    }
+
+    /// What a client said of its files stands for the link it said it on, while that link's node is
+    /// up: a node from before they were writes the link alone, which leaves the older words behind.
+    #[test]
+    fn a_client_s_files_are_those_of_its_link_s_own_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap().on_node("a".into());
+        store
+            .node_start(&starting("a", "id-a", "m"), now())
+            .unwrap();
+        let mut input = crate::inventory::tests::input("box");
+        (input.client, input.kind) = (true, crate::inventory::TargetKind::Vnc);
+        (input.host, input.port, input.host_key_sha256) = (None, None, None);
+        input.user = String::new();
+        store.add_target(&input.check().unwrap(), true, 1).unwrap();
+        assert_eq!(store.client_files("box").unwrap(), None);
+        for said in ["on", "off", ""] {
+            store.client_linked("box", said, None, said, 1).unwrap();
+            assert_eq!(store.client_files("box").unwrap().as_deref(), Some(said));
+        }
+        store.client_linked("box", "l-1", None, "on", 1).unwrap();
+        store
+            .conn
+            .execute("UPDATE client_links SET link = 'l-2'", [])
+            .unwrap();
+        assert_eq!(store.client_files("box").unwrap().as_deref(), Some(""));
     }
 
     /// The nodes of a cluster run the salsa of the

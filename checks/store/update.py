@@ -20,7 +20,8 @@ Every name is made up, and its keys were made for it and open nothing. For each:
 3. A new node with the instance's file (`--instance-file`) moves it, a backup kept first in its own
    state directory.
 4. A start moves it, with a backup of it kept first, and removes the copy of the store that a backup
-   killed half way left. The API then says all that the release's said, and may say more.
+   killed half way left. The API then says all that the release's said, and may say more. A desktop's
+   files go as its clipboard does, and a target's tag differs only by the members it has gained.
 5. It is used: the target opened with the old CA's certificate, the sleeping run stopped, the
    recordings verified and exported, the audit log verified with its anchors.
 6. The backup kept, restored, is the store as it was before the start.
@@ -65,6 +66,8 @@ SANDBOXES = '[sandboxes]\ndomains = ["localhost"]\ncidrs = ["127.0.0.1/32"]\n'
 # What is read of a store, and the members that a restart or the clock changes.
 READS = ["/me/preferences", "/admin/targets", "/admin/secrets", "/admin/users", "/admin/roles",
          "/admin/policy", "/admin/principals", "/admin/client-keys", "/skills", "/runs", "/recordings"]
+# The directions a desktop's files go in where only its clipboard's are set.
+FOLLOWS = {"both": "both", "to-remote": "upload", "from-remote": "download", "off": "off"}
 MOVES = {"seen_at", "updated_at", "last_seen_at", "after"}
 
 
@@ -262,7 +265,39 @@ def as_of_now(db: Path, api: dict) -> dict:
     for target in api["/admin/targets"]["items"]:
         if target.get("client") and (target["client"]["code_expires_at"] or "9") <= utc(now):
             target["client"]["code_expires_at"] = None
+        # A desktop from before it had a files setting moves files as its clipboard goes, over no
+        # ssh target.
+        settings = target["settings"]
+        if settings["kind"] != "ssh" and "files" not in settings:
+            settings["files"] = FOLLOWS[settings["clipboard"]["mode"]]
+            settings["files_via"] = None
     return api
+
+
+def tagged(was: dict, api: dict, said: dict) -> None:
+    """A target's tag is made over its settings, so it changes where those have members the release
+    didn't know, and there alone: the settings less those members still make the tag it gave. Puts
+    the tags of now in API, once that is so."""
+    there = {t["settings"]["name"]: t for t in said["/admin/targets"]["items"]}
+    now = {t["settings"]["name"]: t for t in api["/admin/targets"]["items"]}
+    for old in was["/admin/targets"]["items"]:
+        name = old["settings"]["name"]
+        if name not in there:
+            continue  # `lost` says so
+        new = there[name]["settings"]
+        added = set(now[name]["settings"]) - set(old["settings"])
+        if set(new) - set(old["settings"]) != added:
+            raise Fail(f"{name}'s settings have {sorted(set(new) - set(old['settings']))} more, not {sorted(added)}")
+        if tag({k: v for k, v in new.items() if k not in added}) != old["etag"]:
+            raise Fail(f"{name}'s settings, less {sorted(added)}, don't make the tag {old['etag']} they had")
+        now[name]["etag"] = tag(new)
+
+
+def tag(settings: dict) -> str:
+    """A target's tag, as `etag` (salsa-control's settings.rs) makes it: over its settings as they
+    are answered, in the schema's order."""
+    text = json.dumps(settings, separators=(",", ":"), ensure_ascii=False)
+    return f'"{hashlib.sha256(text.encode()).hexdigest()[:32]}"'
 
 
 def utc(at: int) -> str:
@@ -336,6 +371,7 @@ def check(data: Path, w: Path) -> None:
         if dead.exists():
             raise Fail("a start left the copy of the store that a killed backup left")
         said = facts(server)
+        tagged(was["api"], api, said)
         gone = [line for path, doc in api.items() for line in lost(doc, said.get(path), path)]
         if gone:
             raise Fail("the API no longer says of the store:\n  " + "\n  ".join(gone[:30]))

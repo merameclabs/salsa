@@ -760,6 +760,19 @@ fn ipc_reader(
                 }
                 true
             }
+            // A file its files connection moved.
+            Ok(Some(ToAdapter::FileMark {
+                way,
+                upload,
+                path,
+                bytes,
+                outcome,
+            })) => {
+                if let Some(r) = recorder {
+                    crate::files::mark(r, way, upload, &path, bytes, &outcome);
+                }
+                true
+            }
             Ok(Some(ToAdapter::Shutdown)) | Ok(None) => false,
             Ok(Some(other)) => match desktop_answer(&other, ipc, recorder, || stats.json()) {
                 Some(answer) => out.send(answer).is_ok(),
@@ -873,6 +886,13 @@ pub(crate) fn desktop_answer(
             stopped: Vec::new(),
             forced: Vec::new(),
             error: None,
+        },
+        ToAdapter::File { id, .. } => FromAdapter::File {
+            id,
+            answer: Err(crate::exec::error(
+                salsa_ipc::JobErrorCode::Unsupported,
+                "this desktop session moves no files of its own",
+            )),
         },
         _ => return None,
     })

@@ -6,13 +6,13 @@
 //! - **The checks,** in order, each answering the first failure: the path (`path`, 1 to
 //!   [`MAX_PATH`] bytes, no NUL); the session (404 unless it is one of the caller's own terminal
 //!   sessions, open); the target, which the caller must still be allowed to use (404), and its
-//!   `files` setting (403); an upload's `Content-Length` (required, at most
-//!   [`MAX_FILE_BYTES`]: 413); then at most [`MAX_TRANSFERS`] at once in a session (503 `busy`).
-//!   The last three are audited as refused.
+//!   `files` setting (403); an upload's `Content-Length` (required, at most `[files] max_bytes`:
+//!   413); then at most [`MAX_TRANSFERS`] at once in a session (503 `busy`). The last three are
+//!   audited as refused.
 //! - **A refused or failed upload** is answered once its body has been read to its end
 //!   ([`drain`]): a browser that is still sending when the connection closes loses the answer.
 //! - **A download** answers the file's size as `Content-Length` once the target opened it, then
-//!   streams it a piece at a time ([`salsa_ipc::FILE_PIECE`]); a file over [`MAX_FILE_BYTES`]
+//!   streams it a piece at a time ([`salsa_ipc::FILE_PIECE`]); a file over `[files] max_bytes`
 //!   is refused before a byte is sent (413). A dropped connection (the person's Cancel) cancels
 //!   it on the target.
 //! - **An upload** goes to a temporary file beside the path, renamed over it once whole: an
@@ -23,9 +23,10 @@
 //! - **Every transfer is audited** at its end as `file.transferred` by the caller, with the
 //!   session as its subject: its direction, path, bytes, outcome and reason. The adapter puts a
 //!   `file` mark in the session's recording.
+//!
+//! Every other way a session's files go, and files of any size in parts, is [`session`]'s.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -34,20 +35,29 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use salsa_control::Principal;
-use salsa_control::audit::Event;
-use salsa_control::inventory::Files;
-use salsa_ipc::{FILE_PIECE, FileAnswer, FileStep, JobError};
+use salsa_control::inventory::{Files, Target};
+use salsa_ipc::{FILE_PIECE, FileAnswer, FileSource, FileStep, FileWay, IfExists, JobError};
 use serde_json::json;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::OwnedSemaphorePermit;
 
+use self::session::{Kind, SessionFiles};
 use crate::AppState;
 use crate::api::{ApiError, Code};
 use crate::app_api::{self, query_error, query_params};
-use crate::hub::Hub;
 
-/// The largest file a person moves in one transfer, either way.
-pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
-/// The most transfers going at once in one session.
+pub(crate) mod api;
+mod download;
+pub(crate) mod lane;
+pub(crate) mod link;
+mod pull;
+mod push;
+pub(crate) mod session;
+mod transfer;
+mod zip;
+
+/// The most of a refused upload's body that is read for its client to hear why.
+const MAX_DRAIN: u64 = 1024 * 1024 * 1024;
+/// The most files moving at once in one session.
 pub(crate) const MAX_TRANSFERS: usize = 4;
 /// The longest `path`, in bytes.
 pub(crate) const MAX_PATH: usize = 4096;
@@ -56,23 +66,8 @@ pub(crate) const CANCEL_WAIT: Duration = Duration::from_secs(5);
 /// How long a refused upload's client may be silent before the rest of its body is given up on.
 const DRAIN_IDLE: Duration = Duration::from_secs(30);
 
-/// A session's transfers: their numbers, and the room for more.
-#[derive(Debug)]
-pub(crate) struct Transfers {
-    next: AtomicU64,
-    room: Arc<Semaphore>,
-}
-
-impl Default for Transfers {
-    fn default() -> Self {
-        Self {
-            next: AtomicU64::new(1),
-            room: Arc::new(Semaphore::new(MAX_TRANSFERS)),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Direction {
     Upload,
     Download,
@@ -94,18 +89,9 @@ impl Direction {
     }
 }
 
-/// Who moves a session's files: the caller, the session, and an embed session's user, whom its
-/// audit entries name.
-struct Who {
-    actor: String,
-    session: String,
-    user: Option<String>,
-}
-
 /// A transfer that passed the checks: where it goes, and its place among the session's.
 struct Admitted {
-    hub: Hub,
-    who: Who,
+    files: Arc<SessionFiles>,
     transfer: u64,
     _room: OwnedSemaphorePermit,
 }
@@ -117,22 +103,6 @@ struct Ending {
     outcome: &'static str,
     reason: Option<String>,
     sha256: Option<String>,
-}
-
-fn audit(state: &AppState, who: &Who, direction: Direction, end: Ending) {
-    state.audit.append(
-        &who.actor,
-        &who.session,
-        Event::FileTransferred {
-            direction: direction.as_str(),
-            path: end.path,
-            bytes: end.bytes,
-            outcome: end.outcome,
-            reason: end.reason,
-            sha256: end.sha256,
-            user: who.user.clone(),
-        },
-    );
 }
 
 /// The query's `path`.
@@ -168,11 +138,29 @@ pub(crate) fn allows(files: Files, direction: Direction) -> bool {
     }
 }
 
+/// Why `direction` by `way` isn't allowed on `target`, or `None` when it is. What goes over `via`,
+/// the ssh target that moves the files of its folders, its own setting must allow too.
+fn forbidden(
+    target: &Target,
+    via: Option<&Target>,
+    way: FileWay,
+    direction: Direction,
+) -> Option<String> {
+    if !allows(target.files, direction) {
+        return Some(refused_by_setting(&target.name, target.files, direction));
+    }
+    let via = via.filter(|via| way == FileWay::Folder && !allows(via.files, direction))?;
+    let why = refused_by_setting(&via.name, via.files, direction);
+    Some(format!(
+        "{why}, and the files of {} go over it",
+        target.name
+    ))
+}
+
 /// A refusal at the checks, audited: `reason` is the audit entry's, `bytes` what was asked for.
 fn refuse(
-    state: &AppState,
-    who: &Who,
-    direction: Direction,
+    files: &SessionFiles,
+    (direction, way): (Direction, Option<FileWay>),
     (path, bytes): (&str, u64),
     reason: &str,
     error: ApiError,
@@ -184,7 +172,7 @@ fn refuse(
         reason: Some(reason.to_owned()),
         sha256: None,
     };
-    audit(state, who, direction, end);
+    files.audit((direction, way), end);
     error
 }
 
@@ -220,7 +208,9 @@ async fn admit(
     let hub = crate::hub::lookup_owned(&state.sessions, &session, principal)
         .filter(|h| !h.is_closed())
         .ok_or_else(missing)?;
-    let transfers = hub.files.clone().ok_or_else(missing)?;
+    let files = (hub.files.clone())
+        .filter(|f| f.whose.kind == Kind::Terminal)
+        .ok_or_else(missing)?;
     let (who, name) = (principal.clone(), hub.info.target.clone());
     let target = state
         .db
@@ -228,25 +218,24 @@ async fn admit(
         .await
         .map_err(ApiError::store_failed)?
         .ok_or_else(missing)?;
-    let owned = Who {
-        actor: principal.id().to_owned(),
-        user: hub.embed_user().map(str::to_owned),
-        session,
-    };
-    let who = &owned;
     if !allows(target.files, direction) {
         let message = refused_by_setting(&target.name, target.files, direction);
         let error = ApiError::new(Code::Forbidden, message);
-        return Err(refuse(state, who, direction, (path, 0), "forbidden", error));
+        return Err(refuse(
+            &files,
+            (direction, None),
+            (path, 0),
+            "forbidden",
+            error,
+        ));
     }
     let bytes = match size {
         None => 0,
         Some(Ok(size)) => size,
         Some(Err((error, asked))) if error.code == Code::TooLarge => {
             return Err(refuse(
-                state,
-                who,
-                direction,
+                &files,
+                (direction, None),
                 (path, asked),
                 "too_large",
                 error,
@@ -254,19 +243,24 @@ async fn admit(
         }
         Some(Err((error, _))) => return Err(error),
     };
-    let Ok(room) = transfers.room.clone().try_acquire_owned() else {
+    let Some(room) = files.try_room() else {
         let error = ApiError::new(
             Code::Busy,
             format!(
                 "{MAX_TRANSFERS} files are moving in this session already; wait for one to end"
             ),
         );
-        return Err(refuse(state, who, direction, (path, bytes), "busy", error));
+        return Err(refuse(
+            &files,
+            (direction, None),
+            (path, bytes),
+            "busy",
+            error,
+        ));
     };
     Ok(Admitted {
-        hub,
-        who: owned,
-        transfer: transfers.next.fetch_add(1, Ordering::Relaxed),
+        transfer: files.own.number(),
+        files,
         _room: room,
     })
 }
@@ -300,11 +294,16 @@ pub(crate) async fn download(
     let a = admit(state, principal, raw, &path, direction, None).await?;
     let mut g = Going::new(state, a, direction, path);
     let get = FileStep::Get {
-        path: g.path.clone(),
-        max: MAX_FILE_BYTES,
+        from: FileSource::Path(g.path.clone()),
+        offset: 0,
+        max: state.config.targets.files.max_bytes,
     };
     let size = match g.step(get).await {
-        Ok(FileAnswer::Opened { path, size, .. }) => {
+        Ok(FileAnswer::Opened {
+            path,
+            size: Some(size),
+            ..
+        }) => {
             g.path = path;
             size
         }
@@ -384,13 +383,15 @@ impl Going {
 
     /// A step's answer, or the error that ends the transfer.
     async fn step(&self, step: FileStep) -> Result<FileAnswer, ApiError> {
-        match self.a.hub.file_step(self.a.transfer, step).await {
-            None => Err(ApiError::new(
+        let own = &self.a.files.own;
+        match own.step(self.a.transfer, step).await {
+            Err(_) if self.state.shutdown.is_cancelled() => Err(shutting_down()),
+            Err(_) if own.is_closed() => Err(ApiError::new(
                 Code::NotFound,
                 "the session ended during the transfer",
             )),
-            Some(Err(e)) => Err(step_error(e)),
-            Some(Ok(answer)) => Ok(answer),
+            Err(e) => Err(step_error(e)),
+            Ok(answer) => Ok(answer),
         }
     }
 
@@ -405,7 +406,7 @@ impl Going {
         };
         self.end(outcome, reason, None);
         if cancel {
-            self.a.hub.file_cancel(self.a.transfer).await;
+            self.a.files.own.cancel(self.a.transfer).await;
         }
         e
     }
@@ -454,7 +455,7 @@ impl Going {
         match result {
             Ok((data, None)) => Ok(Some(data)),
             Ok((data, Some(sha256))) => {
-                self.end("done", None, Some(salsa_ipc::hex(&sha256)));
+                self.end("done", None, sha256.map(|s| salsa_ipc::hex(&s)));
                 Ok((!data.is_empty()).then_some(data))
             }
             Err(e) => Err(self.fail(e, "failed", true).await),
@@ -472,7 +473,7 @@ impl Going {
             reason,
             sha256,
         };
-        audit(&self.state, &self.a.who, self.direction, end);
+        self.a.files.audit((self.direction, None), end);
     }
 }
 
@@ -482,8 +483,8 @@ impl Drop for Going {
             return;
         }
         self.end("cancelled", None, None);
-        let (hub, transfer) = (self.a.hub.clone(), self.a.transfer);
-        tokio::spawn(async move { hub.file_cancel(transfer).await });
+        let (own, transfer) = (self.a.files.own.clone(), self.a.transfer);
+        tokio::spawn(async move { own.cancel(transfer).await });
     }
 }
 
@@ -508,10 +509,9 @@ pub(crate) async fn upload(
 /// Reads what is left of a refused or failed upload's body, and drops it, so that the answer
 /// reaches the browser: over HTTP/1.1 a server that answers and closes a connection with a body
 /// still coming resets it, and the browser then loses the answer (and sends the request again).
-/// Not for a body over [`MAX_FILE_BYTES`] (the app refuses such a file itself), nor at shutdown,
-/// nor from a client silent for [`DRAIN_IDLE`].
+/// Not for a body over [`MAX_DRAIN`], nor at shutdown, nor from a client silent for [`DRAIN_IDLE`].
 async fn drain(state: &AppState, headers: &HeaderMap, body: &mut axum::body::BodyDataStream) {
-    if upload_size(headers).is_err() {
+    if upload_size(headers, Some(MAX_DRAIN)).is_err() {
         return;
     }
     let mut read = 0u64;
@@ -523,7 +523,7 @@ async fn drain(state: &AppState, headers: &HeaderMap, body: &mut axum::body::Bod
         match next {
             Ok(Some(Ok(chunk))) => {
                 read += chunk.len() as u64;
-                if read > MAX_FILE_BYTES {
+                if read > MAX_DRAIN {
                     return;
                 }
             }
@@ -542,13 +542,15 @@ async fn upload_from(
 ) -> Result<Response, ApiError> {
     let direction = Direction::Upload;
     let path = path_of(uri, direction)?;
-    let size = upload_size(headers);
+    let size = upload_size(headers, state.config.targets.files.max_bytes);
     let a = admit(state, principal, raw, &path, direction, Some(size.clone())).await?;
     let size = size.map_err(|(e, _)| e)?;
     let mut g = Going::new(state, a, direction, path);
     let put = FileStep::Put {
         path: g.path.clone(),
         size,
+        if_exists: IfExists::Replace,
+        modified_at: None,
     };
     let replaces = match g.step(put).await {
         Ok(FileAnswer::Opened { path, replaces, .. }) => {
@@ -593,7 +595,7 @@ async fn upload_from(
                 let data = std::mem::replace(&mut piece, rest);
                 let n = data.len() as u64;
                 match g.step(FileStep::Write(data)).await? {
-                    FileAnswer::Written => g.bytes += n,
+                    FileAnswer::Written { .. } => g.bytes += n,
                     other => return Err(unexpected(&other)),
                 }
             }
@@ -619,10 +621,10 @@ async fn upload_from(
         return Err(g.fail(e, outcome, true).await);
     }
     match g.step(FileStep::Finish).await {
-        Ok(FileAnswer::Done { size, sha256 }) => {
-            let sha256 = salsa_ipc::hex(&sha256);
+        Ok(FileAnswer::Done { size, sha256, .. }) => {
+            let sha256 = sha256.map(|s| salsa_ipc::hex(&s));
             g.bytes = size;
-            g.end("done", None, Some(sha256.clone()));
+            g.end("done", None, sha256.clone());
             let answer =
                 json!({"path": g.path, "size": size, "sha256": sha256, "replaced": replaces});
             Ok(axum::Json(answer).into_response())
@@ -640,9 +642,16 @@ fn shutting_down() -> ApiError {
     )
 }
 
-/// An upload's size: its `Content-Length`, required, at most [`MAX_FILE_BYTES`]; refused with
+fn too_large(size: u64, max: u64) -> ApiError {
+    ApiError::new(
+        Code::TooLarge,
+        format!("the file is {size} bytes; this server moves files of at most {max}"),
+    )
+}
+
+/// An upload's size: its `Content-Length`, required, at most `max` if there is one; refused with
 /// the size it says (0 when it says none).
-pub(crate) fn upload_size(headers: &HeaderMap) -> Result<u64, (ApiError, u64)> {
+fn upload_size(headers: &HeaderMap, max: Option<u64>) -> Result<u64, (ApiError, u64)> {
     let Some(value) = headers.get(CONTENT_LENGTH) else {
         let error = ApiError::new(Code::InvalidRequest, "an upload needs its Content-Length");
         return Err((error, 0));
@@ -651,25 +660,10 @@ pub(crate) fn upload_size(headers: &HeaderMap) -> Result<u64, (ApiError, u64)> {
         let error = ApiError::new(Code::InvalidRequest, "Content-Length isn't a number");
         return Err((error, 0));
     };
-    if size > MAX_FILE_BYTES {
-        let error = ApiError::new(
-            Code::TooLarge,
-            format!("the file is {size} bytes; at most {MAX_FILE_BYTES} move in one transfer"),
-        );
-        return Err((error, size));
+    if let Some(max) = max.filter(|m| size > *m) {
+        return Err((too_large(size, max), size));
     }
     Ok(size)
-}
-
-#[cfg(test)]
-impl Transfers {
-    /// Takes every place: the next transfer is refused until they are dropped.
-    pub(crate) fn hold_all(&self) -> OwnedSemaphorePermit {
-        self.room
-            .clone()
-            .try_acquire_many_owned(MAX_TRANSFERS as u32)
-            .unwrap()
-    }
 }
 
 #[cfg(test)]
@@ -693,19 +687,20 @@ mod tests {
     }
 
     #[test]
-    fn files_upload_size_is_its_content_length_at_most_1_gib() {
-        let with = |v: &str| {
+    fn files_upload_size_is_its_content_length_at_most_the_servers_limit() {
+        let with = |v: &str, max| {
             let mut h = HeaderMap::new();
             h.insert(CONTENT_LENGTH, HeaderValue::from_str(v).unwrap());
-            upload_size(&h)
+            upload_size(&h, max)
         };
-        assert_eq!(with("0").unwrap(), 0);
-        assert_eq!(with("1073741824").unwrap(), MAX_FILE_BYTES);
-        let (over, asked) = with("1073741825").unwrap_err();
-        assert_eq!((over.code, asked), (Code::TooLarge, MAX_FILE_BYTES + 1));
-        assert_eq!(with("-1").unwrap_err().0.code, Code::InvalidRequest);
+        assert_eq!(with("0", None).unwrap(), 0);
+        assert_eq!(with("1099511627776", None).unwrap(), 1 << 40);
+        assert_eq!(with("1024", Some(1024)).unwrap(), 1024);
+        let (over, asked) = with("1025", Some(1024)).unwrap_err();
+        assert_eq!((over.code, asked), (Code::TooLarge, 1025));
+        assert_eq!(with("-1", None).unwrap_err().0.code, Code::InvalidRequest);
         assert_eq!(
-            upload_size(&HeaderMap::new()).unwrap_err().0.code,
+            upload_size(&HeaderMap::new(), None).unwrap_err().0.code,
             Code::InvalidRequest
         );
     }

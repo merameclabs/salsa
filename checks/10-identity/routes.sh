@@ -47,7 +47,9 @@ jq -e 'all(.routes[]; .access | IN("public", "open", "token"))' "$W/dev-routes.j
 # and at Guacamole's own addresses, POST /guacamole/api/tokens, and GET /guacamole and /guacamole/,
 # the iframe page, which reads Guacamole's address and holds no credential of its own.
 public=$(jq -c '[.routes[] | select(.access == "public") | "\(.method) \(.path)"] | sort' "$W/routes.json")
-want='["GET /","GET /.well-known/oauth-authorization-server","GET /.well-known/oauth-protected-resource/mcp",'
+# (A file address: its code, checked by the handler, is the credential of a computer with no sign-in.)
+want='["ANY /f/{code}","ANY /f/{code}/","ANY /f/{code}/{*rest}",'
+want+='"GET /","GET /.well-known/oauth-authorization-server","GET /.well-known/oauth-protected-resource/mcp",'
 want+='"GET /app","GET /app/","GET /app/assets/{*path}","GET /app/icons/{file}","GET /app/manifest.webmanifest","GET /app/sw.js","GET /app/{*path}",'
 # (GET / sends the browser to the app.)
 want+='"GET /auth/methods","GET /auth/oidc/callback","GET /auth/oidc/start",'

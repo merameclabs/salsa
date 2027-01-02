@@ -141,6 +141,12 @@ check cluster.trust --timeout 300 -- python3 -I "$GATE_DIR/cluster_trust.py"
 # node 1 killed, the page held through node 2 hears node_lost within 5 s.
 check cluster.relay --timeout 300 -- python3 -I "$GATE_DIR/cluster_relay.py"
 
+# A session's files through another node, black-box: 256 MiB each way through node 2 to node 1's
+# terminal, a range and the folder's ZIP, the same bytes, no process growing by 200 MiB; a download
+# nobody reads for 35 s comes whole; node 1's edge killed, an upload started again goes on where the
+# target was, and a download at where it broke.
+check cluster.files --timeout 300 -- python3 -I "$GATE_DIR/cluster_files.py"
+
 # A node's own URL, black-box: two nodes with WebTransport and URLs of their own. A join through node 2
 # of node 1's terminal names node 1's own URL, its certificate and the instance's URL to fall back
 # to, and joins at node 1's URL over WebTransport with neither node carrying it (each node's

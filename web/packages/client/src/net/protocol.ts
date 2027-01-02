@@ -22,6 +22,7 @@ import type {
   Marks,
   Act,
   VideoCodec,
+  FilesMessage,
 } from '../swp/index.ts';
 
 /** `idle` until the first launch: the page connects only to attach. */
@@ -271,6 +272,8 @@ export type FromWorker =
   | { type: 'echoAcks'; acks: HeldAck[] }
   | { type: 'modes'; modes: ModesState }
   | { type: 'notice'; notice: NoticeState }
+  /** What the session's files have to say (control types 21 to 26). */
+  | { type: 'files'; message: FilesMessage }
   | { type: 'clipboard'; text: string }
   /** What was copied on a desktop's target (channel 6's `Text` or `Rich`): the
    * controller's alone. */
