@@ -1819,3 +1819,142 @@ async fn what_reaches_a_drained_node_and_is_new_goes_to_a_node_that_serves() {
     n1.trust.draining.send_replace(false);
     assert!(run_start(&n1).await.is_err(), "undrained, its own again");
 }
+
+/// A file address works at any node: a computer that opens it at node 2 gets a file of the
+/// session on node 1, and sends one back, with every byte through both nodes as it comes; and
+/// closed, it is over at both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_address_is_carried_to_the_session_s_node_both_ways() {
+    use crate::files::session::{Kind, Played, SessionFiles, Whose};
+    use salsa_control::audit::Event;
+    use salsa_proto::files::FilesMessage;
+    use serde_json::json;
+    const SESSION: &str = "s-0123456789abcdef01234567";
+    const SIZE: usize = 5 * 1024 * 1024 + 1;
+
+    async fn at(
+        state: &AppState,
+        method: &str,
+        path: &str,
+        body: Body,
+    ) -> axum::response::Response {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", state.config.listen.to_string())
+            .header("accept", "*/*")
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        let answer = tower::ServiceExt::oneshot(crate::http::router(state.clone()), request);
+        answer.await.unwrap()
+    }
+    async fn all(answer: axum::response::Response) -> Vec<u8> {
+        let body = http_body_util::BodyExt::collect(answer.into_body()).await;
+        body.unwrap().to_bytes().to_vec()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let n1 = node(dir.path(), 1).await;
+    let mut n2 = node(dir.path(), 2).await;
+    // The nodes of an instance have one key for what the store holds.
+    n2.db = n1.db.clone();
+    let _hub = crate::hub::Hub::register_live(&n1.sessions, SESSION, "dev", "hello", 1, vec![]);
+    let whose = Whose {
+        actor: "dev".into(),
+        session: SESSION.into(),
+        user: None,
+        target: "hello".into(),
+        kind: Kind::Vnc,
+    };
+    let (files, played) = SessionFiles::played(n1.files_setup(), whose, false);
+    let Played {
+        adapter: _adapter,
+        says: _says,
+        mut page,
+    } = played;
+    {
+        let mut hubs = n1.sessions.lock().unwrap();
+        let hub = hubs.get_mut(SESSION).unwrap();
+        hub.opener = Some(Arc::new(salsa_control::Principal::Dev));
+        hub.files = Some(files);
+    }
+    let opened = Event::SessionOpened {
+        kind: "vnc",
+        target: "hello".into(),
+        ssh_user: String::new(),
+        handle: None,
+        user: None,
+    };
+    let written = n1
+        .db
+        .run(move |s| s.audit_append("dev", SESSION, &opened, 1));
+    written.await.unwrap();
+
+    let api = |path: &str| format!("/api/v1/live-sessions/{SESSION}/{path}");
+    let (status, made) = dev_call(&n2, "POST", &api("link"), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let url = made["url"].as_str().unwrap();
+    let path = url[url.find("/f/").unwrap()..].to_owned();
+    assert_eq!(
+        at(&n2, "GET", &path, Body::empty()).await.status(),
+        StatusCode::OK
+    );
+
+    // To the remote: node 2 is asked by both, the page and the remote.
+    let data: Vec<u8> = (0..SIZE).map(|i| (i / 251 + i) as u8).collect();
+    let body = json!({"direction": "upload", "way": "link",
+        "files": [{"name": "a b.bin", "size": SIZE}]});
+    let (status, t) = dev_call(&n2, "POST", &api("transfers"), Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{t}");
+    let read = tokio::spawn({
+        let (n2, path) = (n2.clone(), format!("{path}/get"));
+        async move { all(at(&n2, "GET", &path, Body::empty()).await).await }
+    });
+    let part = api(&format!(
+        "transfers/{}/files/0?offset=",
+        t["id"].as_str().unwrap()
+    ));
+    while !read.is_finished() {
+        let message = tokio::time::timeout(std::time::Duration::from_millis(50), page.recv());
+        let Ok(Some(FilesMessage::Wanted { offset, until, .. })) = message.await else {
+            continue;
+        };
+        // As the page does it: each answer says how far to go on.
+        let (mut from, mut until) = (offset, until);
+        while from < until {
+            let end = until.min(from + (1 << 20));
+            let piece = data[from as usize..end as usize].to_vec();
+            let put = at(&n2, "POST", &format!("{part}{from}"), piece.into()).await;
+            assert!(put.status().is_success(), "{}", put.status());
+            let answer: Value = serde_json::from_slice(&all(put).await).unwrap();
+            (from, until) = (end, answer["until"].as_u64().unwrap());
+        }
+    }
+    assert!(read.await.unwrap() == data);
+
+    // And back.
+    let put = tokio::spawn({
+        let (n2, path, data) = (n2.clone(), format!("{path}/back.bin"), data.clone());
+        async move { at(&n2, "PUT", &path, data.into()).await.status() }
+    });
+    let offer = loop {
+        match page.recv().await.unwrap() {
+            FilesMessage::Copied { offer, .. } => break offer,
+            _ => continue,
+        }
+    };
+    let body = json!({"direction": "download", "way": "link", "offer": offer});
+    let (status, t) = dev_call(&n2, "POST", &api("transfers"), Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{t}");
+    let got = at(&n2, "GET", t["url"].as_str().unwrap(), Body::empty()).await;
+    assert!(all(got).await == data);
+    assert_eq!(put.await.unwrap(), StatusCode::OK);
+
+    let (status, _) = dev_call(&n2, "POST", &api("link/close"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for n in [&n1, &n2] {
+        let over = at(n, "GET", &path, Body::empty()).await;
+        assert_eq!(over.status(), StatusCode::NOT_FOUND);
+    }
+}

@@ -79,13 +79,16 @@ test("two sessions switched, the session menu used and the preferences saved wit
     await expect.poll(() => focused(page)).toBe('app-session-desktop');
     await noSidewaysScroll(page);
 
-    // The chord in the desktop; Shift+Tab past Ask and Agent to its tab; ArrowLeft to dev-ssh;
+    // The chord in the desktop; Shift+Tab past Ask, Files and Agent to its tab; ArrowLeft to dev-ssh;
     // Enter gives it the keyboard, and it takes keys.
     await expect(vnc.getByTestId('app-session-ask')).toBeVisible({ timeout: 15_000 });
     await keys.press('Control+Alt+Shift+Enter');
     await expect(vnc.getByTestId('app-session-fullscreen')).toBeFocused();
     await keys.press('Shift+Tab');
     await expect(vnc.getByTestId('app-session-ask')).toBeFocused();
+    await keys.press('Shift+Tab');
+    await expect(vnc.getByTestId('app-session-files')).toBeFocused();
+    await ringed(page);
     await keys.press('Shift+Tab');
     await expect(vnc.getByTestId('app-session-agent')).toBeFocused();
     await keys.press('Shift+Tab');
@@ -160,6 +163,8 @@ test("two sessions switched, the session menu used and the preferences saved wit
     await expect(ssh).toBeVisible();
     await expect.poll(() => focused(page)).toBe('app-session-terminal');
     await keys.press('Control+Alt+Shift+Enter');
+    await keys.press('Shift+Tab');
+    await expect(ssh.getByTestId('app-session-files')).toBeFocused();
     await keys.press('Shift+Tab');
     await expect(ssh.getByTestId('app-session-agent')).toBeFocused();
     await keys.press('Shift+Tab');

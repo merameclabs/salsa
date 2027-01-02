@@ -47,6 +47,12 @@
 //!                                       # "text", "text-html", "text-image" or "text-html-image"
 //! clipboard_max_image_bytes = 8388608   # optional: the most bytes of one image (a PNG), 1 to
 //!                                       # 8388608
+//! files = "both"                        # optional, for every kind: which directions people may
+//!                                       # move files in: "both", "upload", "download" or "off".
+//!                                       # A vnc or rdp target's default is its clipboard's
+//! files_via = "dev-host"                # optional, for vnc and rdp targets: the ssh target whose
+//!                                       # SFTP moves its files, as far as its own `files`
+//!                                       # allows too
 //!
 //! [jobs]                                # optional: shell jobs (the agent API)
 //! ttl_s = 86400                         # how long a finished job's spool directory is kept
@@ -392,6 +398,16 @@
 //! otlp = "https://collector.example.com:4318"   # https only; the entries go to its /v1/logs
 //! ```
 //!
+//! **Both modes** take `[files]`, every key optional: a person's file transfers. Which directions
+//! a target allows is the target's own.
+//!
+//! ```toml
+//! [files]
+//! max_bytes = 10000000000   # the largest file; any size without it
+//! part_bytes = 8388608      # the largest part of an upload, each a request: 262144–67108864
+//! links = true              # short addresses for a remote computer with no other way for files
+//! ```
+//!
 //! **Both modes** take `[dlp]`: a DLP webhook that decides each clipboard transfer
 //! of a desktop session, both ways, after the target's own policy (`salsa_ledger::dlp`). The
 //! transfer crosses only when the webhook answers 2xx with `{"allow": true}`: a refusal, any other
@@ -460,7 +476,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use salsa_control::inventory::{Osc52, RdpAudio, RdpClass, RdpLogin, RdpLoginInput};
+use salsa_control::inventory::{
+    Files as FileModes, Osc52, RdpAudio, RdpClass, RdpLogin, RdpLoginInput,
+};
 use salsa_control::rdp_login::{self, Style};
 use salsa_control::rdp_session_hosts::SessionHost;
 use salsa_control::store::Location;
@@ -674,6 +692,8 @@ pub struct Config {
     /// `[dlp]`: the webhook that decides each clipboard transfer, if one is set
     /// up.
     pub dlp: Option<Dlp>,
+    /// `[files]`: what a file transfer may be.
+    pub files: Files,
     /// `[storage]`: the bucket the recordings go to, if one is set up.
     pub storage: Option<Storage>,
     /// `[x_displays]`: the X display of each desktop target, by the target's name, where a
@@ -1517,6 +1537,68 @@ struct SiemTable {
     port: Option<u16>,
     otlp: Option<String>,
     ca_file: Option<PathBuf>,
+}
+
+/// `[files]`: a person's file transfers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Files {
+    /// The largest file that moves, in bytes; any size without one.
+    pub max_bytes: Option<u64>,
+    /// The largest part of an upload, in bytes: each is a request of its own, so a proxy before
+    /// Salsa needs to take no larger one.
+    pub part_bytes: u64,
+    /// Whether a person may move files by an address that the remote computer opens, which needs
+    /// no sign-in there.
+    pub links: bool,
+}
+
+/// `[files] part_bytes`'s default and range.
+pub const DEFAULT_PART_BYTES: u64 = 8 * 1024 * 1024;
+pub const PART_BYTES: RangeInclusive<u64> = 256 * 1024..=64 * 1024 * 1024;
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            max_bytes: None,
+            part_bytes: DEFAULT_PART_BYTES,
+            links: true,
+        }
+    }
+}
+
+/// `[files]`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilesTable {
+    max_bytes: Option<u64>,
+    part_bytes: Option<u64>,
+    links: Option<bool>,
+}
+
+/// `[files]`, checked.
+fn files(table: Option<FilesTable>) -> Result<Files> {
+    let default = Files::default();
+    let Some(table) = table else {
+        return Ok(default);
+    };
+    if table.max_bytes == Some(0) {
+        bail!(
+            "[files] max_bytes is 0; it must be at least 1 (each target's files setting turns its transfers off)"
+        );
+    }
+    let part_bytes = table.part_bytes.unwrap_or(default.part_bytes);
+    if !PART_BYTES.contains(&part_bytes) {
+        bail!(
+            "[files] part_bytes is {part_bytes}; it must be from {} to {}",
+            PART_BYTES.start(),
+            PART_BYTES.end()
+        );
+    }
+    Ok(Files {
+        max_bytes: table.max_bytes,
+        part_bytes,
+        links: table.links.unwrap_or(default.links),
+    })
 }
 
 /// `[dlp]`: the webhook that decides each clipboard transfer.
@@ -2831,6 +2913,7 @@ impl Default for Config {
             telemetry: None,
             webhooks: Vec::new(),
             dlp: None,
+            files: Files::default(),
             storage: None,
             client_downloads: None,
             x_displays: Default::default(),
@@ -3038,6 +3121,8 @@ struct File {
     webhook: Vec<WebhookTable>,
     /// `[dlp]`, checked by [`dlp`].
     dlp: Option<DlpTable>,
+    /// `[files]`, checked by [`files`].
+    files: Option<FilesTable>,
     /// `[storage]`, checked by [`storage`].
     storage: Option<StorageTable>,
     /// `[x_displays]`, checked by [`x_displays`].
@@ -3673,6 +3758,10 @@ struct TargetTable {
     /// The rich clipboard's formats and image limit, as `clipboard`'s.
     clipboard_formats: Option<toml::Value>,
     clipboard_max_image_bytes: Option<toml::Value>,
+    /// Which directions files may move in. Any TOML value, as `clipboard`'s.
+    files: Option<toml::Value>,
+    /// The ssh target whose SFTP moves a vnc or rdp target's files; an ssh target refuses it.
+    files_via: Option<String>,
     /// An rdp target's login; other kinds refuse each key.
     auth: Option<String>,
     realm: Option<String>,
@@ -3903,7 +3992,7 @@ impl Config {
                 );
             }
             if t.kind == TargetKind::Ssh {
-                // The clipboard policy is a desktop's.
+                // The clipboard policy is a desktop's, and so is a files connection.
                 for (given, key) in [
                     (t.clipboard.is_some(), "clipboard"),
                     (t.clipboard_max_bytes.is_some(), "clipboard_max_bytes"),
@@ -3912,6 +4001,7 @@ impl Config {
                         t.clipboard_max_image_bytes.is_some(),
                         "clipboard_max_image_bytes",
                     ),
+                    (t.files_via.is_some(), "files_via"),
                 ] {
                     if given {
                         bail!(
@@ -4056,6 +4146,26 @@ impl Config {
                 .map_err(|e| anyhow!(e))?;
                 policy
             };
+            let files = match &t.files {
+                None => None,
+                Some(toml::Value::String(mode)) => {
+                    Some(FileModes::check(&what("files"), mode).map_err(|e| anyhow!(e))?)
+                }
+                Some(v) => bail!(
+                    "{} must be one of {}; got {}",
+                    what("files"),
+                    FileModes::MODES.join(", "),
+                    toml_value(v)
+                ),
+            };
+            let desktop_files = files.unwrap_or(FileModes::following(&clipboard));
+            if let Some(via) = &t.files_via {
+                check(salsa_control::inventory::check_files_via(
+                    &what("files_via"),
+                    &t.name,
+                    via,
+                ))?;
+            }
             match t.kind {
                 TargetKind::Vnc => {
                     // A user is for Apple Remote Desktop authentication, or VeNCrypt's Plain,
@@ -4096,13 +4206,15 @@ impl Config {
                         (&what("cert_ca"), t.cert_ca.as_deref()),
                     )
                     .map_err(|e| anyhow!(e))?;
-                    targets.push(
-                        Target::vnc(t.name, host, port, password_ref, tags)
+                    targets.push(Target {
+                        files: desktop_files,
+                        files_via: t.files_via,
+                        ..Target::vnc(t.name, host, port, password_ref, tags)
                             .with_vnc_user(user)
                             .with_vnc_cert(trust)
                             .with_clipboard(clipboard)
-                            .with_websocket(websocket),
-                    );
+                            .with_websocket(websocket)
+                    });
                     continue;
                 }
                 TargetKind::Rdp => {
@@ -4155,6 +4267,8 @@ impl Config {
                             rdp_class,
                             rdp_session_hosts: session_hosts,
                             rdp_audio,
+                            files: desktop_files,
+                            files_via: t.files_via,
                             ..Target::rdp(t.name, host, port, user, password_ref, pin, tags, rdp)
                         }
                         .with_clipboard(clipboard),
@@ -4175,6 +4289,7 @@ impl Config {
                     (t.max_sessions.is_some(), "max_sessions"),
                     (t.sudo_path.is_some(), "sudo_path"),
                     (password_ref.is_some(), "password_ref"),
+                    (files.is_some(), "files"),
                 ];
                 if let Some((_, key)) = given.into_iter().find(|(given, _)| *given) {
                     bail!(
@@ -4245,13 +4360,13 @@ impl Config {
                 websocket,
                 sandbox: None,
                 client: false,
-                // The config has no key for it: `salsa target add --files`
-                // and the admin's form set it. A Proxmox console moves none.
+                // A Proxmox console moves none.
                 files: if console {
-                    salsa_control::inventory::Files::Off
+                    FileModes::Off
                 } else {
-                    salsa_control::inventory::Files::Both
+                    files.unwrap_or_default()
                 },
+                files_via: None,
                 rdp_class: RdpClass::Full,
                 rdp_session_hosts: Vec::new(),
                 rdp_audio: RdpAudio::On,
@@ -4402,6 +4517,7 @@ impl Config {
             telemetry: telemetry(file.telemetry, &resolve)?,
             webhooks: webhooks(file.webhook, &resolve, mode.is_some())?,
             dlp: dlp(file.dlp, &resolve)?,
+            files: files(file.files)?,
             storage: storage(file.storage, &resolve, mode.is_some())?,
             client_downloads: file
                 .client
@@ -4649,6 +4765,66 @@ mod tests {
             format!("{:#}", err.unwrap_err()),
             "target \"dev-ssh\" needs user, its SSH user"
         );
+    }
+
+    /// `files` for every kind of target, and a desktop's `files_via`: their defaults, and each
+    /// refusal, naming the key.
+    #[test]
+    fn config_files_and_files_via() {
+        let config = |kind: &str, extra: &str| {
+            let text = match kind {
+                "vnc" => format!(
+                    "[[target]]\nname = \"v\"\nkind = \"vnc\"\nhost = \"127.0.0.1\"\n\
+                     port = 5900\n{extra}"
+                ),
+                _ => target(extra),
+            };
+            Config::parse(&text, Path::new("."))
+                .map(|c| c.targets.into_iter().next().unwrap())
+                .map_err(|e| format!("{e:#}"))
+        };
+        for (kind, extra, files, via) in [
+            ("vnc", "", FileModes::Both, None),
+            (
+                "vnc",
+                "clipboard = \"to-remote\"\n",
+                FileModes::Upload,
+                None,
+            ),
+            (
+                "vnc",
+                "clipboard = \"off\"\nfiles = \"both\"\nfiles_via = \"host\"\n",
+                FileModes::Both,
+                Some("host"),
+            ),
+            ("ssh", "", FileModes::Both, None),
+            ("ssh", "files = \"download\"\n", FileModes::Download, None),
+        ] {
+            let t = config(kind, extra).unwrap();
+            assert_eq!((t.files, t.files_via.as_deref()), (files, via), "{extra}");
+        }
+        for (kind, extra, want) in [
+            (
+                "vnc",
+                "files = \"none\"\n",
+                "files must be one of both, upload, download, off; got \"none\"",
+            ),
+            (
+                "vnc",
+                "files = true\n",
+                "files must be one of both, upload, download, off; got true",
+            ),
+            ("vnc", "files_via = \"v\"\n", "files_via names this target"),
+            ("vnc", "files_via = \"No\"\n", "files_via: "),
+            (
+                "ssh",
+                "files_via = \"host\"\n",
+                "files_via is for vnc and rdp targets",
+            ),
+        ] {
+            let said = config(kind, extra).unwrap_err();
+            assert!(said.contains(want), "{extra}: {said}");
+        }
     }
 
     /// The rich clipboard: a desktop target's `clipboard_formats` and
@@ -6678,6 +6854,34 @@ mod tests {
         }
     }
 
+    /// `[files]`, in both modes: no limit without one, and a part's size within its range.
+    #[test]
+    fn files_limits_a_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = |text: &str| Config::parse_mode(text, dir.path(), Mode::Dev);
+        let err = |r: Result<Config>| format!("{:#}", r.expect_err("an error"));
+        assert_eq!(dev("").unwrap().files, Files::default());
+        assert_eq!(Files::default().max_bytes, None);
+        assert!(Files::default().links);
+        assert!(!dev("[files]\nlinks = false\n").unwrap().files.links);
+        let f = dev("[files]\nmax_bytes = 5000000000\npart_bytes = 1048576\n")
+            .unwrap()
+            .files;
+        assert_eq!((f.max_bytes, f.part_bytes), (Some(5_000_000_000), 1 << 20));
+        for bad in [
+            "max_bytes = 0",
+            "part_bytes = 1000",
+            "part_bytes = 1073741824",
+        ] {
+            let e = err(dev(&format!("[files]\n{bad}\n")));
+            assert!(
+                e.contains("[files] ") && e.contains("must be"),
+                "{bad}: {e}"
+            );
+        }
+        assert!(err(dev("[files]\nmax = 1\n")).contains("max"));
+    }
+
     /// `[dlp]`, in both modes: an https URL, a timeout within its range, and what
     /// the webhook is sent.
     #[test]
@@ -8000,6 +8204,7 @@ mod websocket_tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),

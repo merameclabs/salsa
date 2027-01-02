@@ -143,9 +143,22 @@ on a saved connection it is open from the start when one of them was changed.
 - **Clipboard**, for a desktop: both directions, one, or off, and the largest transfer.
 - **Sound**, for RDP: **Off** for a desktop nobody should hear (a kiosk, a shared lab machine).
   Salsa then doesn't take the host's sound at all.
-- **File transfers**, for SSH: what people may move from a terminal's Session menu: upload and
-  download, one of them, or off. Each transfer, and each one refused, is in the audit log as
-  `file.transferred`.
+- **File transfers**: what people may move in their sessions: upload and download, one of them, or
+  off, whatever way the files go. Each transfer, and each one refused, is in the audit log as
+  `file.transferred`, with the way it went. A desktop saved before it had this setting follows its clipboard: where the
+  clipboard is off, so are files, until you choose.
+- **Move files over SSH**, for a desktop: an SSH connection, as a rule to the same computer, whose
+  SFTP shows the desktop's folders and moves its files. Without it an RDP desktop moves files by its
+  clipboard and a drive, and a VNC desktop, unless it is reached through the Salsa client, by a short
+  address that its person opens there, in a browser that isn't signed in. `file.link_made` and
+  `file.link_opened` in the audit log say when, and from which network address. To have no such
+  addresses on your server, set `[files] links = false`
+  ([what an address allows](../design/security.md#a-file-address)).
+  Whoever may open the desktop gets those files, as that connection's account: they need no right to
+  open the SSH connection, and get no terminal on it. Files go over it in the directions that both
+  the desktop's **File transfers** and the SSH connection's own allow: turn the SSH connection's off,
+  and every desktop that uses it stops moving files over it. An SSH connection in use this way can't
+  be deleted until the desktop names another, or none.
 
 **Save**, and the list says "Saved web-1". What the server refuses is listed over the form and
 said under its field, until you change that field. In the pictures' walk, a second connection
@@ -418,6 +431,7 @@ the first skipped, and keeps the connections and secrets that exist as they are.
 | In Guacamole | In Salsa |
 |---|---|
 | An SSH, VNC or RDP connection | A connection named after it (`Web 1` becomes `web-1`), with its host, port and account. Its password goes to the vault as `web-1-password`, bound to it alone |
+| An RDP or VNC connection's SFTP | An SSH connection of its own, `web-1-files`, with the desktop's directions, which the desktop moves its files over. An SSH connection to the same host and account is used instead, where its own File transfers allow as much. Nobody gets a role on the new one |
 | A connection group | A folder (`Floor 3/East` becomes `floor-3/east`) with its connections in it |
 | A user group | A role, `guac-` and its name (`Ops` becomes `guac-ops`), on its connections |
 | A user's own connections | A role of theirs, `guac-user-` and their name |
@@ -429,8 +443,8 @@ What to know before you run it:
 
 - **Each connection needs its host's pin**, since Salsa trusts a host only by its pin. An SSH
   connection's `host-key` and an RDP connection's SHA-256 `cert-fingerprints` give it. A
-  connection with neither is skipped and reported: give its pin and run the import again, with
-  `--pin web-1=SHA256:…` (what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on the
+  connection with neither is skipped and reported, and so is a desktop's SFTP with no
+  `sftp-host-key`: give its pin and run the import again, with `--pin web-1=SHA256:…` (what `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on the
   host) or, for RDP, the certificate's SHA-256 in hex.
 - **SSH connections log in with Salsa's certificates.** Add the key `salsa ca show` prints to
   each host's `TrustedUserCAKeys`, and the principal `web-1/USER` to its
@@ -449,7 +463,8 @@ What to know before you run it:
   the folder later. A role that may use only some of them keeps those connections one by one. A
   balancing group becomes a folder, with each of its connections a connection of its own. A
   group nested more than 8 deep puts its connections in its folder at that depth.
-- **Other settings** map where Salsa has them: SFTP's switches become **File transfers**,
+- **Other settings** map where Salsa has them: the switches of SFTP and of an RDP drive become
+  **File transfers** (off where Guacamole had neither),
   `disable-copy` and `disable-paste` the clipboard's direction, `disable-audio` an RDP
   connection's **Sound** off. The report names every one it leaves out or does its own way.
 - **Nobody becomes an admin or an auditor.** Grant those roles yourself.

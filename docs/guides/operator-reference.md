@@ -72,6 +72,9 @@ with `-`.
 | `[pre_auth]` | `per_address` | `64` | [Connections before sign-in](operator-upkeep.md#connections-before-sign-in): 1 to 1000000. |
 | | `quic_retry_above` | `256` | 0 to 1000000. |
 | | `uncapped` | `["127.0.0.1", "::1"]` | Addresses (not ranges) no cap applies to. |
+| `[files]` | `max_bytes` | none | The largest file people may move, in bytes; without it, any size. |
+| | `part_bytes` | `8388608` | The largest part of an upload, 262144 to 67108864. Each part is a request of its own: a proxy in front of Salsa must let a body this large through. |
+| | `links` | `true` | Whether a desktop with no other way for files has a [short address](../design/security.md#a-file-address) for them, which its own browser opens with no sign-in. |
 | `[resync]` | `events_per_s` | `50` | How fast sessions resume after an edge starts again: 1 to 100000 ([When a process dies](operator-upkeep.md#when-a-process-dies)). |
 | | `bytes_per_s` | `50000000` | 100000 to 100000000000. |
 | `[sandboxes]` | `domains`, `cidrs` | `[]` | Where agents' own sandbox targets may be: at most 64 each ([WebSocket targets and sandboxes](../server-reference.md#websocket-targets-and-sandboxes)). |
@@ -115,7 +118,7 @@ with `-`.
 | | `encode_units` | 9 per CPU | 1 to 1000000. |
 | | `lean_launch` | `true` | |
 | `[x_displays]` | `TARGET` | | `":N"`, `"SSH_TARGET:N"` or `"SSH_TARGET:windows"`: at most 256 ([Window titles for the policy](operator-agents.md#window-titles-for-the-policy)). |
-| `[dlp]` | `url` | required | A webhook that decides each clipboard transfer ([Keyboard and clipboard](../desktops.md#keyboard-and-clipboard)). |
+| `[dlp]` | `url` | required | A webhook that decides each clipboard and file transfer of a desktop ([Keyboard and clipboard](../desktops.md#keyboard-and-clipboard)). |
 | | `ca_file` | none | |
 | | `timeout_ms` | `2000` | 100 to 10000. |
 | | `send` | `"content"` | Or `"digest"`. |
@@ -286,6 +289,7 @@ agents](agents.md) covers them.
 | `/api/v1/…` | The REST API ([its document](../../api/openapi.json)). |
 | `/healthz`, `/readyz` | Health, and readiness for a load balancer. |
 | `/download/salsa-client-OS-ARCH` | The Salsa client's builds. |
+| `/f/CODE` | [Files by an address](../design/security.md#a-file-address), for a remote computer's own browser. Off with `[files] links = false`. |
 | `/licences/LICENSE`, `/licences/NOTICE`, `/licences/THIRD-PARTY-NOTICES` | Salsa's licence and notices. |
 | `/teams/messages`, `/slack/events`, `/discord/interactions` | The chat bots' endpoints. |
 | `/api/tokens`, `/guacamole/…` | Guacamole's addresses, with `[guacamole_json]`. |

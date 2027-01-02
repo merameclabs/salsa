@@ -438,7 +438,7 @@ async fn session(
         prompts: None,
     };
     let connected = tokio::select! {
-        connected = crate::connect(&target, dial, websocket, &mut exchange, login) => connected,
+        connected = crate::connect(&target, dial, websocket, &mut exchange, login, crate::SSH_WINDOW) => connected,
         _ = stop.wait_for(|&s| s) => {
             end(End::Closed);
             return Ok(());
@@ -3164,6 +3164,26 @@ mod tests {
                 .unwrap();
             assert!(ended_at < counted_at, "{seen:?}");
             assert!(!said.contains(&stays.job.id));
+
+            // A job outlives its session, and so would this one the test: it is stopped.
+            let order = KillOrder {
+                id: 1,
+                jobs: Vec::new(),
+                grace_ms: 1000,
+            };
+            engine.clone().kill(order).await;
+            let killed = from.try_iter().find_map(|m| match m {
+                FromAdapter::Killed { stopped, error, .. } => Some((stopped, error)),
+                _ => None,
+            });
+            assert_eq!(killed, Some((vec![stays.job.id.clone()], None)));
+            let spool = sshd.info().dir.join("home").join(script::SPOOL);
+            let exit = spool.join(&stays.job.id).join("exit");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !exit.exists() {
+                assert!(Instant::now() < deadline, "the job never stopped");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         });
     }
 

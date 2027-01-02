@@ -63,9 +63,10 @@ SSH_WS = {**SSH, "address": {"type": "websocket", "url": "wss://a.example/ssh",
                              "headers": [{"name": "x-token", "secret_ref": "tok-1"}], "cert_sha256": None},
           "host_trust": {"type": "ca", "public_key": ED25519}, "password_ref": "ssh-pw", "tags": ["prod"]}
 VNC = {"name": "", "kind": "vnc", "address": {"type": "tcp", "host": "192.0.2.11", "port": 5900},
-       "user": None, "password_ref": "vnc-pw", "cert_sha256": None, "cert_ca": None, "clipboard": {"mode": "both", "max_bytes": 1048576, "formats": "text-html-image", "max_image_bytes": 8388608}, "roles": [], "tags": []}
+       "user": None, "password_ref": "vnc-pw", "cert_sha256": None, "cert_ca": None, "clipboard": {"mode": "both", "max_bytes": 1048576, "formats": "text-html-image", "max_image_bytes": 8388608},
+       "files": "both", "files_via": None, "roles": [], "tags": []}
 VNC_WS = {**VNC, "address": {"type": "websocket", "url": "wss://b.example/websockify", "headers": [], "cert_sha256": HEX},
-          "password_ref": None, "clipboard": {"mode": "off", "max_bytes": 1, "formats": "text-html-image", "max_image_bytes": 8388608}}
+          "password_ref": None, "clipboard": {"mode": "off", "max_bytes": 1, "formats": "text-html-image", "max_image_bytes": 8388608}, "files": "download"}
 RDP = {"name": "", "kind": "rdp", "address": {"type": "tcp", "host": "win1.corp.example", "port": 3389},
        "cert_sha256": HEX,
        "login": {"auth": {"type": "kerberos", "realm": "CORP.EXAMPLE", "kdc": "tcp://kdc.corp.example",
@@ -73,7 +74,7 @@ RDP = {"name": "", "kind": "rdp", "address": {"type": "tcp", "host": "win1.corp.
                  "credentials": {"type": "vault", "user": "svc", "password_ref": "rdp-pw"},
                  "logon": "restricted-admin"},
        "clipboard": {"mode": "to-remote", "max_bytes": 4096, "formats": "text-html-image", "max_image_bytes": 8388608}, "audio": "on",
-       "class": "full", "session_hosts": [], "roles": ["ops", "lab"], "tags": []}
+       "class": "full", "session_hosts": [], "files": "off", "files_via": None, "roles": ["ops", "lab"], "tags": []}
 RDP_NTLM = {**RDP, "address": {"type": "tcp", "host": "192.0.2.12", "port": 3389}, "class": "lean", "audio": "off",
             "login": {"auth": {"type": "ntlm"}, "credentials": {"type": "prompt"}, "logon": "delegate"}}
 RDP_PROXY = copy.deepcopy(RDP)
@@ -130,7 +131,8 @@ BROKEN = [
     ("ssh", "password_ref", "Bad Ref"), ("ssh", "max_sessions", 1), ("ssh", "max_sessions", 257),
     ("ssh", "sudo_path", "sudo"), ("ssh", "osc52", "allow"), ("ssh", "osc8_schemes", ["javascript"]),
     ("ssh", "osc8_schemes", ["http", "http"]), ("ssh", "osc8_schemes", ["Http"]),
-    ("ssh", "files", "all"), ("ssh", "files", True),
+    ("ssh", "files", "all"), ("ssh", "files", True), ("vnc", "files", "all"), ("vnc", "files", None), ("rdp", "files", True),
+    ("vnc", "files_via", "Bad Name"), ("rdp", "files_via", 5), ("ssh", "files_via", "other"),
     ("ssh", "roles", ["Ops"]), ("ssh", "roles", ["ops", "ops"]), ("ssh", "tags", [f"t{i}" for i in range(17)]),
     ("ssh", "tags", ["a", "a"]), ("ssh-ws", "address/url", "ws://a.example/ssh"),
     ("ssh-ws", "address/url", "wss://" + "a" * 2050), ("ssh-ws", "address/headers/0/name", "bad header"),
@@ -150,6 +152,8 @@ BROKEN = [
 
 # The rules the schema can't say: (base, path, value, pointer).
 SERVER_ONLY = [
+    # A desktop's files go over an ssh target that is there.
+    ("vnc", "files_via", "no-such-target", "/files_via"),
     # ARD sends a vnc target's user with its password: a user without one is refused.
     ("vnc-ard", "password_ref", None, "/user"),
     # A vnc target's own pin is its VNC server's (VeNCrypt), for a tcp address alone.
@@ -184,6 +188,9 @@ NORMALIZED = [
     ("rdp", "roles", ["z", "a"], ["a", "z"]),
     ("ssh-ws", "host_trust/public_key", f"# a comment\n{ED25519} host-ca\n", ED25519),
     ("rdp-ntlm-vault", "login/logon", None, "delegate"),
+    # Left out, a new desktop's files go as its clipboard does, over no ssh target.
+    ("vnc", "files", REMOVE, "both"), ("vnc-ws", "files", REMOVE, "off"), ("rdp", "files", REMOVE, "upload"),
+    ("vnc", "files_via", REMOVE, None),
 ]
 
 SECRETS_OK = [{"value": "abcdefgh", "targets": ["t1"]}, {"value": "x" * 1024, "targets": [f"t{i}" for i in range(64)]},
@@ -262,6 +269,7 @@ def main(argv: list[str]) -> int:
         return Draft202012Validator({"$ref": f"{DOC_URI}#/components/schemas/{name}"}, registry=registry)
 
     settings = validator("TargetSettings")
+    answered = validator("TargetSettingsAnswer")
     secret = validator("SecretWrite")
     n = 0
 
@@ -277,6 +285,8 @@ def main(argv: list[str]) -> int:
             if status != 201 or not isinstance(answer, dict):
                 bad(f"the schema accepts {shown}, but the server answered {status}: {json.dumps(answer)[:300]}")
                 return
+            if not answered.is_valid(answer.get("settings")):
+                bad(f"{name}'s answer breaks TargetSettingsAnswer: {json.dumps(answer.get('settings'))[:300]}")
             want = read_back if read_back is not None else normalize(body)
             if answer.get("settings") != want:
                 bad(f"{name} read back as {json.dumps(answer.get('settings'))[:300]}, not {json.dumps(want)[:300]}")

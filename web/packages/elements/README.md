@@ -134,9 +134,26 @@ answers a `FileTransfer` (`id`, `ended`, a promise of its last `TransferDetail` 
 and `cancel()`), and `salsa-transfer` (`CustomEvent<TransferDetail>`) fires at each change: `state`
 `waiting` (at most `MAX_TRANSFERS`, 4, go at once), `going` (`done` of `total` bytes), then `done` (a
 download's `file`, a `Blob`; an upload's absolute `path`), `failed` (`error`: Salsa's `code` and its
-reason) or `cancelled`. An upload over `MAX_FILE_BYTES` (1 GiB) fails at once, `too_large`, unsent.
+reason) or `cancelled`. Each file is one request, and a download is held in the page's memory: for
+large files use `fileMoves`, below.
 Each throws a `TypeError` without `files` or a path, and an `InvalidStateError` without an open
 session. Removing the element cancels what it still moves.
+
+**Files of any size.** With a `fileAccess`, both elements have `fileMoves` while their session is open
+(`@salsa/client`'s `FileMoves`): uploads in parts that go on after a broken connection, whole
+folders, downloads the browser saves itself, and the target's folders. On an RDP desktop an upload
+goes on its clipboard for the person to paste, and the files they copy there are in
+`fileMoves.copied`. `salsa-files` (`CustomEvent<FilesDetail>`: the `list` of transfers and
+what was `copied`) fires at each change. The attribute `file-drop` uploads what is dropped on the
+element, the best way the target has.
+
+```js
+import { fileGrantAccess } from '@salsa/client';
+
+desktop.fileAccess = fileGrantAccess(askTheBackendForAGrant); // as fileGrantSource's
+desktop.fileDrop = true;
+desktop.addEventListener('salsa-files', (e) => draw(e.detail.list, e.detail.copied));
+```
 
 **Watching an agent and taking over.** `join(session)` with an agent session's handle watches it
 (the server lets a person watch their own agents' sessions). `salsa-lease` then says who acts on

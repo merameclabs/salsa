@@ -188,11 +188,12 @@ fn run(args: &Args, dial: OwnedFd, recording: Option<Result<std::fs::File, Strin
             | ToAdapter::OpenExec { .. }
             | ToAdapter::OpenVnc { .. }
             | ToAdapter::OpenRdp { .. }
+            | ToAdapter::OpenFiles { .. }
             | ToAdapter::Fetch { .. }),
         ) => open,
         Some(ToAdapter::Shutdown) | None => return Ok(()),
         Some(other) => {
-            anyhow::bail!("expected Open, OpenExec, OpenVnc, OpenRdp or Fetch, got {other:?}")
+            anyhow::bail!("expected an Open, OpenFiles or Fetch, got {other:?}")
         }
     };
     // It records exactly when it has fd 5 and `Open.recording` (or `OpenExec.recording`); any
@@ -231,6 +232,9 @@ fn run(args: &Args, dial: OwnedFd, recording: Option<Result<std::fs::File, Strin
     if let ToAdapter::Fetch { kind, host, port } = first {
         return fetch::run(&args.session, ipc, kind, &host, port, dial);
     }
+    if let ToAdapter::OpenFiles { source } = first {
+        return files::connection::run(&args.session, ipc, source, dial);
+    }
     // A desktop session holds no SSH key.
     if let ToAdapter::OpenVnc {
         target,
@@ -260,6 +264,7 @@ fn run(args: &Args, dial: OwnedFd, recording: Option<Result<std::fs::File, Strin
         width,
         height,
         clipboard,
+        files,
         agent,
         profile,
         keyboard,
@@ -280,6 +285,7 @@ fn run(args: &Args, dial: OwnedFd, recording: Option<Result<std::fs::File, Strin
             width,
             height,
             clipboard,
+            files,
             agent,
             // An agent's session is always Text, whatever it was sent.
             profile: if agent {
@@ -720,6 +726,7 @@ fn ipc_reader(
                 | ToAdapter::OpenExec { .. }
                 | ToAdapter::OpenVnc { .. }
                 | ToAdapter::OpenRdp { .. }
+                | ToAdapter::OpenFiles { .. }
                 | ToAdapter::Fetch { .. },
             )) => {
                 tracing::warn!("ignoring a second Open");
@@ -741,7 +748,12 @@ fn ipc_reader(
                 | ToAdapter::Jpeg { .. }
                 | ToAdapter::Paced { .. }
                 | ToAdapter::Alive { .. }
-                | ToAdapter::DesktopResize { .. },
+                | ToAdapter::DesktopResize { .. }
+                | ToAdapter::FileOffer { .. }
+                | ToAdapter::FileOfferEnd { .. }
+                | ToAdapter::FileBytes { .. }
+                | ToAdapter::CopiedEnd { .. }
+                | ToAdapter::FileMark { .. },
             )) => {
                 tracing::warn!("ignoring desktop input in a terminal session");
                 true
@@ -983,7 +995,7 @@ async fn session(
     let handle = Arc::new(handle);
     // A watch session's account is the agent's: a person moves no files there.
     let transfers = match watch {
-        None => Ok(handle.clone()),
+        None => Ok(files::Source::Ssh(handle.clone())),
         Some(_) => Err("a watched job's terminal moves no files"),
     };
     let (files_stop, files_stopped) = tokio::sync::watch::channel(false);
@@ -1097,7 +1109,7 @@ async fn open(
     rows: u16,
     watch: Option<&str>,
 ) -> Result<(Handle<Client>, russh::Channel<client::Msg>, u64), Failure> {
-    let (handle, renew_at) = connect(target, dial, websocket, exchange, login).await?;
+    let (handle, renew_at) = connect(target, dial, websocket, exchange, login, SSH_WINDOW).await?;
     let channel = pty_session(&handle, cols, rows, watch).await?;
     Ok((handle, channel, renew_at))
 }
@@ -1166,6 +1178,55 @@ pub(crate) struct Dialer {
 }
 
 impl Dialer {
+    /// The dialer's socket with nothing dialed yet: a Salsa client's files, whose streams
+    /// [`Self::files`] gives.
+    pub(crate) async fn connect(dial: OwnedFd) -> Result<Self, Failure> {
+        let unreachable = |message: String| {
+            fail(
+                FailCode::TargetUnreachable,
+                format!("the dialer: {message}"),
+            )
+        };
+        let socket = IpcSocket::from_owned(dial).map_err(|e| unreachable(e.to_string()))?;
+        let version = ipc::DIAL_IPC_VERSION;
+        let greeted = pause::timeout(DIAL_TIMEOUT, async {
+            socket.send_hello(version).await?;
+            socket.recv_hello(version).await
+        })
+        .await;
+        match greeted {
+            Ok(Ok(())) => Ok(Self { socket }),
+            Ok(Err(e)) => Err(unreachable(e.to_string())),
+            Err(_) => Err(unreachable("it didn't answer".into())),
+        }
+    }
+
+    /// A stream to the file server of the binding's Salsa client, which speaks SFTP.
+    pub(crate) async fn files(&mut self) -> Result<tokio::net::UnixStream, ipc::JobError> {
+        let unavailable =
+            |message: String| exec::error(ipc::JobErrorCode::TargetUnavailable, message);
+        let socket = &self.socket;
+        let asked = pause::timeout(DIAL_TIMEOUT, async {
+            socket.send(&DialRequest::Files).await?;
+            socket.recv_fds::<DialReply>().await
+        })
+        .await;
+        match asked {
+            Ok(Ok(Some((DialReply::Dialed { .. }, fds)))) => {
+                let fd = fds.into_iter().next().expect("Dialed carries one fd");
+                let stream = std::os::unix::net::UnixStream::from(fd);
+                stream
+                    .set_nonblocking(true)
+                    .and_then(|()| tokio::net::UnixStream::from_std(stream))
+                    .map_err(|e| unavailable(format!("the client's stream: {e}")))
+            }
+            // Its words are for the person: nobody is signed in there, its files are off.
+            Ok(Ok(Some((DialReply::Failed { message, .. }, _)))) => Err(unavailable(message)),
+            Ok(Ok(None)) | Err(_) => Err(unavailable("the dialer didn't answer".into())),
+            Ok(Err(e)) => Err(unavailable(format!("the dialer: {e}"))),
+        }
+    }
+
     /// Dials the binding's target: its connection, and the dialer for later `Kdc` dials.
     pub(crate) async fn target(dial: OwnedFd) -> Result<(tokio::net::TcpStream, Self), Failure> {
         let unreachable = |message: String| fail(FailCode::TargetUnreachable, message);
@@ -1265,13 +1326,15 @@ impl rdp::kdc::DialKdc for &mut Dialer {
 /// in: with the session's first certificate, then with whatever else
 /// the login chain may use ([`login`]). The certificate is asked for before
 /// the dial, so its round trip overlaps the connection's. Shell sessions and agent sessions
-/// (`exec`) share it. Returns the certificate's `renew_at`.
+/// (`exec`) share it, and a files connection, whose channels have a larger `window`. Returns the
+/// certificate's `renew_at`.
 pub(crate) async fn connect(
     target: &SshTarget,
     dial_fd: OwnedFd,
     websocket: Option<WebSocketTransport>,
     exchange: &mut Exchange,
     login: login::Login,
+    window: u32,
 ) -> Result<(Handle<Client>, u64), Failure> {
     // A person's terminal on a Proxmox console is `proxmox::terminal`'s; nothing else opens one
     // (the edge refuses an agent's session before this).
@@ -1314,7 +1377,7 @@ pub(crate) async fn connect(
         keepalive_interval: Some(KEEPALIVE_INTERVAL),
         keepalive_max: KEEPALIVE_MAX,
         nodelay: true,
-        window_size: SSH_WINDOW,
+        window_size: window,
         // A pinned target is offered no certificate algorithm, so it presents the key it pinned;
         // a host-CA target is offered them ahead of plain keys.
         preferred: russh::Preferred {

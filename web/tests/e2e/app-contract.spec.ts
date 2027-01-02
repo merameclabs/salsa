@@ -155,7 +155,8 @@ test('every request the app makes is an operation of api/openapi.json or a sign-
   // with the runs in one read that waits for a change;
   // Home reads the targets the person opened last; home's task box
   // reads the person's targets, providers and skills, as the runs view's form does;
-  // home reads the folders at the top).
-  expect([...called].sort()).toEqual(['launch_create', 'me', 'preferences_get', 'provider_list', 'recent_target_list', 'skill_list', 'target_get', 'target_group_list', 'target_list', 'waiting_get']);
+  // home reads the folders at the top; an open session reads the ways it moves files, for its
+  // Files button).
+  expect([...called].sort()).toEqual(['launch_create', 'me', 'preferences_get', 'provider_list', 'recent_target_list', 'session_files', 'skill_list', 'target_get', 'target_group_list', 'target_list', 'waiting_get']);
   expect(violations).toEqual([]);
 });

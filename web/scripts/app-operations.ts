@@ -4,7 +4,9 @@
 // operation in api/openapi.json, and holds each to what an embedder's backend calls with: DPoP.
 // A call whose operation takes a person's sign-in alone is one an embedder's backend can't make,
 // so HEADLESS says why it doesn't need to (a person's own), or which DPoP operation does it
-// instead. app-operations.test.ts runs it on the app.
+// instead. The app hands @salsa/client's transfer engine a session's URL, and the engine makes the
+// session's file requests under it: each of those is found in the contract too, and held to what an
+// embedder's page calls with, the session's file grant. app-operations.test.ts runs it on the app.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,8 +53,8 @@ export const HEADLESS: Readonly<Record<string, Headless>> = {
   chat_link_get: { person: "a person's links in chats (Microsoft Teams, Slack, Discord), for her notifications" },
   chat_link_code: { person: "a person's links in chats (Microsoft Teams, Slack, Discord), for her notifications" },
   chat_link_delete: { person: "a person's links in chats (Microsoft Teams, Slack, Discord), for her notifications" },
-  session_file_download: { person: "a file of a person's own terminal session, which only its opener moves: an embed session's are the embed kit's own" },
-  session_file_upload: { person: "a file of a person's own terminal session, which only its opener moves: an embed session's are the embed kit's own" },
+  session_link_create: { person: "a one-time address a person opens on the remote computer of her own session: an embedder's page moves files by the session's file grant" },
+  session_link_close: { person: "a one-time address a person opens on the remote computer of her own session: an embedder's page moves files by the session's file grant" },
   live_session_share: { person: "a person shares her own session with the people who may use its target: an embed session isn't shared, its embedder's user watches it by a ticket the backend mints" },
   live_session_ask_get: { person: "a person's Ask about her own desktop's screen: an embedder's backend starts its own runs (run_create), which see their own screens" },
   live_session_ask: { person: "a person's Ask about her own desktop's screen: an embedder's backend starts its own runs (run_create), which see their own screens" },
@@ -65,6 +67,11 @@ export interface Call {
   readonly method: string | null;
   /** The URL's path under /api/v1, each `${…}` as `{}` (`/me/approvals/{}/screen`), or null. */
   readonly url: string | null;
+  /** The URL's method, where it isn't a GET. */
+  readonly http?: string;
+  /** `base`: the URL is a session's, which the app hands the transfer engine (a `FilesAccess`).
+   * `request`: the engine makes this request under one. */
+  readonly engine?: 'base' | 'request';
 }
 
 /** An operation of the contract: its method, path and security schemes. */
@@ -135,6 +142,13 @@ export function moduleCalls(file: string, source: string): Call[] {
     isNode(node) && node.type === 'TSTypeReference' && types.has((node['typeName'] as Node)['name'] as string);
   const typed = new Set<Node>();
   const calls: Call[] = [];
+  // The URLs of a `FilesAccess`'s answer: `{ url, authorization }`.
+  const bases = new Set<unknown>();
+  walk(program, (node) => {
+    if (node.type !== 'ObjectExpression') return;
+    const field = (name: string) => (node['properties'] as Node[]).find((p) => p.type === 'Property' && (p['key'] as Node)['name'] === name);
+    if (field('authorization') !== undefined) bases.add(field('url')?.['value']);
+  });
   walk(program, (node) => {
     if (node.type === 'TSTypeReference' && !isApi(node)) {
       const name = (node['typeName'] as Node)['name'];
@@ -169,7 +183,7 @@ export function moduleCalls(file: string, source: string): Call[] {
     }
     if (node.type === 'TemplateLiteral') {
       const quasis = (node['quasis'] as Array<{ value: { raw: string } }>).map((q) => q.value.raw);
-      if (quasis[0]!.startsWith(API_V1)) calls.push({ where: line(node), method: null, url: urlPath(quasis.join('{}')) });
+      if (quasis[0]!.startsWith(API_V1)) calls.push({ where: line(node), method: null, url: urlPath(quasis.join('{}')), ...(bases.has(node) ? { engine: 'base' as const } : {}) });
     }
   });
   return calls;
@@ -178,6 +192,35 @@ export function moduleCalls(file: string, source: string): Call[] {
 /** A URL's path under /api/v1, without its query. */
 function urlPath(url: string): string {
   return `/${url.slice(API_V1.length).split(/[?#]/)[0]}`;
+}
+
+/**
+ * The requests the transfer engine (@salsa/client's file-transfers.ts) makes under a session's URL:
+ * each call of its `#json(method, path)`, and of its `#put(path)`, which posts a part. Throws on one
+ * whose method or path it can't tell.
+ */
+export function engineCalls(file: string, source: string): Call[] {
+  const calls: Call[] = [];
+  walk(parse(file, source), (node) => {
+    const callee = node.type === 'CallExpression' ? (node['callee'] as Node) : null;
+    const property = callee?.type === 'MemberExpression' ? (callee['property'] as Node) : null;
+    if (property?.type !== 'PrivateIdentifier' || (property['name'] !== 'json' && property['name'] !== 'put')) return;
+    const where = `${file}:${source.slice(0, node['start'] as number).split('\n').length}`;
+    const texts = (node['arguments'] as Node[]).map((a) =>
+      a.type === 'TemplateLiteral' ? (a['quasis'] as Array<{ value: { raw: string } }>).map((q) => q.value.raw).join('{}') : a.type === 'Literal' ? a['value'] : null,
+    );
+    const [http, url] = property['name'] === 'put' ? ['POST', texts[0]] : texts;
+    if (typeof http !== 'string' || typeof url !== 'string') {
+      throw new Error(`${where}: #${property['name'] as string} of no written method and path: write both, so that the engine's requests can be told (web/scripts/app-operations.ts)`);
+    }
+    calls.push({ where, method: null, url: url.split('?')[0]!, http, engine: 'request' });
+  });
+  return calls;
+}
+
+/** `calls`, with the engine's requests under each URL it is handed in that URL's place. */
+export function withEngine(calls: readonly Call[], engine: readonly Call[]): Call[] {
+  return calls.flatMap((c) => (c.engine !== 'base' ? [c] : engine.map((e) => ({ ...e, url: `${c.url}${e.url}` }))));
 }
 
 /** Each method of the generated `Api` class (@salsa/api's api.ts), and the operation it calls. */
@@ -217,6 +260,9 @@ export function headless(op: Operation): boolean {
   return op.security.length === 0 || op.security.some((schemes) => schemes.length === 1 && schemes[0] === 'dpop');
 }
 
+/** Whether an embedder's page can call `op` by itself: it takes the session's file grant alone. */
+const granted = (op: Operation): boolean => op.security.some((schemes) => schemes.length === 1 && schemes[0] === 'files');
+
 /** What the app does, found in the contract: each operation the app calls, and where. */
 export interface Walk {
   readonly operations: ReadonlyMap<string, readonly string[]>;
@@ -233,6 +279,7 @@ export function walkCalls(
 ): Walk {
   const problems: string[] = [];
   const operations = new Map<string, string[]>();
+  const byGrant = new Set<string>();
   const found = (op: string, where: string) => operations.set(op, [...(operations.get(op) ?? []), where]);
   for (const call of calls) {
     if (call.method !== null) {
@@ -246,14 +293,18 @@ export function walkCalls(
       }
       continue;
     }
-    // A URL the browser loads is a GET.
+    // A URL the browser loads is a GET; the engine's requests say what they are.
+    const http = call.http ?? 'GET';
     const pattern = (p: string) => p.replace(/\{[^}]*\}/g, '{}');
-    const match = [...contract].find(([, o]) => o.method === 'GET' && pattern(o.path) === call.url);
-    if (match === undefined) problems.push(`${call.where}: GET /api/v1${call.url} is no operation of api/openapi.json`);
-    else found(match[0], call.where);
+    const match = [...contract].find(([, o]) => o.method === http && pattern(o.path) === call.url);
+    if (match === undefined) problems.push(`${call.where}: ${http} /api/v1${call.url} is no operation of api/openapi.json`);
+    else {
+      found(match[0], call.where);
+      if (call.engine === 'request' && granted(match[1])) byGrant.add(match[0]);
+    }
   }
   for (const [op, where] of operations) {
-    if (headless(contract.get(op)!) || op in table) continue;
+    if (headless(contract.get(op)!) || byGrant.has(op) || op in table) continue;
     problems.push(
       `${where[0]}: the app calls ${op}, which an embedder's backend can't (its security is a person's sign-in alone): ` +
         "give it DPoP, or say in HEADLESS (web/scripts/app-operations.ts) why a backend doesn't need it",
@@ -262,6 +313,7 @@ export function walkCalls(
   for (const [op, why] of Object.entries(table)) {
     const operation = contract.get(op);
     if (!operations.has(op)) problems.push(`HEADLESS names ${op}, which the app doesn't call: take it off`);
+    else if (byGrant.has(op)) problems.push(`HEADLESS names ${op}, which takes the file grant now: take it off`);
     else if (headless(operation!)) problems.push(`HEADLESS names ${op}, which takes DPoP now: take it off`);
     if ('instead' in why) {
       const instead = contract.get(why.instead);
@@ -285,7 +337,8 @@ export function appModules(web: string): string[] {
 export function walkApp(web: string): Walk {
   const root = path.dirname(web);
   const calls = appModules(web).flatMap((file) => moduleCalls(path.relative(root, file), readFileSync(file, 'utf8')));
+  const engine = path.join(web, 'packages', 'client', 'src', 'file-transfers.ts');
   const methods = apiMethods(readFileSync(path.join(web, 'packages', 'api', 'src', 'api.ts'), 'utf8'));
   const contract = contractOperations(JSON.parse(readFileSync(path.join(root, 'api', 'openapi.json'), 'utf8')));
-  return walkCalls(calls, methods, contract);
+  return walkCalls(withEngine(calls, engineCalls(path.relative(root, engine), readFileSync(engine, 'utf8'))), methods, contract);
 }

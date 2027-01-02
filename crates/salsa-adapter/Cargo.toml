@@ -60,6 +60,8 @@ salsa-term.workspace = true
 salsa-xwindow = { path = "../salsa-xwindow" }
 serde_json.workspace = true
 sha2.workspace = true
+# The host's socket holds little it hasn't sent (rdp/bulk.rs), so that keys pass files.
+socket2.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 # RFB and SSH over WebSocket: the framing; the upgrade is the adapter's.

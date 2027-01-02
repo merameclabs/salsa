@@ -9,7 +9,7 @@
 
 pub use salsa_devkit::{
     agent, authsshd, cert, client, fleet, gfx, kdc, probe, rdp, rdp_broker, s3, term, testenv,
-    ticket, vnc, write_line,
+    ticket, vnc, write_line, xrdp,
 };
 
 pub mod bench;

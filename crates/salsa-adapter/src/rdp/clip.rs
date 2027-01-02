@@ -1,13 +1,15 @@
 //! An RDP session's clipboard: the CLIPRDR static channel, through
 //! `ironrdp-cliprdr`: text, and the rich clipboard's HTML and images.
 //!
-//! - **The channel exists only when the target's policy allows a direction.** With `off`,
-//!   [`Clip::processor`] gives none: the connector attaches no CLIPRDR channel, and no CLIPRDR byte
-//!   is ever parsed.
-//! - **Text, HTML and images; no files.** The general capabilities carry no file or lock flag.
-//!   The formats offered or asked for are `CF_UNICODETEXT`, "HTML Format" (CF_HTML) when the
-//!   policy takes HTML, and `CF_DIB` when it takes images; a request for another format and a
-//!   file request are answered as failures, and a lock is ignored (it has no answer).
+//! - **The channel exists only when the target's policy allows a direction**, of the clipboard or
+//!   of files. With neither, [`Clip::processor`] gives none: the connector attaches no CLIPRDR
+//!   channel, and no CLIPRDR byte is ever parsed.
+//! - **Files are [`super::clip_files`]'s**, on the same channel: where the target's `files` allow
+//!   none, the general capabilities carry no file or lock flag, and a file request is answered as
+//!   a failure. What follows here is the rest.
+//! - **Text, HTML and images.** The formats offered or asked for are `CF_UNICODETEXT`, "HTML Format" (CF_HTML) when the
+//!   policy takes HTML, and `CF_DIB` when it takes images; a request for another format is
+//!   answered as a failure.
 //! - **The rich clipboard's formats are made and read here, in the sandbox:** the HTML is
 //!   sanitized both ways ([`crate::clip_html`]: no UNC path, no `file:`, nothing that fetches or
 //!   acts), and the image is a PNG for the edge and a `CF_DIB` for the server
@@ -47,19 +49,21 @@ use std::time::{Duration, Instant};
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_cliprdr::backend::CliprdrBackend;
 use ironrdp_cliprdr::pdu::{
-    ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
-    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
-    OwnedFormatDataResponse,
+    ClipboardFormat, ClipboardFormatId, ClipboardFormatName, ClipboardGeneralCapabilityFlags,
+    FileContentsRequest, FileContentsResponse, FileDescriptor, FormatDataRequest,
+    FormatDataResponse, LockDataId, OwnedFormatDataResponse,
 };
 use ironrdp_pdu::input::fast_path::FastPathInputEvent;
 use ironrdp_svc::{SvcMessage, SvcProcessor as _};
 use salsa_ipc::{
-    ClipBytes, ClipDirection, ClipFormat, ClipReason, ClipText, ClipboardPolicy, FromAdapter,
-    MAX_CLIPBOARD_TEXT, RichClip,
+    ClipBytes, ClipDirection, ClipFormat, ClipReason, ClipText, ClipboardPolicy, FilesPolicy,
+    FromAdapter, MAX_CLIPBOARD_TEXT, RichClip,
 };
 use zeroize::Zeroizing;
 
+use super::clip_files::{self, ClipFiles, waits_notice};
 use super::keys::Controls;
+use super::offered::{Offers, Reader};
 use crate::clip_html;
 use crate::clip_image::{self, ImageError};
 use crate::clipnote::Refusals;
@@ -117,20 +121,23 @@ enum Want {
     /// "HTML Format", by the server's id for it.
     Html(ClipboardFormatId),
     Image,
+    /// The list of the files copied there, by the server's id for it.
+    Files(ClipboardFormatId),
 }
 
 impl Want {
     fn id(self) -> ClipboardFormatId {
         match self {
             Self::Text => TEXT,
-            Self::Html(id) => id,
+            Self::Html(id) | Self::Files(id) => id,
             Self::Image => DIB,
         }
     }
 
     fn format(self) -> ClipFormat {
         match self {
-            Self::Text => ClipFormat::Text,
+            // A file list that can't be had has its own notice, and none of these.
+            Self::Text | Self::Files(_) => ClipFormat::Text,
             Self::Html(_) => ClipFormat::Html,
             Self::Image => ClipFormat::Image,
         }
@@ -171,11 +178,12 @@ enum Heard {
     /// The server answered a format list of ours.
     ListAnswered,
     /// The server's clipboard changed: whether its formats include `CF_UNICODETEXT` and
-    /// `CF_DIB`, and its id for "HTML Format".
+    /// `CF_DIB`, and its ids for "HTML Format" and a list of files.
     RemoteCopy {
         text: bool,
         html: Option<ClipboardFormatId>,
         image: bool,
+        files: Option<ClipboardFormatId>,
     },
     /// The server asks for the client's data in this format.
     DataRequest(ClipboardFormatId),
@@ -183,8 +191,21 @@ enum Heard {
     Data(Option<Zeroizing<Vec<u8>>>),
     /// The server's data was over what the policy's formats need, and wasn't copied.
     DataTooLarge,
-    /// The server asks for a file's contents, by this stream id.
-    FileRequest(u32),
+    /// What the server's capabilities and the client's have in common.
+    Negotiated(ClipboardGeneralCapabilityFlags),
+    /// The channel is open.
+    Ready,
+    /// The files copied on the server, and the lock on them.
+    Files(Vec<FileDescriptor>, Option<u32>),
+    /// The server asks for a file's size or bytes.
+    FileRequest(FileContentsRequest),
+    /// The server's answer to such a request of the client's, by its stream id.
+    FileData(u32, Option<Vec<u8>>),
+    /// The server locked what the client offers, or let it go.
+    Lock(u32),
+    Unlock(u32),
+    /// The client's own locks that IronRDP let go of.
+    Released(Vec<u32>),
 }
 
 /// The channel's backend: it notes what it hears, and holds no clipboard of its own.
@@ -192,6 +213,8 @@ struct Backend {
     heard: Arc<Mutex<Vec<Heard>>>,
     /// The most format data it copies: [`max_data`] of the policy.
     max_data: usize,
+    /// What the channel announces for files ([`ClipFiles::capabilities`]).
+    files: ClipboardGeneralCapabilityFlags,
 }
 
 /// Counts, never content.
@@ -217,12 +240,14 @@ impl CliprdrBackend for Backend {
         ""
     }
 
-    /// Long format names, and nothing of files or locks.
+    /// Long format names, and what the target's `files` setting allows.
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES
+        ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES | self.files
     }
 
-    fn on_ready(&mut self) {}
+    fn on_ready(&mut self) {
+        self.note(Heard::Ready);
+    }
 
     fn on_request_format_list(&mut self) {
         self.note(Heard::RequestFormatList);
@@ -232,7 +257,9 @@ impl CliprdrBackend for Backend {
         self.note(Heard::ListAnswered);
     }
 
-    fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
+    fn on_process_negotiated_capabilities(&mut self, caps: ClipboardGeneralCapabilityFlags) {
+        self.note(Heard::Negotiated(caps));
+    }
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
         let text = available_formats.iter().any(|f| f.id() == TEXT);
@@ -241,7 +268,17 @@ impl CliprdrBackend for Backend {
             .iter()
             .find(|f| f.id().is_registered() && f.name().is_some_and(|n| n.value() == HTML_NAME))
             .map(ClipboardFormat::id);
-        self.note(Heard::RemoteCopy { text, html, image });
+        let list = ClipboardFormatName::FILE_LIST;
+        let files = available_formats
+            .iter()
+            .find(|f| f.name().is_some_and(|n| n.value() == list.value()))
+            .map(ClipboardFormat::id);
+        self.note(Heard::RemoteCopy {
+            text,
+            html,
+            image,
+            files,
+        });
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
@@ -260,14 +297,29 @@ impl CliprdrBackend for Backend {
     }
 
     fn on_file_contents_request(&mut self, request: FileContentsRequest) {
-        self.note(Heard::FileRequest(request.stream_id));
+        self.note(Heard::FileRequest(request));
     }
 
-    fn on_file_contents_response(&mut self, _: FileContentsResponse<'_>) {}
+    fn on_file_contents_response(&mut self, response: FileContentsResponse<'_>) {
+        let data = (!response.is_error()).then(|| response.data().to_vec());
+        self.note(Heard::FileData(response.stream_id(), data));
+    }
 
-    fn on_lock(&mut self, _: LockDataId) {}
+    fn on_lock(&mut self, id: LockDataId) {
+        self.note(Heard::Lock(id.0));
+    }
 
-    fn on_unlock(&mut self, _: LockDataId) {}
+    fn on_unlock(&mut self, id: LockDataId) {
+        self.note(Heard::Unlock(id.0));
+    }
+
+    fn on_remote_file_list(&mut self, files: &[FileDescriptor], lock: Option<u32>) {
+        self.note(Heard::Files(files.to_vec(), lock));
+    }
+
+    fn on_outgoing_locks_cleared(&mut self, ids: &[LockDataId]) {
+        self.note(Heard::Released(ids.iter().map(|id| id.0).collect()));
+    }
 }
 
 /// What the session does next for the clipboard.
@@ -279,6 +331,8 @@ pub struct Did {
     pub edge: Vec<FromAdapter>,
     /// An advertisement went out: the controller's keys wait for its answer until this.
     pub hold_until: Option<Instant>,
+    /// What was pasted has to wait: the paste's keystroke is dropped, if it comes before this.
+    pub drop_paste: Option<Instant>,
     /// The server answered the newest advertisement, and every one before it: the keys that
     /// waited go now. An answer to an older list, with a newer one out, isn't this.
     pub answered: bool,
@@ -287,7 +341,7 @@ pub struct Did {
 impl Did {
     /// Queues what the processor made for the server. An error is logged as `what`, and nothing
     /// is queued: `false`.
-    fn queue<M, E>(&mut self, made: Result<M, E>, what: &str) -> bool
+    pub fn queue<M, E>(&mut self, made: Result<M, E>, what: &str) -> bool
     where
         M: Into<Vec<SvcMessage>>,
         E: std::fmt::Display,
@@ -311,6 +365,7 @@ impl std::fmt::Debug for Did {
             .field("server", &self.server.len())
             .field("edge", &self.edge)
             .field("hold_until", &self.hold_until)
+            .field("drop_paste", &self.drop_paste)
             .field("answered", &self.answered)
             .finish()
     }
@@ -335,6 +390,10 @@ pub struct Clip {
     text: Option<RichClip>,
     /// The kept text has been in no format list yet, since it came.
     unadvertised: Option<Instant>,
+    /// The controller's clipboard that waits for a download from the server's to end.
+    waits: Option<RichClip>,
+    /// The person heard that, since the download began.
+    told_waits: bool,
     /// Format lists sent and not answered yet. The server answers them in order, so the newest
     /// is answered when none is left.
     unanswered: u32,
@@ -343,6 +402,7 @@ pub struct Clip {
     fetch: Option<Fetch>,
     /// Answers to come to requests of a fetch that a newer copy replaced: dropped.
     stale: u32,
+    files: ClipFiles,
 }
 
 impl std::fmt::Debug for Clip {
@@ -363,35 +423,52 @@ impl Clip {
             heard: Arc::default(),
             text: None,
             unadvertised: None,
+            waits: None,
+            told_waits: false,
             unanswered: 0,
             refusals: Refusals::default(),
             fetch: None,
             stale: 0,
+            files: ClipFiles::new(FilesPolicy::default()),
         }
+    }
+
+    /// The clipboard with files on it too, in the directions `files` allows.
+    pub fn with_files(mut self, files: FilesPolicy) -> Self {
+        self.files = ClipFiles::new(files);
+        self
     }
 
     /// An ARC reconnect ([`super::reconnect`]): what the old channel owed goes (lists not
     /// answered, a fetch, the answers to drop). The kept clipboard stays, and the new channel's
-    /// start advertises it.
-    pub fn reconnected(&mut self) {
+    /// start advertises it, as it does an offer of files.
+    pub fn reconnected(&mut self, offers: &mut Offers<Reader>, now: Instant) -> Did {
         lock(&self.heard).clear();
         self.unanswered = 0;
         self.fetch = None;
         self.stale = 0;
+        self.text = self.waits.take().or(self.text.take());
+        self.files.reconnected(offers, now)
     }
 
     /// The largest clipboard-channel message its [`Guard`] lets IronRDP reassemble.
     pub fn max_message(&self) -> usize {
-        max_message(&self.policy)
+        let most = max_message(&self.policy);
+        if self.files.any() {
+            most.max(clip_files::MAX_LIST_MESSAGE)
+        } else {
+            most
+        }
     }
 
-    /// The CLIPRDR processor to attach to the connection: none when the policy allows no
-    /// direction.
+    /// The CLIPRDR processor to attach to the connection: none when neither the policy nor the
+    /// `files` setting allows a direction.
     pub fn processor(&self) -> Option<CliprdrClient> {
-        self.policy.any().then(|| {
-            CliprdrClient::new(Box::new(Backend {
+        (self.policy.any() || self.files.any()).then(|| {
+            self.files.processor(Box::new(Backend {
                 heard: self.heard.clone(),
                 max_data: max_data(&self.policy),
+                files: self.files.capabilities(),
             }))
         })
     }
@@ -441,7 +518,20 @@ impl Clip {
             // Nothing of it is left to offer: the server's clipboard keeps what it had.
             return did;
         }
+        if self.files.reading() {
+            // A clear has nothing of the controller's to take away there: the host's copy took its
+            // place.
+            let waits = (!is_clear(&clip)).then_some(clip);
+            if waits.is_some() && !std::mem::replace(&mut self.told_waits, true) {
+                did.edge.push(waits_notice("what you paste goes"));
+            }
+            did.drop_paste = waits.is_some().then(|| now + HOLD);
+            self.files.outwaited(&mut did);
+            self.waits = waits;
+            return did;
+        }
         self.text = Some(clip);
+        self.files.replaced(&mut did);
         match cliprdr {
             Some(cliprdr) if cliprdr.is_ready() => {
                 self.unadvertised = None;
@@ -473,9 +563,13 @@ impl Clip {
             let Some(text) = controls.take_text() else {
                 return out;
             };
-            let did = self.text(cliprdr.as_deref_mut(), text, now);
+            let mut did = self.text(cliprdr.as_deref_mut(), text, now);
             if let Some(until) = did.hold_until {
                 controls.hold(until);
+            }
+            // Taken: the paste's keys may go in this loop, and a second drop would eat the next.
+            if let Some(until) = did.drop_paste.take() {
+                controls.drop_paste(until);
             }
             out.push(Resumed::Clip(did));
             if controls.hold_deadline().is_some() {
@@ -512,7 +606,12 @@ impl Clip {
     }
 
     /// Acts on what the channel heard since the last call: after every PDU the processor took.
-    pub fn heard(&mut self, cliprdr: &mut CliprdrClient, now: Instant) -> Did {
+    pub fn heard(
+        &mut self,
+        cliprdr: &mut CliprdrClient,
+        offers: &Offers<Reader>,
+        now: Instant,
+    ) -> Did {
         let mut did = Did::default();
         let heard = std::mem::take(&mut *lock(&self.heard));
         for h in heard {
@@ -530,17 +629,26 @@ impl Clip {
                     self.unanswered = self.unanswered.saturating_sub(1);
                     did.answered |= self.unanswered == 0;
                 }
-                Heard::RemoteCopy { text, html, image } => {
+                Heard::RemoteCopy {
+                    text,
+                    html,
+                    image,
+                    files,
+                } => {
                     // The server's clipboard is its own now: the kept clipboard is no longer
                     // asked for.
                     self.text = None;
+                    self.waits = None;
                     self.unadvertised = None;
                     // A request of an older copy's still out (whatever this copy holds): its
                     // answer is dropped.
                     if self.fetch.take().is_some_and(|f| f.asked.is_some()) {
                         self.stale += 1;
                     }
-                    if !text && html.is_none() && !image {
+                    self.files.superseded(&mut did);
+                    let files = files.filter(|_| self.files.takes_copies());
+                    let clip = text || html.is_some() || image;
+                    if !clip && files.is_none() {
                         continue;
                     }
                     let mut wants = std::collections::VecDeque::new();
@@ -553,7 +661,9 @@ impl Clip {
                     if image && self.policy.image {
                         wants.push_back(Want::Image);
                     }
-                    if !self.policy.from_remote || wants.is_empty() {
+                    // On a target with files alone, what else is copied there is nobody's loss.
+                    let refused = clip && (!self.policy.from_remote || wants.is_empty());
+                    if refused && self.policy.any() {
                         let format = if text || !self.policy.from_remote {
                             ClipFormat::Text
                         } else if image {
@@ -567,7 +677,12 @@ impl Clip {
                             format,
                             now,
                         ));
-                    } else if cliprdr.is_ready() {
+                    }
+                    if !self.policy.from_remote {
+                        wants.clear();
+                    }
+                    wants.extend(files.map(Want::Files));
+                    if !wants.is_empty() && cliprdr.is_ready() {
                         self.fetch = Some(Fetch {
                             wants,
                             ..Fetch::default()
@@ -600,14 +715,103 @@ impl Clip {
                 }
                 Heard::Data(data) => self.answered(cliprdr, Some(data), &mut did, now),
                 Heard::DataTooLarge => self.answered(cliprdr, None, &mut did, now),
-                Heard::FileRequest(stream_id) => {
-                    let failed = FileContentsResponse::new_error(stream_id);
-                    did.queue(
-                        cliprdr.submit_file_contents(failed),
-                        "the clipboard's file refusal",
-                    );
+                Heard::Negotiated(caps) => self.files.negotiated(caps),
+                Heard::Ready => {
+                    if self.files.opened(cliprdr, offers, &mut did) {
+                        self.text = None;
+                        self.unadvertised = None;
+                        self.unanswered += 1;
+                    }
                 }
+                Heard::Files(list, lock) => {
+                    if self.stale > 0 {
+                        self.stale -= 1;
+                    } else if let Some(Want::Files(_)) =
+                        self.fetch.as_mut().and_then(|f| f.asked.take())
+                    {
+                        self.files.copied(list, lock, &mut did, now);
+                        self.ask_next(cliprdr, &mut did, now);
+                    }
+                }
+                Heard::FileRequest(request) => {
+                    self.files.requested(cliprdr, offers, &request, &mut did);
+                }
+                Heard::FileData(stream, data) => {
+                    self.files.answered(cliprdr, stream, data, &mut did, now);
+                }
+                Heard::Lock(id) => self.files.locked(cliprdr, id),
+                Heard::Unlock(id) => self.files.unlocked(id, &mut did),
+                Heard::Released(ids) => self.files.released(&ids, &mut did),
             }
+        }
+        did
+    }
+
+    /// The page's `offer` is for the clipboard: its files take the place of what was there.
+    pub fn offer(
+        &mut self,
+        cliprdr: Option<&mut CliprdrClient>,
+        offers: &Offers<Reader>,
+        offer: u64,
+        now: Instant,
+    ) -> Did {
+        let mut did = Did::default();
+        self.waits = None;
+        if self.files.offer(cliprdr, offers, offer, &mut did) {
+            self.text = None;
+            self.unadvertised = None;
+            self.unanswered += 1;
+            // A paste's keys follow the list, as they do a text's.
+            did.hold_until = Some(now + HOLD);
+        } else if self.files.reading() {
+            did.drop_paste = Some(now + HOLD);
+        }
+        did
+    }
+
+    /// The page's `offer` is withdrawn: the server's clipboard is emptied if it is there.
+    pub fn offer_ended(&mut self, cliprdr: Option<&mut CliprdrClient>, offer: u64) -> Did {
+        let mut did = Did::default();
+        if self.files.ended(offer)
+            && let Some(cliprdr) = cliprdr
+        {
+            self.advertise(cliprdr, &mut did);
+        }
+        did
+    }
+
+    /// The files' half, for what the clipboard's other formats have no part in.
+    pub fn files(&mut self) -> &mut ClipFiles {
+        &mut self.files
+    }
+
+    /// The files' timers.
+    pub fn files_tick(
+        &mut self,
+        mut cliprdr: Option<&mut CliprdrClient>,
+        offers: &Offers<Reader>,
+        now: Instant,
+    ) -> Did {
+        let mut did = Did::default();
+        self.files.tick(cliprdr.as_deref_mut(), &mut did, now);
+        if self.files.over(&mut did, now) {
+            self.told_waits = false;
+            let went = match (self.waits.take(), self.files.waited()) {
+                (Some(text), _) => self.text(cliprdr.as_deref_mut(), text, now),
+                (None, Some(offer)) => self.offer(cliprdr.as_deref_mut(), offers, offer, now),
+                (None, None) => Did::default(),
+            };
+            // No key waits for it: the paste it came with is long over.
+            did.server.extend(went.server);
+            did.edge.extend(went.edge);
+        }
+        // IronRDP forgets a lock of the server's it saw no use of: the server hasn't let it go.
+        lock(&self.heard).retain(|h| !matches!(h, Heard::Unlock(_)));
+        if let Some(cliprdr) = cliprdr {
+            let heard = self.heard(cliprdr, offers, now);
+            did.server.extend(heard.server);
+            did.edge.extend(heard.edge);
+            did.answered |= heard.answered;
         }
         did
     }
@@ -637,6 +841,8 @@ impl Clip {
             return;
         };
         match (want, data) {
+            // No list: its copy is nothing to the edge.
+            (Want::Files(_), _) => {}
             (_, None) => fetch.refuse(ClipReason::Size, want),
             (_, Some(None)) => {}
             (Want::Text, Some(Some(data))) => {
@@ -710,11 +916,11 @@ impl Clip {
     /// The server's data was too large to carry: its `size` notice, at most one a second, naming
     /// the format being fetched (text if none is).
     pub fn too_large(&mut self, now: Instant) -> Option<FromAdapter> {
-        let format = self
-            .fetch
-            .as_ref()
-            .and_then(|f| f.asked)
-            .map_or(ClipFormat::Text, Want::format);
+        let asked = self.fetch.as_ref().and_then(|f| f.asked);
+        if let (Some(Want::Files(_)), 0) = (asked, self.stale) {
+            return Some(ClipFiles::too_many());
+        }
+        let format = asked.map_or(ClipFormat::Text, Want::format);
         self.refusals
             .refused(ClipDirection::FromRemote, ClipReason::Size, format, now)
     }
@@ -863,6 +1069,8 @@ pub struct Guard {
     max: usize,
     /// Bytes of the message in progress.
     received: usize,
+    /// A message's first chunk came, and not yet its last.
+    open: bool,
     /// The message in progress was refused: its chunks are dropped through the last.
     dropping: bool,
 }
@@ -875,6 +1083,7 @@ impl Guard {
             channel_id,
             max,
             received: 0,
+            open: false,
             dropping: false,
         }
     }
@@ -898,14 +1107,20 @@ impl Guard {
         let (first, last) = (flags & FIRST != 0, flags & LAST != 0);
         if first {
             self.received = 0;
+            self.open = false;
             self.dropping = false;
         }
         if self.dropping {
             self.dropping = !last;
             return Admit::Drop;
         }
-        self.received += chunk;
         let declared = length as usize;
+        // IronRDP takes a chunk of no message as a whole one, and holds nothing of it.
+        if !first && !last && !self.open && chunk == declared && chunk <= self.max {
+            return Admit::Pass;
+        }
+        self.open = !last;
+        self.received += chunk;
         let verdict = if first && declared > self.max {
             self.dropping = !last;
             // CLIPRDR's own header follows: its message type is a format data response's.

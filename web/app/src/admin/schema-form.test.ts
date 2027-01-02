@@ -124,6 +124,8 @@ const DOCUMENTS: Json[] = [
     cert_sha256: null,
     cert_ca: null,
     clipboard: { mode: 'to-remote', max_bytes: 4096, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     roles: [],
     tags: [],
   },
@@ -138,6 +140,8 @@ const DOCUMENTS: Json[] = [
       logon: 'restricted-admin',
     },
     clipboard: { mode: 'both', max_bytes: 1048576, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     audio: 'on',
     class: 'full',
     session_hosts: [],
@@ -151,6 +155,8 @@ const DOCUMENTS: Json[] = [
     cert_sha256: 'b'.repeat(64),
     login: { auth: { type: 'ntlm' }, credentials: { type: 'prompt' }, logon: 'delegate' },
     clipboard: { mode: 'off', max_bytes: 1, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     audio: 'off',
     class: 'lean',
     session_hosts: [],
@@ -165,6 +171,8 @@ const DOCUMENTS: Json[] = [
     cert_sha256: null,
     cert_ca: null,
     clipboard: { mode: 'both', max_bytes: 1048576, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     roles: [],
     tags: [],
   },
@@ -177,6 +185,8 @@ const DOCUMENTS: Json[] = [
     cert_sha256: 'b'.repeat(64),
     cert_ca: null,
     clipboard: { mode: 'both', max_bytes: 1048576, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     roles: [],
     tags: [],
   },
@@ -190,6 +200,8 @@ const DOCUMENTS: Json[] = [
     cert_sha256: null,
     cert_ca: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
     clipboard: { mode: 'both', max_bytes: 1048576, formats: 'text-html-image', max_image_bytes: 8388608 },
+    files: 'both',
+    files_via: null,
     roles: [],
     tags: [],
   },
@@ -213,6 +225,10 @@ test('the form model covers every member of TargetSettingsSchema, and each has a
   assert.throws(() => build({ type: 'object', additionalProperties: false, properties: { a: { type: 'string', minProperties: 1 } }, required: ['a'] }), /minProperties/);
   assert.throws(() => build({ type: 'object', additionalProperties: false, properties: { a: { type: 'number' } }, required: ['a'] }), /shape/);
   assert.throws(() => build({ type: 'object', properties: {} }), /additional properties/);
+  // A member a write may leave out says what it then is.
+  const optional = (member: object) => build({ type: 'object', additionalProperties: false, properties: { a: { type: 'string', ...member } }, required: [] });
+  assert.throws(() => optional({}), /no default/);
+  assert.deepEqual(fromDocument(optional({ default: 'x' }), {}), { '/a': 'x' });
   assert.throws(() => build({ oneOf: [{ type: 'object', additionalProperties: false, properties: { a: { type: 'string' } }, required: ['a'] }] }), /const/);
   // Test ids by pointer.
   assert.equal(fieldId('/address/host'), 'admin-field-address.host');
@@ -282,7 +298,7 @@ test("a document round-trips through the form model, and a variant's switch keep
   // The fields shown follow the choices, the discriminator where its const is.
   assert.deepEqual(
     fields(tree, fromDocument(tree, DOCUMENTS[4] as Json)).map((f) => f.pointer),
-    ['/name', '/kind', '/address/host', '/address/port', '/cert_sha256', '/login/auth/type', '/login/credentials/type', '/login/logon', '/clipboard/mode', '/clipboard/max_bytes', '/clipboard/formats', '/clipboard/max_image_bytes', '/audio', '/class', '/session_hosts', '/roles', '/tags'],
+    ['/name', '/kind', '/address/host', '/address/port', '/cert_sha256', '/login/auth/type', '/login/credentials/type', '/login/logon', '/clipboard/mode', '/clipboard/max_bytes', '/clipboard/formats', '/clipboard/max_image_bytes', '/files', '/files_via', '/audio', '/class', '/session_hosts', '/roles', '/tags'],
   );
 });
 
@@ -314,7 +330,7 @@ test('a field error finds its field by pointer, or the nearest ancestor that has
     '/name', '/kind', '/address/type', '/address/host', '/address/port', '/address/computer', '/address/url', '/address/headers',
     '/address/headers/0/name', '/address/headers/0/secret_ref', '/address/cert_sha256', '/user', '/host_trust/type',
     '/host_trust/sha256', '/host_trust/public_key', '/password_ref', '/max_sessions', '/sudo_path', '/osc52',
-    '/osc8_schemes', '/files', '/roles', '/tags', '/cert_sha256', '/cert_ca', '/clipboard/mode', '/clipboard/max_bytes', '/clipboard/formats', '/clipboard/max_image_bytes', '/login/auth/type',
+    '/osc8_schemes', '/files', '/files_via', '/roles', '/tags', '/cert_sha256', '/cert_ca', '/clipboard/mode', '/clipboard/max_bytes', '/clipboard/formats', '/clipboard/max_image_bytes', '/login/auth/type',
     '/login/auth/realm', '/login/auth/kdc', '/login/auth/kdc_cert_sha256', '/login/auth/spn_host',
     '/login/credentials/type', '/login/credentials/user', '/login/credentials/password_ref', '/login/logon', '/audio', '/class',
   ]) {

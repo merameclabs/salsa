@@ -502,6 +502,8 @@ impl Term {
                 self.log(serde_json::json!({"type": "Watchers", "count": w.count}));
                 None
             }
+            // What moves of the session's files, not followed.
+            Event::Message(ControlMessage::Files(_)) => None,
             Event::Message(ControlMessage::Error { code, message }) => {
                 self.log(serde_json::json!({"type": "Error", "code": code, "message": message}));
                 self.errors.push(code);

@@ -1094,8 +1094,8 @@ export type EmbedTicketRequest =
 
 export interface EmbedFilesRequest {
   /**
-   * The embed terminal session's id (`s-` and 24 lowercase hex digits): the `session` its element's
-   * `status` gives.
+   * The embed session's id (`s-` and 24 lowercase hex digits): the `session` its element's `status`
+   * gives.
    */
   readonly session: string;
   /** The embedder's user the session was opened for, as its ticket's request named them. */
@@ -1341,9 +1341,9 @@ export interface TargetDetail {
   /** `ssh`, a terminal; `vnc` or `rdp`, a desktop. */
   readonly kind: "ssh" | "vnc" | "rdp";
   /**
-   * The file transfers a person may make in their own terminal session on it (`SshSettings.files`),
-   * so that the app offers only what the target allows: `both`, `upload`, `download` or `off`;
-   * `off` on a desktop, which moves no files.
+   * Which directions a person may move files in, in their own sessions on it (the target's `files`
+   * setting), so that the app offers only what the target allows: `both`, `upload`, `download` or
+   * `off`. Which ways a session has, `session_files` says.
    */
   readonly files: "both" | "upload" | "download" | "off";
 }
@@ -1860,8 +1860,8 @@ export interface SshSettings {
    */
   readonly osc8_schemes: ReadonlyArray<string>;
   /**
-   * The file transfers people may make in its terminal sessions, from the session menu
-   * (`session_file_upload`, `session_file_download`): `both`, `upload`, `download` or `off`.
+   * Which directions people may move files in, in its terminal sessions (`session_files`): `both`,
+   * `upload`, `download` or `off`.
    */
   readonly files: "both" | "upload" | "download" | "off";
   /**
@@ -1934,6 +1934,23 @@ export interface VncSettings {
    */
   readonly clipboard: ClipboardSettings;
   /**
+   * Which directions people may move files in, in its sessions, whatever way they go (its files
+   * connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target
+   * has; a new target's, and that of one written before desktops had it, is the directions of
+   * `clipboard`. Always answered.
+   */
+  readonly files?: "both" | "upload" | "download" | "off";
+  /**
+   * The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists
+   * its folders and moves its files, logged in as that target's sessions are. Whoever may use this
+   * target moves files there, with no right to open that one; it gives them files, never a shell. A
+   * direction is open where both this target's `files` and that one's allow it. It must be an ssh
+   * target of the inventory with an SSH login, which can't be removed while one names it, and whose
+   * rename it follows. Null for none; a write without it keeps what the target has. Always
+   * answered.
+   */
+  readonly files_via?: string | null;
+  /**
    * The roles whose users and service principals may use the target: a set of role names, each 1–63
    * bytes of `a–z`, `0–9` and `-`, starting with a letter or digit. Answered sorted.
    */
@@ -1979,6 +1996,23 @@ export interface RdpSettings {
    */
   readonly clipboard: ClipboardSettings;
   /**
+   * Which directions people may move files in, in its sessions, whatever way they go (the
+   * clipboard, the session's drive, or its files connection): `both`, `upload`, `download` or
+   * `off`. A write without it keeps what the target has; a new target's, and that of one written
+   * before desktops had it, is the directions of `clipboard`. Always answered.
+   */
+  readonly files?: "both" | "upload" | "download" | "off";
+  /**
+   * The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists
+   * its folders and moves its files, logged in as that target's sessions are. Whoever may use this
+   * target moves files there, with no right to open that one; it gives them files, never a shell. A
+   * direction is open where both this target's `files` and that one's allow it. It must be an ssh
+   * target of the inventory with an SSH login, which can't be removed while one names it, and whose
+   * rename it follows. Null for none; a write without it keeps what the target has. Always
+   * answered.
+   */
+  readonly files_via?: string | null;
+  /**
    * The desktop's sound: `on`, where a person's session plays the host's sound in their browser, or
    * `off`, where no session takes it (Guacamole's `disable-audio`): Salsa joins no sound channel,
    * so whoever opens the target hears nothing, whatever their own Mute says. Agents' sessions take
@@ -2012,15 +2046,187 @@ export interface RdpSettings {
 
 /**
  * A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get`
- * answers it, every member always present (a `default` is for forms: the wire has none). Its
- * alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`,
- * `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and
- * names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say
- * (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's
- * certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm).
- * Lengths are bytes on the server.
+ * answers it, every member always present (a `default` is for forms: the wire has none), but for a
+ * desktop's `files` and `files_via`, which a write may leave out; `TargetSettingsAnswer` is the
+ * same with both. Its alternatives are nested discriminated objects: `kind`, then `type` in
+ * `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule
+ * `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema it
+ * checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host CA's
+ * key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's name, and the
+ * vault user's realm). Lengths are bytes on the server.
  */
 export type TargetSettings = SshSettings | VncSettings | RdpSettings;
+
+/** A VNC desktop's settings, as it is answered: every member is there. */
+export interface VncSettingsAnswer {
+  /**
+   * The target's name: 1–63 bytes of `a–z`, `0–9` and `-`, starting with a letter or digit, and not
+   * starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write
+   * doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name
+   * it.
+   */
+  readonly name: string;
+  /** `vnc`: a VNC desktop. */
+  readonly kind: "vnc";
+  /**
+   * Where the target is: a host and port, a WebSocket URL, or the Salsa client on the computer
+   * itself.
+   */
+  readonly address: TcpAddress | WebSocketAddress | ClientAddress;
+  /**
+   * The user the VNC server logs in: the macOS account that Apple Remote Desktop authentication
+   * (macOS Screen Sharing) logs in as, its short or full name, or VeNCrypt X509Plain's user: 1–63
+   * bytes with no control character, sent with `password_ref`'s password, which it needs. Null for
+   * none: the password is then VNC authentication's.
+   */
+  readonly user: string | null;
+  /**
+   * The vault secret with the VNC password; or null for none. A vault secret's name: 1–63 bytes of
+   * `a–z`, `0–9`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the
+   * vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions
+   * only when it is bound to it.
+   */
+  readonly password_ref: string | null;
+  /**
+   * The SHA-256 of the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types (X509None,
+   * X509Vnc, X509Plain): 64 hex digits, optionally a `:` between each pair; answered as 64
+   * lowercase hex digits. With one, the target connects over VeNCrypt and only once the certificate
+   * matches, never without TLS; a server whose certificate isn't pinned fails
+   * `certificate_mismatch`, naming the certificate it presented. Null for none, or for `cert_ca`: a
+   * target has at most one of the two. A tcp address's alone: a WebSocket address's pin is its own
+   * `cert_sha256`.
+   */
+  readonly cert_sha256: string | null;
+  /**
+   * The CA that signed the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types, in place
+   * of `cert_sha256`: its certificate in PEM (one or more `-----BEGIN CERTIFICATE-----` blocks,
+   * text around them kept as it is, and no block of another kind, a key; at most 65,536 bytes), or
+   * `webpki` for the web PKI's roots. The server's certificate must chain to it and carry the
+   * address's `host` as a DNS name or an IP address; it isn't pinned, so a certificate the CA
+   * renews needs no change here. With one, the target connects over VeNCrypt and only once the
+   * certificate verifies, never without TLS; one that doesn't fails `certificate_mismatch`.
+   * Answered trimmed. Null for none. A tcp address's alone.
+   */
+  readonly cert_ca: string | null;
+  /**
+   * The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one
+   * transfer's text or HTML (`max_bytes`, 1–1,048,576), the formats that cross (`formats`), and the
+   * most bytes of an image (`max_image_bytes`).
+   */
+  readonly clipboard: ClipboardSettings;
+  /**
+   * Which directions people may move files in, in its sessions, whatever way they go (its files
+   * connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target
+   * has; a new target's, and that of one written before desktops had it, is the directions of
+   * `clipboard`. Always answered.
+   */
+  readonly files: "both" | "upload" | "download" | "off";
+  /**
+   * The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists
+   * its folders and moves its files, logged in as that target's sessions are. Whoever may use this
+   * target moves files there, with no right to open that one; it gives them files, never a shell. A
+   * direction is open where both this target's `files` and that one's allow it. It must be an ssh
+   * target of the inventory with an SSH login, which can't be removed while one names it, and whose
+   * rename it follows. Null for none; a write without it keeps what the target has. Always
+   * answered.
+   */
+  readonly files_via: string | null;
+  /**
+   * The roles whose users and service principals may use the target: a set of role names, each 1–63
+   * bytes of `a–z`, `0–9` and `-`, starting with a letter or digit. Answered sorted.
+   */
+  readonly roles: ReadonlyArray<string>;
+  /**
+   * Tags the agent policy reads: a set of at most 16, each 1–63 bytes of `a–z`, `0–9` and `-`,
+   * starting with a letter or digit. Answered sorted.
+   */
+  readonly tags: ReadonlyArray<string>;
+}
+
+/** An RDP desktop's settings, as it is answered: every member is there. */
+export interface RdpSettingsAnswer {
+  /**
+   * The target's name: 1–63 bytes of `a–z`, `0–9` and `-`, starting with a letter or digit, and not
+   * starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write
+   * doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name
+   * it.
+   */
+  readonly name: string;
+  /** `rdp`: an RDP desktop. */
+  readonly kind: "rdp";
+  /**
+   * Where the target is: a host and port. An rdp target is reached over TCP alone, never a
+   * WebSocket URL.
+   */
+  readonly address: TcpAddress;
+  /**
+   * The SHA-256 of the RDP server's TLS certificate: 64 hex digits, optionally a `:` between each
+   * pair, as FreeRDP prints it; answered as 64 lowercase hex digits. No secret leaves Salsa until
+   * the certificate matches.
+   */
+  readonly cert_sha256: string;
+  /**
+   * How the target logs in: Kerberos or NTLM, the vault's credentials or those of the person who
+   * opens it, and what the host receives (`logon`).
+   */
+  readonly login: RdpLogin;
+  /**
+   * The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one
+   * transfer's text or HTML (`max_bytes`, 1–1,048,576), the formats that cross (`formats`), and the
+   * most bytes of an image (`max_image_bytes`).
+   */
+  readonly clipboard: ClipboardSettings;
+  /**
+   * Which directions people may move files in, in its sessions, whatever way they go (the
+   * clipboard, the session's drive, or its files connection): `both`, `upload`, `download` or
+   * `off`. A write without it keeps what the target has; a new target's, and that of one written
+   * before desktops had it, is the directions of `clipboard`. Always answered.
+   */
+  readonly files: "both" | "upload" | "download" | "off";
+  /**
+   * The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists
+   * its folders and moves its files, logged in as that target's sessions are. Whoever may use this
+   * target moves files there, with no right to open that one; it gives them files, never a shell. A
+   * direction is open where both this target's `files` and that one's allow it. It must be an ssh
+   * target of the inventory with an SSH login, which can't be removed while one names it, and whose
+   * rename it follows. Null for none; a write without it keeps what the target has. Always
+   * answered.
+   */
+  readonly files_via: string | null;
+  /**
+   * The desktop's sound: `on`, where a person's session plays the host's sound in their browser, or
+   * `off`, where no session takes it (Guacamole's `disable-audio`): Salsa joins no sound channel,
+   * so whoever opens the target hears nothing, whatever their own Mute says. Agents' sessions take
+   * no sound either way.
+   */
+  readonly audio: "on" | "off";
+  /**
+   * The target's class: `full`, where every session runs Salsa's display processes, or `lean`,
+   * where a person's session opened over passthrough runs its adapter alone, with no server pixel
+   * work, and only its opener views it. Agents' sessions are `full` either way. Which GFX profile a
+   * session takes, and whether Salsa may force an `Epoch` in it, follow what `salsa rdp probe`
+   * stored of the target's host.
+   */
+  readonly class: "full" | "lean";
+  /**
+   * When the target is an RDS broker: the hosts its redirect may send a session to, by name, at
+   * most 64. Empty: a redirect ends the session.
+   */
+  readonly session_hosts: ReadonlyArray<RdpSessionHost>;
+  /**
+   * The roles whose users and service principals may use the target: a set of role names, each 1–63
+   * bytes of `a–z`, `0–9` and `-`, starting with a letter or digit. Answered sorted.
+   */
+  readonly roles: ReadonlyArray<string>;
+  /**
+   * Tags the agent policy reads: a set of at most 16, each 1–63 bytes of `a–z`, `0–9` and `-`,
+   * starting with a letter or digit. Answered sorted.
+   */
+  readonly tags: ReadonlyArray<string>;
+}
+
+/** `TargetSettings` as it is answered: every member is there. */
+export type TargetSettingsAnswer = SshSettings | VncSettingsAnswer | RdpSettingsAnswer;
 
 /** A target as an admin sees it: its settings and where they came from. */
 export interface AdminTarget {
@@ -2028,7 +2234,7 @@ export interface AdminTarget {
    * The target's settings, normalized, members in the schema's order: the document
    * `admin_target_put` takes, which the `etag` is computed over.
    */
-  readonly settings: TargetSettings;
+  readonly settings: TargetSettingsAnswer;
   /**
    * Who wrote it last: `api` (this API), `cli` (`salsa target add`) or `config` (--dev's config
    * file, read-only here).
@@ -5291,6 +5497,315 @@ export interface AskState {
   readonly run: Run | null;
 }
 
+/** What a session can do with files. */
+export interface SessionFiles {
+  /**
+   * The ways this kind of target has, the best first. `link` is there only when none of the others
+   * is ready or connecting, or while an address is live.
+   */
+  readonly ways: ReadonlyArray<FileWay>;
+  /** What was copied on the target, or saved to the session's drive, newest first. */
+  readonly copied: ReadonlyArray<CopiedFiles>;
+  /** The session's file address; null when it has none. */
+  readonly link: FileLink | null;
+  /** The largest part of an upload. */
+  readonly part_bytes: number;
+  /** The largest file that moves; null for no limit. */
+  readonly max_bytes: number | null;
+}
+
+/** A way files go. */
+export interface FileWay {
+  /**
+   * How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard;
+   * `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens.
+   */
+  readonly way: "folder" | "clipboard" | "drive" | "link";
+  /** Whether files go to the target this way. */
+  readonly upload: boolean;
+  /** Whether files come from the target this way. */
+  readonly download: boolean;
+  /** Whether it works now, as far as is known without trying. */
+  readonly ready: boolean;
+  /**
+   * Why it isn't ready; null when it is. `off`: the target's `files` setting, or an admin's.
+   * `no_sftp`: its SSH server has no SFTP. `host_refuses`: the remote computer doesn't take part.
+   * `needs_setup`: an admin can set it up. `connecting`: not known yet. `target_unavailable`: it
+   * couldn't be reached. `client_old`, `client_off`: its Salsa client needs an update, or its owner
+   * turned files off. `via_off`: the SSH target the files go over (`files_via`) has them off by its
+   * own `files` setting. `login_refused`: that target refused Salsa's login, which an admin must
+   * put right; the next request for a folder tries again.
+   */
+  readonly why_not:
+    | "off"
+    | "no_sftp"
+    | "host_refuses"
+    | "needs_setup"
+    | "connecting"
+    | "target_unavailable"
+    | "client_old"
+    | "client_off"
+    | "via_off"
+    | "login_refused"
+    | null;
+}
+
+/**
+ * A session's file address, which `session_link_create` made. The address itself isn't told again.
+ */
+export interface FileLink {
+  /** When it ends, if nothing uses it until then. */
+  readonly expires_at: string;
+  /** Who holds it; null while nobody has opened it. */
+  readonly opened: FileLinkOpened | null;
+}
+
+/** Who opened a file address first. */
+export interface FileLinkOpened {
+  /** When. */
+  readonly at: string;
+  /** The network address it came from: a proxy's, where one is before the server. */
+  readonly address: string;
+  /** `browser`, or `command`: curl, wget, PowerShell. */
+  readonly by: "browser" | "command";
+}
+
+/** A file address just made. */
+export interface FileLinkMade {
+  /** The address to open on the remote computer: a secret, short enough to type. */
+  readonly url: string;
+  /** When it ends, if nobody opens it until then. */
+  readonly expires_at: string;
+  /**
+   * `self_signed`: the server's certificate is its own, so the remote computer's browser warns of
+   * it, and curl needs `-k`.
+   */
+  readonly certificate: "trusted" | "self_signed";
+  /**
+   * A self-signed certificate's SHA-256, to compare with what the remote's browser shows; null
+   * otherwise.
+   */
+  readonly certificate_sha256: string | null;
+}
+
+/** Files copied on the target, or saved to the session's drive. */
+export interface CopiedFiles {
+  /** What a download names. */
+  readonly offer: string;
+  /**
+   * How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard;
+   * `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens.
+   */
+  readonly way: "folder" | "clipboard" | "drive" | "link";
+  /** The files and folders, by their place in the offer. */
+  readonly files: ReadonlyArray<CopiedFile>;
+  /** How many more there are than are listed. */
+  readonly left_out: number;
+}
+
+/** A copied file or folder. */
+export interface CopiedFile {
+  /** Relative, `/` between its parts. */
+  readonly name: string;
+  /** A symlink's is what it points to; `other` doesn't move. */
+  readonly kind: "file" | "folder" | "other";
+  /** In bytes; null when the host doesn't say. */
+  readonly size: number | null;
+  /** When it was last changed, when the host says. */
+  readonly modified_at: string | null;
+}
+
+/** A page of a folder on the target. */
+export interface Folder {
+  /** The folder's absolute path, `/` between its parts. */
+  readonly path: string;
+  /** The folder it is in; null at the top. */
+  readonly parent: string | null;
+  /** At most 1,000, folders first, then by name. */
+  readonly entries: ReadonlyArray<FolderEntry>;
+  /** The next page's `after`; null on the last. */
+  readonly next: string | null;
+  /**
+   * Whether it holds more than 100,000 entries, of which the pages list only the first ones read.
+   */
+  readonly cut: boolean;
+}
+
+/** An entry of a folder. */
+export interface FolderEntry {
+  /** Its name. */
+  readonly name: string;
+  /** A symlink's is what it points to; `other` doesn't move. */
+  readonly kind: "file" | "folder" | "other";
+  /** In bytes; null when it has none. */
+  readonly size: number | null;
+  /** When it was last changed. */
+  readonly modified_at: string | null;
+  /**
+   * Whether `name` names it: false for a name that isn't UTF-8, which comes only inside its folder.
+   */
+  readonly usable: boolean;
+}
+
+/** A folder to make. */
+export interface FolderCreate {
+  /** Absolute, or in the account's home folder. */
+  readonly path: string;
+}
+
+/** A folder that is there now. */
+export interface FolderMade {
+  /** Its absolute path. */
+  readonly path: string;
+}
+
+/**
+ * A transfer to start. An upload has `files`, and a `path` in the `folder` way; a download has
+ * `paths`, or an `offer`.
+ */
+export interface TransferCreate {
+  /** To the target, or from it. */
+  readonly direction: "upload" | "download";
+  /**
+   * How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard;
+   * `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens.
+   */
+  readonly way: "folder" | "clipboard" | "drive" | "link";
+  /**
+   * An upload's folder on the target (`folder` way): absolute, or in the account's home folder.
+   * Left out: where browsing starts.
+   */
+  readonly path?: string;
+  /** An upload's files. */
+  readonly files?: ReadonlyArray<UploadFile>;
+  /**
+   * What a file does whose name is taken (`folder` way; `fail` when left out): it fails with
+   * `exists`, replaces the file there, or gets a free name.
+   */
+  readonly if_exists?: "fail" | "replace" | "keep_both";
+  /** A download's files and folders (`folder` way). */
+  readonly paths?: ReadonlyArray<string>;
+  /** A download's offer, from `session_files` (`clipboard` and `drive` ways). */
+  readonly offer?: string;
+}
+
+/** A file to upload, or a folder to make. */
+export interface UploadFile {
+  /** Its name, or its path below the upload's folder, `/` between the parts: `photos/a.jpg`. */
+  readonly name: string;
+  /** In bytes; 0 for a folder. */
+  readonly size: number;
+  /** When it was last changed. */
+  readonly modified_at?: string;
+  /** `file` when left out. */
+  readonly kind?: "file" | "folder";
+}
+
+/** A session's transfers. */
+export interface TransferList {
+  /** Newest first, each with an empty `files`. */
+  readonly items: ReadonlyArray<Transfer>;
+}
+
+/** A transfer. */
+export interface Transfer {
+  /** Its id. */
+  readonly id: string;
+  /** To the target, or from it. */
+  readonly direction: "upload" | "download";
+  /**
+   * How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard;
+   * `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens.
+   */
+  readonly way: "folder" | "clipboard" | "drive" | "link";
+  /** What to call it: the file's name, the ZIP's, or the first file's of several. */
+  readonly name: string;
+  /** The folder an upload goes to; null in the other ways and for a download. */
+  readonly path: string | null;
+  /**
+   * `waiting`: nothing of it has moved yet. `going`. `paused`: nothing has moved for a while; it
+   * goes on when its parts or its reader come back, and is cancelled after an hour. `done`,
+   * `failed` and `cancelled` are ends; a transfer of several files is `failed` when any of them
+   * failed, and the others are where they went.
+   */
+  readonly state: "waiting" | "going" | "paused" | "done" | "failed" | "cancelled";
+  /** How many files it has; for a folder's download, how many have gone so far. */
+  readonly count: number;
+  /** All its bytes; null when that isn't known beforehand. */
+  readonly size: number | null;
+  /** The bytes moved so far. */
+  readonly bytes: number;
+  /** The largest part its upload takes. */
+  readonly part_bytes: number;
+  /** When it was made. */
+  readonly started_at: string;
+  /** Its files, by `index`; empty in a list. */
+  readonly files: ReadonlyArray<TransferFile>;
+  /**
+   * A download's address, to load once it is wanted: a path on this server, or for a file grant's
+   * caller a whole URL that carries the transfer's own secret. Null for an upload.
+   */
+  readonly url: string | null;
+  /** Why it failed; null unless it did. */
+  readonly error: TransferError | null;
+}
+
+/** A file of a transfer. */
+export interface TransferFile {
+  /** Its number in the transfer. */
+  readonly index: number;
+  /** As it was given. */
+  readonly name: string;
+  /** Where it is on the target, once that is known. */
+  readonly path: string | null;
+  /** Where it stands. */
+  readonly state: "waiting" | "going" | "done" | "failed" | "cancelled";
+  /** In bytes, when known. */
+  readonly size: number | null;
+  /** The next byte wanted, or the bytes that have gone. */
+  readonly offset: number;
+  /** How far an upload's parts may go now: its size, or how far the remote has asked. */
+  readonly until: number;
+  /** Of its bytes, once they have gone whole and in order. */
+  readonly sha256: string | null;
+  /** Why it failed; null unless it did. */
+  readonly error: TransferError | null;
+}
+
+/** Why a transfer or a file failed. */
+export interface TransferError {
+  /**
+   * `source_gone`: the page, or the copy on the target, went away. `changed`: the file changed
+   * while it was read. `ended`: the session did. `failed`: anything else, as `detail` says.
+   */
+  readonly code:
+    | "exists"
+    | "permission_denied"
+    | "not_found"
+    | "name_refused"
+    | "too_large"
+    | "policy_refused"
+    | "source_gone"
+    | "changed"
+    | "target_unavailable"
+    | "unsupported"
+    | "ended"
+    | "shutdown"
+    | "failed";
+  /** In words, with the target's own when it gave any. */
+  readonly detail: string;
+}
+
+/** What a file wants next. */
+export interface PartTaken {
+  /** The next byte wanted. */
+  readonly offset: number;
+  /** Send up to here. */
+  readonly until: number;
+  /** The file's state: `done` once its last byte is in place. */
+  readonly state: "waiting" | "going" | "done" | "failed" | "cancelled";
+}
+
 /** SessionOpenRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const SessionOpenRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SessionOpenRequest", "type": "object", "properties": {"target": {"type": "string", "description": "Required. The target's name, as the server's config names it (such as `dev-ssh`). A name no target has is 404 `not_found`."}, "open_key": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "Reuse the open session with this key on the same target, if there is one (200, `created: false`). 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`. Default: none, so a new session every time. The same key on another target is 409 `precondition_failed`."}, "idle_ttl_ms": {"type": ["integer", "null"], "minimum": 1000, "maximum": 86400000, "description": "Suspend the session after this long with no request in progress, no job queued and no one watching, in milliseconds: 1000 to 86,400,000. Default 600,000 (10 minutes). A suspended session drops its connection to the target and keeps its handle; its next call reconnects it (a new session, the same handle), and its jobs keep running on the target either way. One suspended for a day ends."}, "image": {"type": ["object", "null"], "properties": {"width": {"type": "integer", "minimum": 200, "maximum": 2000, "description": "Required. The image's largest width: 200 to 2,000."}, "height": {"type": "integer", "minimum": 200, "maximum": 2000, "description": "Required. The image's largest height: 200 to 2,000."}}, "required": ["width", "height"], "additionalProperties": false, "description": "A desktop's image profile (vnc and rdp targets only; on an ssh target it is `invalid_request`): the largest image `observe` and `act` return, fixed when the session opens. Default 1366 x 768. An rdp session asks its server for this size (the width rounded down to even), so its images are its screen."}}, "required": ["target"], "additionalProperties": false} as const;
 
@@ -5325,7 +5840,7 @@ export const AnnotateRequestSchema = {"$schema": "https://json-schema.org/draft/
 export const TargetRegisterRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetRegisterRequest", "type": "object", "additionalProperties": false, "required": ["name", "kind", "url"], "properties": {"name": {"type": "string", "pattern": "^sbx-[a-z0-9][a-z0-9-]{0,58}$", "description": "The target's name: `sbx-` and up to 59 more."}, "kind": {"type": "string", "enum": ["ssh", "vnc"]}, "url": {"type": "string", "pattern": "^(wss|tcp)://", "maxLength": 2048, "description": "`wss://HOST[:PORT]/PATH` (port 443 by default) or `tcp://HOST:PORT`."}, "user": {"type": "string", "description": "ssh, required: the account."}, "host_key_sha256": {"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$", "description": "ssh, required: the host key's fingerprint, as `ssh-keygen -lf` prints it."}, "cert_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "wss: the SHA-256 of the WebSocket server's certificate, when no public CA signs it. Without it, the web PKI and the URL's host name."}, "headers": {"type": "object", "maxProperties": 8, "propertyNames": {"pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"}, "additionalProperties": {"type": "string", "pattern": "^[ -~]{1,1024}$"}, "description": "wss: headers the WebSocket upgrade sends, name to value, such as `e2b-traffic-access-token`. Not `Host`, `Connection`, `Upgrade`, `Origin`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*`."}, "password": {"type": "string", "pattern": "^[ -~]{1,1024}$", "description": "vnc: the VNC password."}, "ttl_ms": {"type": "integer", "minimum": 10000, "maximum": 604800000, "description": "How long it lasts, in milliseconds: 10,000 to the server's `max_ttl_s`. Default 3,600,000, or that maximum when it is lower."}}} as const;
 
 /** EmbedFilesRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const EmbedFilesRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedFilesRequest", "type": "object", "additionalProperties": false, "required": ["session", "user"], "properties": {"session": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The embed terminal session's id (`s-` and 24 lowercase hex digits): the `session` its element's `status` gives."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The embedder's user the session was opened for, as its ticket's request named them."}}} as const;
+export const EmbedFilesRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedFilesRequest", "type": "object", "additionalProperties": false, "required": ["session", "user"], "properties": {"session": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The embed session's id (`s-` and 24 lowercase hex digits): the `session` its element's `status` gives."}, "user": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The embedder's user the session was opened for, as its ticket's request named them."}}} as const;
 
 /** EmbedPlaybackRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const EmbedPlaybackRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:EmbedPlaybackRequest", "type": "object", "additionalProperties": false, "required": ["recording"], "properties": {"recording": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The recording's id (`s-` and 24 lowercase hex digits), as `recording_list` lists it."}}} as const;
@@ -5346,7 +5861,7 @@ export const LaunchRequestSchema = {"$schema": "https://json-schema.org/draft/20
 export const TicketRedeemRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TicketRedeemRequest", "type": "object", "additionalProperties": false, "required": ["code", "jwk"], "description": "A launch's code and the browser's key.", "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The code `launch_create` answered."}, "jwk": {"type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"], "description": "The browser's proof-of-possession public key, as `/api/ticket` and `embed_ticket` take it: a P-256 key whose private half the browser keeps (WebCrypto, non-extractable). The ticket is bound to it (`cnf`).", "properties": {"kty": {"type": "string", "const": "EC", "description": "The key type: `EC`."}, "crv": {"type": "string", "const": "P-256", "description": "The curve: `P-256`."}, "x": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The x coordinate, 32 bytes, base64url without padding."}, "y": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "The y coordinate, 32 bytes, base64url without padding."}}}}} as const;
 
 /** TargetSettings as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
-export const TargetSettingsSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetSettings", "description": "A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get` answers it, every member always present (a `default` is for forms: the wire has none). Its alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm). Lengths are bytes on the server.", "oneOf": [{"$ref": "#/$defs/SshSettings"}, {"$ref": "#/$defs/VncSettings"}, {"$ref": "#/$defs/RdpSettings"}], "$defs": {"ClientAddress": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "A vnc target reached through the Salsa client on the computer itself, which dials out to Salsa: the computer needs no inbound port. The client is enrolled with a one-time code (`admin_target_client_code`); until then, and while it isn't running, sessions on the target fail with the reason.", "properties": {"type": {"const": "client", "description": "`client`: the Salsa client's stream, from the computer's own VNC server."}}}, "ClientShellAddress": {"type": "object", "additionalProperties": false, "required": ["type", "computer"], "description": "An ssh target reached through the Salsa client of a client target (a vnc target whose address is `ClientAddress`): that computer's enrolled client relays its own sshd (`salsa-client --ssh`, 127.0.0.1:22 by default) over the same link, so the computer needs no inbound port and no second enrolment. Its host key is trusted by its pin (`HostKeyPin`; `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the computer prints it): it has no host name for a host CA's certificate to name. While that client isn't connected, or runs with `--ssh off`, sessions on the target fail with the reason; removing the client target, or giving it an address, ends them.", "properties": {"type": {"const": "client", "description": "`client`: the Salsa client's stream, from its computer's sshd."}, "computer": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The client target whose Salsa client carries it: a vnc target whose address is `ClientAddress`, which must exist when this one is written (400 otherwise, naming `/address/computer`)."}}}, "ClipboardSettings": {"type": "object", "additionalProperties": false, "required": ["mode", "max_bytes", "formats", "max_image_bytes"], "description": "A vnc or rdp target's clipboard: which directions carry it, which formats cross, and how much.", "properties": {"mode": {"type": "string", "enum": ["both", "to-remote", "from-remote", "off"], "default": "both", "description": "`both`, `to-remote` (from the browser to the desktop), `from-remote`, or `off`."}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "default": 1048576, "description": "The most UTF-8 bytes of one transfer's text, and of its HTML: 1\u20131,048,576."}, "formats": {"type": "string", "enum": ["text", "text-html", "text-image", "text-html-image"], "default": "text-html-image", "description": "The formats that cross (the rich clipboard): `text` always, and `html` and `image` (a PNG) if they cross too. `text` keeps the clipboard to text alone."}, "max_image_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608, "default": 8388608, "description": "The most bytes of one transfer's image (a PNG): 1\u20138,388,608."}}}, "HostCa": {"type": "object", "additionalProperties": false, "required": ["type", "public_key"], "description": "Trust the SSH host by a host CA, whose host certificate names the target's host.", "properties": {"type": {"const": "ca", "description": "`ca`: a host certificate authority."}, "public_key": {"type": "string", "minLength": 1, "description": "The host CA's public key: exactly one OpenSSH public key line of `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-384` or `-521` that decodes (blank lines and `#` lines are skipped), at least 1 byte. Answered as `ALGO BASE64`, without its comment."}}}, "HostKeyPin": {"type": "object", "additionalProperties": false, "required": ["type", "sha256"], "description": "Trust the SSH host by its key's fingerprint.", "properties": {"type": {"const": "pin", "description": "`pin`: the host key's SHA-256 fingerprint."}, "sha256": {"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$", "description": "`SHA256:` and 43 base64 characters (50 bytes), as `ssh-keygen -lf` prints it."}}}, "KerberosAuth": {"type": "object", "additionalProperties": false, "required": ["type", "realm", "kdc", "kdc_cert_sha256", "spn_host"], "description": "CredSSP with Kerberos alone (the default): the target's realm and its KDC.", "properties": {"type": {"const": "kerberos", "description": "`kerberos`: CredSSP negotiates Kerberos and nothing else."}, "realm": {"type": "string", "pattern": "^[A-Za-z0-9-](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9-])?$", "description": "The Kerberos realm: 1\u2013255 bytes of letters, digits, `.` and `-`, not starting or ending with `.`. Answered uppercased."}, "kdc": {"type": "string", "pattern": "^(tcp|https)://", "maxLength": 512, "description": "The KDC: `tcp://HOST[:PORT]` (port 88 by default), or a KDC proxy `https://HOST[:PORT]/PATH`; at most 512 bytes. Answered as the server serializes the URL."}, "kdc_cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "default": null, "description": "The KDC proxy's certificate SHA-256: given exactly when `kdc` is `https`. 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits."}, "spn_host": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9.-]{1,253}$", "default": null, "description": "The DNS name of the service principal `TERMSRV/NAME`: 1\u2013253 bytes of letters, digits, `.` and `-`, not an IP address. Null names the target's host, which must then be a DNS name, not an address."}}}, "NoHostTrust": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "No SSH host to trust: the target is a Proxmox console's terminal, whose `address` is a `websocket` at a Proxmox VE guest's `vncwebsocket` (`wss://HOST:8006/api2/json/nodes/NODE/lxc/VMID/vncwebsocket`, or `qemu` for a VM's serial port). The terminal is the guest's own console, which Salsa reaches with a ticket it asks the Proxmox API for at each open: there is no SSH in it, so its `user` and its `password_ref` are null, its `max_sessions` and `sudo_path` the defaults and its `files` `off` (`both`, the default, is taken as `off`), and agents open no session on it. What is trusted is the address's certificate.", "properties": {"type": {"const": "none", "description": "`none`: a Proxmox console's terminal."}}}, "NtlmAuth": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The NTLM opt-in, never a fallback.", "properties": {"type": {"const": "ntlm", "description": "`ntlm`: CredSSP with NTLM."}}}, "PromptCredentials": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The person who opens the target types their own account.", "properties": {"type": {"const": "prompt", "description": "`prompt`: Salsa asks at each open."}}}, "RdpLogin": {"type": "object", "additionalProperties": false, "required": ["auth", "credentials", "logon"], "description": "How an rdp target logs in: its authentication, whose credentials, and what the host receives.", "properties": {"auth": {"oneOf": [{"$ref": "#/$defs/KerberosAuth"}, {"$ref": "#/$defs/NtlmAuth"}, {"$ref": "#/$defs/TlsAuth"}], "description": "Kerberos (the default), the NTLM opt-in, or the TLS opt-in for a host without NLA."}, "credentials": {"oneOf": [{"$ref": "#/$defs/VaultCredentials"}, {"$ref": "#/$defs/PromptCredentials"}], "description": "The vault's (the default), or the person's who opens it."}, "logon": {"type": ["string", "null"], "enum": ["delegate", "restricted-admin", null], "default": null, "description": "`restricted-admin` (no credentials sent to the host) or `delegate` (the password is delegated). Null resolves by authentication: `restricted-admin` for kerberos with vault credentials, else `delegate`; it is answered resolved."}}}, "RdpSessionHost": {"type": "object", "additionalProperties": false, "required": ["host", "port", "cert_sha256"], "description": "A session host behind an RDS broker, where the broker's redirect may send a session.", "properties": {"host": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9.-]+$", "description": "Its DNS name, as the broker names it: never an address. Answered in lowercase."}, "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Its RDP port, 1\u201365535."}, "cert_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of its own TLS certificate, as `cert_sha256`."}}}, "RdpSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "cert_sha256", "login", "clipboard", "audio", "class", "session_hosts", "roles", "tags"], "description": "An RDP desktop's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."}, "kind": {"const": "rdp", "description": "`rdp`: an RDP desktop."}, "address": {"$ref": "#/$defs/TcpAddress", "description": "Where the target is: a host and port. An rdp target is reached over TCP alone, never a WebSocket URL."}, "cert_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of the RDP server's TLS certificate: 64 hex digits, optionally a `:` between each pair, as FreeRDP prints it; answered as 64 lowercase hex digits. No secret leaves Salsa until the certificate matches."}, "login": {"$ref": "#/$defs/RdpLogin", "description": "How the target logs in: Kerberos or NTLM, the vault's credentials or those of the person who opens it, and what the host receives (`logon`)."}, "clipboard": {"$ref": "#/$defs/ClipboardSettings", "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."}, "audio": {"type": "string", "enum": ["on", "off"], "default": "on", "description": "The desktop's sound: `on`, where a person's session plays the host's sound in their browser, or `off`, where no session takes it (Guacamole's `disable-audio`): Salsa joins no sound channel, so whoever opens the target hears nothing, whatever their own Mute says. Agents' sessions take no sound either way."}, "class": {"type": "string", "enum": ["full", "lean"], "default": "full", "description": "The target's class: `full`, where every session runs Salsa's display processes, or `lean`, where a person's session opened over passthrough runs its adapter alone, with no server pixel work, and only its opener views it. Agents' sessions are `full` either way. Which GFX profile a session takes, and whether Salsa may force an `Epoch` in it, follow what `salsa rdp probe` stored of the target's host."}, "session_hosts": {"type": "array", "maxItems": 64, "default": [], "items": {"$ref": "#/$defs/RdpSessionHost"}, "description": "When the target is an RDS broker: the hosts its redirect may send a session to, by name, at most 64. Empty: a redirect ends the session."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "SshSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "user", "host_trust", "password_ref", "max_sessions", "sudo_path", "osc52", "osc8_schemes", "files", "roles", "tags"], "description": "An SSH terminal's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the certificate principal `NAME/USER` and the vault's bindings name it."}, "kind": {"const": "ssh", "description": "`ssh`: an SSH terminal."}, "address": {"oneOf": [{"$ref": "#/$defs/TcpAddress"}, {"$ref": "#/$defs/WebSocketAddress"}, {"$ref": "#/$defs/ClientShellAddress"}], "description": "Where the target is: a host and port, a WebSocket URL, or the computer of a client target, through its Salsa client."}, "user": {"type": ["string", "null"], "minLength": 1, "maxLength": 255, "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$", "description": "The SSH user: 1\u2013255 bytes, with no whitespace or control character. Sessions log in with a certificate for the principal `NAME/USER`, which the host lists in its `AuthorizedPrincipalsFile`. Null for a Proxmox console's terminal alone (`host_trust` `none`), which has no SSH user."}, "host_trust": {"oneOf": [{"$ref": "#/$defs/HostKeyPin"}, {"$ref": "#/$defs/HostCa"}, {"$ref": "#/$defs/NoHostTrust"}], "description": "How the host is trusted: its key's pin, or a host CA; or `none`, for a Proxmox console's terminal, which has no SSH host."}, "password_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "A vault secret with the account's password, tried after the certificate; or null. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it.", "default": null}, "max_sessions": {"type": "integer", "minimum": 2, "maximum": 256, "default": 10, "description": "The SSH channels an agent session may hold at once: the sshd's `MaxSessions`, 2\u2013256."}, "sudo_path": {"type": "string", "pattern": "^/[^\\x00]*$", "maxLength": 4096, "default": "/usr/bin/sudo", "description": "The target's sudo for agents' sudo jobs: an absolute path of at most 4,096 bytes, with no NUL."}, "osc52": {"type": "string", "enum": ["deny", "allow-write"], "default": "deny", "description": "Whether OSC 52 writes reach the controller's clipboard: `deny` or `allow-write`."}, "osc8_schemes": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": ["http", "https"], "items": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]{0,31}$", "not": {"enum": ["javascript", "vbscript", "data", "file", "blob"]}}, "description": "The link schemes OSC 8 hyperlinks may use: a set of at most 16, each 1\u201332 bytes of `a\u2013z`, `0\u20139`, `+`, `.` and `-` starting with a letter, and none of `javascript`, `vbscript`, `data`, `file` or `blob`."}, "files": {"type": "string", "enum": ["both", "upload", "download", "off"], "default": "both", "description": "The file transfers people may make in its terminal sessions, from the session menu (`session_file_upload`, `session_file_download`): `both`, `upload`, `download` or `off`."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "TcpAddress": {"type": "object", "additionalProperties": false, "required": ["type", "host", "port"], "description": "A target reached over TCP at a host and port.", "properties": {"type": {"const": "tcp", "description": "`tcp`: the dialer connects to `host` and `port`."}, "host": {"type": "string", "minLength": 1, "description": "A DNS name or an IP address, 1 byte at least, as the dialer resolves it. The server's destination policy still applies when a session opens."}, "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "The TCP port, 1\u201365535: usually 22 for ssh, 5900 for vnc and 3389 for rdp."}}}, "TlsAuth": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The opt-in for a host without NLA (xrdp), never a fallback: TLS alone, and once the host's certificate matched the pin, the account goes to the host in the Client Info PDU for its own logon. Its logon must be `delegate`.", "properties": {"type": {"const": "tls", "description": "`tls`: no NLA."}}}, "VaultCredentials": {"type": "object", "additionalProperties": false, "required": ["type", "user", "password_ref"], "description": "The vault's credentials: a user and the secret that holds its password.", "properties": {"type": {"const": "vault", "description": "`vault`: Salsa logs in with these."}, "user": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\x00-\\x1f\\x7f]+$", "description": "`USER`, `DOMAIN\\USER` or `USER@DOMAIN`: 1\u2013256 bytes with no control character. With kerberos, `USER` or `USER@REALM` in the target's realm."}, "password_ref": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret that holds the user's password. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it."}}}, "VncSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "user", "password_ref", "cert_sha256", "cert_ca", "clipboard", "roles", "tags"], "description": "A VNC desktop's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."}, "kind": {"const": "vnc", "description": "`vnc`: a VNC desktop."}, "address": {"oneOf": [{"$ref": "#/$defs/TcpAddress"}, {"$ref": "#/$defs/WebSocketAddress"}, {"$ref": "#/$defs/ClientAddress"}], "description": "Where the target is: a host and port, a WebSocket URL, or the Salsa client on the computer itself."}, "user": {"type": ["string", "null"], "minLength": 1, "maxLength": 63, "pattern": "^[^\\x00-\\x1f\\x7f]+$", "description": "The user the VNC server logs in: the macOS account that Apple Remote Desktop authentication (macOS Screen Sharing) logs in as, its short or full name, or VeNCrypt X509Plain's user: 1\u201363 bytes with no control character, sent with `password_ref`'s password, which it needs. Null for none: the password is then VNC authentication's.", "default": null}, "password_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret with the VNC password; or null for none. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it.", "default": null}, "cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types (X509None, X509Vnc, X509Plain): 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits. With one, the target connects over VeNCrypt and only once the certificate matches, never without TLS; a server whose certificate isn't pinned fails `certificate_mismatch`, naming the certificate it presented. Null for none, or for `cert_ca`: a target has at most one of the two. A tcp address's alone: a WebSocket address's pin is its own `cert_sha256`.", "default": null}, "cert_ca": {"type": ["string", "null"], "maxLength": 65536, "format": "pem", "description": "The CA that signed the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types, in place of `cert_sha256`: its certificate in PEM (one or more `-----BEGIN CERTIFICATE-----` blocks, text around them kept as it is, and no block of another kind, a key; at most 65,536 bytes), or `webpki` for the web PKI's roots. The server's certificate must chain to it and carry the address's `host` as a DNS name or an IP address; it isn't pinned, so a certificate the CA renews needs no change here. With one, the target connects over VeNCrypt and only once the certificate verifies, never without TLS; one that doesn't fails `certificate_mismatch`. Answered trimmed. Null for none. A tcp address's alone.", "default": null}, "clipboard": {"$ref": "#/$defs/ClipboardSettings", "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "WebSocketAddress": {"type": "object", "additionalProperties": false, "required": ["type", "url", "headers", "cert_sha256"], "description": "An ssh or vnc target reached over a `wss://` WebSocket, SSH or RFB inside it. A URL that is a Proxmox VE guest's `vncwebsocket` with no query (`wss://HOST:8006/api2/json/nodes/NODE/qemu/VMID/vncwebsocket`, or `lxc` for a container) is that guest's console: at each open Salsa asks the Proxmox API for the guest's status and a console ticket with these headers (an `Authorization` whose secret holds `PVEAPIToken=USER@REALM!TOKENID=SECRET`), then opens the WebSocket with the ticket. A vnc target's is a VM's screen; an ssh target's is a container's terminal or a VM's serial port (`host_trust` `none`).", "properties": {"type": {"const": "websocket", "description": "`websocket`: the dialer connects to the URL's host and port, then upgrades to a WebSocket."}, "url": {"type": "string", "pattern": "^wss://", "maxLength": 2048, "description": "`wss://HOST[:PORT]/PATH[?QUERY]`, at most 2,048 bytes, with no user info or fragment. Answered as the server prints it (the host lowercased)."}, "headers": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/WebSocketHeader"}, "default": [], "description": "At most 8 headers for the upgrade request, each value from the vault."}, "cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "default": null, "description": "The server certificate's SHA-256: 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits. Null trusts the web PKI and the URL's host name."}}}, "WebSocketHeader": {"type": "object", "additionalProperties": false, "required": ["name", "secret_ref"], "description": "A header of a WebSocket target's upgrade request, its value a vault secret.", "properties": {"name": {"type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$", "description": "The header's name: 1\u201364 bytes of an HTTP token's characters. Names are unique ignoring case, and none of `Host`, `Connection`, `Upgrade`, `Origin`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*`."}, "secret_ref": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret that holds the header's value. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it."}}}}} as const;
+export const TargetSettingsSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetSettings", "description": "A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get` answers it, every member always present (a `default` is for forms: the wire has none), but for a desktop's `files` and `files_via`, which a write may leave out; `TargetSettingsAnswer` is the same with both. Its alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm). Lengths are bytes on the server.", "oneOf": [{"$ref": "#/$defs/SshSettings"}, {"$ref": "#/$defs/VncSettings"}, {"$ref": "#/$defs/RdpSettings"}], "$defs": {"ClientAddress": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "A vnc target reached through the Salsa client on the computer itself, which dials out to Salsa: the computer needs no inbound port. The client is enrolled with a one-time code (`admin_target_client_code`); until then, and while it isn't running, sessions on the target fail with the reason.", "properties": {"type": {"const": "client", "description": "`client`: the Salsa client's stream, from the computer's own VNC server."}}}, "ClientShellAddress": {"type": "object", "additionalProperties": false, "required": ["type", "computer"], "description": "An ssh target reached through the Salsa client of a client target (a vnc target whose address is `ClientAddress`): that computer's enrolled client relays its own sshd (`salsa-client --ssh`, 127.0.0.1:22 by default) over the same link, so the computer needs no inbound port and no second enrolment. Its host key is trusted by its pin (`HostKeyPin`; `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the computer prints it): it has no host name for a host CA's certificate to name. While that client isn't connected, or runs with `--ssh off`, sessions on the target fail with the reason; removing the client target, or giving it an address, ends them.", "properties": {"type": {"const": "client", "description": "`client`: the Salsa client's stream, from its computer's sshd."}, "computer": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The client target whose Salsa client carries it: a vnc target whose address is `ClientAddress`, which must exist when this one is written (400 otherwise, naming `/address/computer`)."}}}, "ClipboardSettings": {"type": "object", "additionalProperties": false, "required": ["mode", "max_bytes", "formats", "max_image_bytes"], "description": "A vnc or rdp target's clipboard: which directions carry it, which formats cross, and how much.", "properties": {"mode": {"type": "string", "enum": ["both", "to-remote", "from-remote", "off"], "default": "both", "description": "`both`, `to-remote` (from the browser to the desktop), `from-remote`, or `off`."}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "default": 1048576, "description": "The most UTF-8 bytes of one transfer's text, and of its HTML: 1\u20131,048,576."}, "formats": {"type": "string", "enum": ["text", "text-html", "text-image", "text-html-image"], "default": "text-html-image", "description": "The formats that cross (the rich clipboard): `text` always, and `html` and `image` (a PNG) if they cross too. `text` keeps the clipboard to text alone."}, "max_image_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608, "default": 8388608, "description": "The most bytes of one transfer's image (a PNG): 1\u20138,388,608."}}}, "HostCa": {"type": "object", "additionalProperties": false, "required": ["type", "public_key"], "description": "Trust the SSH host by a host CA, whose host certificate names the target's host.", "properties": {"type": {"const": "ca", "description": "`ca`: a host certificate authority."}, "public_key": {"type": "string", "minLength": 1, "description": "The host CA's public key: exactly one OpenSSH public key line of `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-384` or `-521` that decodes (blank lines and `#` lines are skipped), at least 1 byte. Answered as `ALGO BASE64`, without its comment."}}}, "HostKeyPin": {"type": "object", "additionalProperties": false, "required": ["type", "sha256"], "description": "Trust the SSH host by its key's fingerprint.", "properties": {"type": {"const": "pin", "description": "`pin`: the host key's SHA-256 fingerprint."}, "sha256": {"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$", "description": "`SHA256:` and 43 base64 characters (50 bytes), as `ssh-keygen -lf` prints it."}}}, "KerberosAuth": {"type": "object", "additionalProperties": false, "required": ["type", "realm", "kdc", "kdc_cert_sha256", "spn_host"], "description": "CredSSP with Kerberos alone (the default): the target's realm and its KDC.", "properties": {"type": {"const": "kerberos", "description": "`kerberos`: CredSSP negotiates Kerberos and nothing else."}, "realm": {"type": "string", "pattern": "^[A-Za-z0-9-](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9-])?$", "description": "The Kerberos realm: 1\u2013255 bytes of letters, digits, `.` and `-`, not starting or ending with `.`. Answered uppercased."}, "kdc": {"type": "string", "pattern": "^(tcp|https)://", "maxLength": 512, "description": "The KDC: `tcp://HOST[:PORT]` (port 88 by default), or a KDC proxy `https://HOST[:PORT]/PATH`; at most 512 bytes. Answered as the server serializes the URL."}, "kdc_cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "default": null, "description": "The KDC proxy's certificate SHA-256: given exactly when `kdc` is `https`. 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits."}, "spn_host": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9.-]{1,253}$", "default": null, "description": "The DNS name of the service principal `TERMSRV/NAME`: 1\u2013253 bytes of letters, digits, `.` and `-`, not an IP address. Null names the target's host, which must then be a DNS name, not an address."}}}, "NoHostTrust": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "No SSH host to trust: the target is a Proxmox console's terminal, whose `address` is a `websocket` at a Proxmox VE guest's `vncwebsocket` (`wss://HOST:8006/api2/json/nodes/NODE/lxc/VMID/vncwebsocket`, or `qemu` for a VM's serial port). The terminal is the guest's own console, which Salsa reaches with a ticket it asks the Proxmox API for at each open: there is no SSH in it, so its `user` and its `password_ref` are null, its `max_sessions` and `sudo_path` the defaults and its `files` `off` (`both`, the default, is taken as `off`), and agents open no session on it. What is trusted is the address's certificate.", "properties": {"type": {"const": "none", "description": "`none`: a Proxmox console's terminal."}}}, "NtlmAuth": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The NTLM opt-in, never a fallback.", "properties": {"type": {"const": "ntlm", "description": "`ntlm`: CredSSP with NTLM."}}}, "PromptCredentials": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The person who opens the target types their own account.", "properties": {"type": {"const": "prompt", "description": "`prompt`: Salsa asks at each open."}}}, "RdpLogin": {"type": "object", "additionalProperties": false, "required": ["auth", "credentials", "logon"], "description": "How an rdp target logs in: its authentication, whose credentials, and what the host receives.", "properties": {"auth": {"oneOf": [{"$ref": "#/$defs/KerberosAuth"}, {"$ref": "#/$defs/NtlmAuth"}, {"$ref": "#/$defs/TlsAuth"}], "description": "Kerberos (the default), the NTLM opt-in, or the TLS opt-in for a host without NLA."}, "credentials": {"oneOf": [{"$ref": "#/$defs/VaultCredentials"}, {"$ref": "#/$defs/PromptCredentials"}], "description": "The vault's (the default), or the person's who opens it."}, "logon": {"type": ["string", "null"], "enum": ["delegate", "restricted-admin", null], "default": null, "description": "`restricted-admin` (no credentials sent to the host) or `delegate` (the password is delegated). Null resolves by authentication: `restricted-admin` for kerberos with vault credentials, else `delegate`; it is answered resolved."}}}, "RdpSessionHost": {"type": "object", "additionalProperties": false, "required": ["host", "port", "cert_sha256"], "description": "A session host behind an RDS broker, where the broker's redirect may send a session.", "properties": {"host": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[A-Za-z0-9.-]+$", "description": "Its DNS name, as the broker names it: never an address. Answered in lowercase."}, "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Its RDP port, 1\u201365535."}, "cert_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of its own TLS certificate, as `cert_sha256`."}}}, "RdpSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "cert_sha256", "login", "clipboard", "audio", "class", "session_hosts", "roles", "tags"], "description": "An RDP desktop's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."}, "kind": {"const": "rdp", "description": "`rdp`: an RDP desktop."}, "address": {"$ref": "#/$defs/TcpAddress", "description": "Where the target is: a host and port. An rdp target is reached over TCP alone, never a WebSocket URL."}, "cert_sha256": {"type": "string", "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of the RDP server's TLS certificate: 64 hex digits, optionally a `:` between each pair, as FreeRDP prints it; answered as 64 lowercase hex digits. No secret leaves Salsa until the certificate matches."}, "login": {"$ref": "#/$defs/RdpLogin", "description": "How the target logs in: Kerberos or NTLM, the vault's credentials or those of the person who opens it, and what the host receives (`logon`)."}, "clipboard": {"$ref": "#/$defs/ClipboardSettings", "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."}, "files": {"type": "string", "enum": ["both", "upload", "download", "off"], "default": "both", "description": "Which directions people may move files in, in its sessions, whatever way they go (the clipboard, the session's drive, or its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."}, "files_via": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "default": null, "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."}, "audio": {"type": "string", "enum": ["on", "off"], "default": "on", "description": "The desktop's sound: `on`, where a person's session plays the host's sound in their browser, or `off`, where no session takes it (Guacamole's `disable-audio`): Salsa joins no sound channel, so whoever opens the target hears nothing, whatever their own Mute says. Agents' sessions take no sound either way."}, "class": {"type": "string", "enum": ["full", "lean"], "default": "full", "description": "The target's class: `full`, where every session runs Salsa's display processes, or `lean`, where a person's session opened over passthrough runs its adapter alone, with no server pixel work, and only its opener views it. Agents' sessions are `full` either way. Which GFX profile a session takes, and whether Salsa may force an `Epoch` in it, follow what `salsa rdp probe` stored of the target's host."}, "session_hosts": {"type": "array", "maxItems": 64, "default": [], "items": {"$ref": "#/$defs/RdpSessionHost"}, "description": "When the target is an RDS broker: the hosts its redirect may send a session to, by name, at most 64. Empty: a redirect ends the session."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "SshSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "user", "host_trust", "password_ref", "max_sessions", "sudo_path", "osc52", "osc8_schemes", "files", "roles", "tags"], "description": "An SSH terminal's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the certificate principal `NAME/USER` and the vault's bindings name it."}, "kind": {"const": "ssh", "description": "`ssh`: an SSH terminal."}, "address": {"oneOf": [{"$ref": "#/$defs/TcpAddress"}, {"$ref": "#/$defs/WebSocketAddress"}, {"$ref": "#/$defs/ClientShellAddress"}], "description": "Where the target is: a host and port, a WebSocket URL, or the computer of a client target, through its Salsa client."}, "user": {"type": ["string", "null"], "minLength": 1, "maxLength": 255, "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$", "description": "The SSH user: 1\u2013255 bytes, with no whitespace or control character. Sessions log in with a certificate for the principal `NAME/USER`, which the host lists in its `AuthorizedPrincipalsFile`. Null for a Proxmox console's terminal alone (`host_trust` `none`), which has no SSH user."}, "host_trust": {"oneOf": [{"$ref": "#/$defs/HostKeyPin"}, {"$ref": "#/$defs/HostCa"}, {"$ref": "#/$defs/NoHostTrust"}], "description": "How the host is trusted: its key's pin, or a host CA; or `none`, for a Proxmox console's terminal, which has no SSH host."}, "password_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "A vault secret with the account's password, tried after the certificate; or null. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it.", "default": null}, "max_sessions": {"type": "integer", "minimum": 2, "maximum": 256, "default": 10, "description": "The SSH channels an agent session may hold at once: the sshd's `MaxSessions`, 2\u2013256."}, "sudo_path": {"type": "string", "pattern": "^/[^\\x00]*$", "maxLength": 4096, "default": "/usr/bin/sudo", "description": "The target's sudo for agents' sudo jobs: an absolute path of at most 4,096 bytes, with no NUL."}, "osc52": {"type": "string", "enum": ["deny", "allow-write"], "default": "deny", "description": "Whether OSC 52 writes reach the controller's clipboard: `deny` or `allow-write`."}, "osc8_schemes": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": ["http", "https"], "items": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]{0,31}$", "not": {"enum": ["javascript", "vbscript", "data", "file", "blob"]}}, "description": "The link schemes OSC 8 hyperlinks may use: a set of at most 16, each 1\u201332 bytes of `a\u2013z`, `0\u20139`, `+`, `.` and `-` starting with a letter, and none of `javascript`, `vbscript`, `data`, `file` or `blob`."}, "files": {"type": "string", "enum": ["both", "upload", "download", "off"], "default": "both", "description": "Which directions people may move files in, in its terminal sessions (`session_files`): `both`, `upload`, `download` or `off`."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "TcpAddress": {"type": "object", "additionalProperties": false, "required": ["type", "host", "port"], "description": "A target reached over TCP at a host and port.", "properties": {"type": {"const": "tcp", "description": "`tcp`: the dialer connects to `host` and `port`."}, "host": {"type": "string", "minLength": 1, "description": "A DNS name or an IP address, 1 byte at least, as the dialer resolves it. The server's destination policy still applies when a session opens."}, "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "The TCP port, 1\u201365535: usually 22 for ssh, 5900 for vnc and 3389 for rdp."}}}, "TlsAuth": {"type": "object", "additionalProperties": false, "required": ["type"], "description": "The opt-in for a host without NLA (xrdp), never a fallback: TLS alone, and once the host's certificate matched the pin, the account goes to the host in the Client Info PDU for its own logon. Its logon must be `delegate`.", "properties": {"type": {"const": "tls", "description": "`tls`: no NLA."}}}, "VaultCredentials": {"type": "object", "additionalProperties": false, "required": ["type", "user", "password_ref"], "description": "The vault's credentials: a user and the secret that holds its password.", "properties": {"type": {"const": "vault", "description": "`vault`: Salsa logs in with these."}, "user": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\x00-\\x1f\\x7f]+$", "description": "`USER`, `DOMAIN\\USER` or `USER@DOMAIN`: 1\u2013256 bytes with no control character. With kerberos, `USER` or `USER@REALM` in the target's realm."}, "password_ref": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret that holds the user's password. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it."}}}, "VncSettings": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "address", "user", "password_ref", "cert_sha256", "cert_ca", "clipboard", "roles", "tags"], "description": "A VNC desktop's settings.", "properties": {"name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "not": {"pattern": "^sbx-"}, "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."}, "kind": {"const": "vnc", "description": "`vnc`: a VNC desktop."}, "address": {"oneOf": [{"$ref": "#/$defs/TcpAddress"}, {"$ref": "#/$defs/WebSocketAddress"}, {"$ref": "#/$defs/ClientAddress"}], "description": "Where the target is: a host and port, a WebSocket URL, or the Salsa client on the computer itself."}, "user": {"type": ["string", "null"], "minLength": 1, "maxLength": 63, "pattern": "^[^\\x00-\\x1f\\x7f]+$", "description": "The user the VNC server logs in: the macOS account that Apple Remote Desktop authentication (macOS Screen Sharing) logs in as, its short or full name, or VeNCrypt X509Plain's user: 1\u201363 bytes with no control character, sent with `password_ref`'s password, which it needs. Null for none: the password is then VNC authentication's.", "default": null}, "password_ref": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret with the VNC password; or null for none. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it.", "default": null}, "cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "description": "The SHA-256 of the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types (X509None, X509Vnc, X509Plain): 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits. With one, the target connects over VeNCrypt and only once the certificate matches, never without TLS; a server whose certificate isn't pinned fails `certificate_mismatch`, naming the certificate it presented. Null for none, or for `cert_ca`: a target has at most one of the two. A tcp address's alone: a WebSocket address's pin is its own `cert_sha256`.", "default": null}, "cert_ca": {"type": ["string", "null"], "maxLength": 65536, "format": "pem", "description": "The CA that signed the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types, in place of `cert_sha256`: its certificate in PEM (one or more `-----BEGIN CERTIFICATE-----` blocks, text around them kept as it is, and no block of another kind, a key; at most 65,536 bytes), or `webpki` for the web PKI's roots. The server's certificate must chain to it and carry the address's `host` as a DNS name or an IP address; it isn't pinned, so a certificate the CA renews needs no change here. With one, the target connects over VeNCrypt and only once the certificate verifies, never without TLS; one that doesn't fails `certificate_mismatch`. Answered trimmed. Null for none. A tcp address's alone.", "default": null}, "clipboard": {"$ref": "#/$defs/ClipboardSettings", "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."}, "files": {"type": "string", "enum": ["both", "upload", "download", "off"], "default": "both", "description": "Which directions people may move files in, in its sessions, whatever way they go (its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."}, "files_via": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "default": null, "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."}, "roles": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}, "tags": {"type": "array", "maxItems": 16, "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."}}}, "WebSocketAddress": {"type": "object", "additionalProperties": false, "required": ["type", "url", "headers", "cert_sha256"], "description": "An ssh or vnc target reached over a `wss://` WebSocket, SSH or RFB inside it. A URL that is a Proxmox VE guest's `vncwebsocket` with no query (`wss://HOST:8006/api2/json/nodes/NODE/qemu/VMID/vncwebsocket`, or `lxc` for a container) is that guest's console: at each open Salsa asks the Proxmox API for the guest's status and a console ticket with these headers (an `Authorization` whose secret holds `PVEAPIToken=USER@REALM!TOKENID=SECRET`), then opens the WebSocket with the ticket. A vnc target's is a VM's screen; an ssh target's is a container's terminal or a VM's serial port (`host_trust` `none`).", "properties": {"type": {"const": "websocket", "description": "`websocket`: the dialer connects to the URL's host and port, then upgrades to a WebSocket."}, "url": {"type": "string", "pattern": "^wss://", "maxLength": 2048, "description": "`wss://HOST[:PORT]/PATH[?QUERY]`, at most 2,048 bytes, with no user info or fragment. Answered as the server prints it (the host lowercased)."}, "headers": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/WebSocketHeader"}, "default": [], "description": "At most 8 headers for the upgrade request, each value from the vault."}, "cert_sha256": {"type": ["string", "null"], "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$", "default": null, "description": "The server certificate's SHA-256: 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits. Null trusts the web PKI and the URL's host name."}}}, "WebSocketHeader": {"type": "object", "additionalProperties": false, "required": ["name", "secret_ref"], "description": "A header of a WebSocket target's upgrade request, its value a vault secret.", "properties": {"name": {"type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$", "description": "The header's name: 1\u201364 bytes of an HTTP token's characters. Names are unique ignoring case, and none of `Host`, `Connection`, `Upgrade`, `Origin`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*`."}, "secret_ref": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "format": "secret-ref", "description": "The vault secret that holds the header's value. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it."}}}}} as const;
 
 /** SecretWrite as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const SecretWriteSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:SecretWrite", "type": "object", "additionalProperties": false, "required": ["value", "targets"], "description": "A secret's value and the targets it may be sent to. Every write carries the value: no request binds a secret to a target without it.", "properties": {"value": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\x00\\r\\n]+$", "writeOnly": true, "description": "The value: 8\u20131,024 bytes of UTF-8, with no NUL, CR or LF; 1\u20131,024 when each target is a vnc or rdp target in the inventory, whose password (a Mac account's) may be short. An ssh target's agent sessions mask the secrets bound to it in their jobs' output, which needs 8 bytes: one opens on a target with a shorter secret bound to it only to be refused, auth_failed. Never answered, logged or audited."}, "targets": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "description": "The targets it may be sent to: a set of 1\u201364 target names, which may name targets that don't exist yet."}}} as const;
@@ -5371,6 +5886,12 @@ export const TargetGroupChoiceSchema = {"$schema": "https://json-schema.org/draf
 
 /** TargetRename as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const TargetRenameSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TargetRename", "type": "object", "additionalProperties": false, "required": ["name"], "description": "A target's new name.", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The name it is given, by the rule of a target's (`SshSettings.name`'s), and not starting `sbx-`: not its own, nor another target's."}}} as const;
+
+/** FolderCreate as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
+export const FolderCreateSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:FolderCreate", "type": "object", "additionalProperties": false, "required": ["path"], "description": "A folder to make.", "properties": {"path": {"type": "string", "description": "Absolute, or in the account's home folder.", "minLength": 1, "maxLength": 4096}}} as const;
+
+/** TransferCreate as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
+export const TransferCreateSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:TransferCreate", "type": "object", "additionalProperties": false, "required": ["direction", "way"], "description": "A transfer to start. An upload has `files`, and a `path` in the `folder` way; a download has `paths`, or an `offer`.", "properties": {"direction": {"enum": ["upload", "download"], "description": "To the target, or from it."}, "way": {"enum": ["folder", "clipboard", "drive", "link"], "description": "How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard; `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens."}, "path": {"type": "string", "description": "An upload's folder on the target (`folder` way): absolute, or in the account's home folder. Left out: where browsing starts.", "minLength": 1, "maxLength": 4096}, "files": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"$ref": "#/$defs/UploadFile"}, "description": "An upload's files."}, "if_exists": {"enum": ["fail", "replace", "keep_both"], "description": "What a file does whose name is taken (`folder` way; `fail` when left out): it fails with `exists`, replaces the file there, or gets a free name."}, "paths": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"type": "string", "minLength": 1, "maxLength": 4096}, "description": "A download's files and folders (`folder` way)."}, "offer": {"type": "string", "description": "A download's offer, from `session_files` (`clipboard` and `drive` ways).", "minLength": 1, "maxLength": 64}}, "$defs": {"UploadFile": {"type": "object", "additionalProperties": false, "required": ["name", "size"], "description": "A file to upload, or a folder to make.", "properties": {"name": {"type": "string", "description": "Its name, or its path below the upload's folder, `/` between the parts: `photos/a.jpg`.", "minLength": 1, "maxLength": 4096}, "size": {"type": "integer", "minimum": 0, "description": "In bytes; 0 for a folder."}, "modified_at": {"type": "string", "format": "date-time", "description": "When it was last changed."}, "kind": {"enum": ["file", "folder"], "description": "`file` when left out."}}}}} as const;
 
 /** AskRequest as a standalone JSON Schema 2020-12: a request body's rules, for forms. */
 export const AskRequestSchema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:salsa:api:AskRequest", "type": "object", "additionalProperties": false, "required": ["question"], "description": "`live_session_ask`'s body.", "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "What you ask about the screen, in your words: 1\u20134,000 characters, trimmed, with no NUL."}, "picture": {"type": ["string", "null"], "description": "A picture of your screen you chose to send with your words, only to an Ask's run: a PNG in base64, of at most 3 MiB and 4,096 pixels a side. The agent sees nothing else of the screen; its marks are in this picture's pixels."}, "provider": {"type": ["string", "null"], "description": "The model provider to answer on, by name (one `provider_list` gives); null or absent: your only one."}}} as const;
@@ -5516,6 +6037,18 @@ export const OPERATIONS = {
   live_session_thumbnail: { method: "GET", path: "/live-sessions/{id}/thumbnail", security: ["dpop", "session"] },
   session_file_download: { method: "GET", path: "/live-sessions/{id}/file", security: ["session", "files"] },
   session_file_upload: { method: "POST", path: "/live-sessions/{id}/file", security: ["session", "files"] },
+  session_files: { method: "GET", path: "/live-sessions/{id}/files", security: ["session", "files"] },
+  session_files_dismiss: { method: "POST", path: "/live-sessions/{id}/files/{offer}/dismiss", security: ["session", "files"] },
+  session_folder: { method: "GET", path: "/live-sessions/{id}/folder", security: ["session", "files"] },
+  session_folder_create: { method: "POST", path: "/live-sessions/{id}/folder", security: ["session", "files"] },
+  session_transfers: { method: "GET", path: "/live-sessions/{id}/transfers", security: ["session", "files"] },
+  session_transfer_create: { method: "POST", path: "/live-sessions/{id}/transfers", security: ["session", "files"] },
+  session_transfer: { method: "GET", path: "/live-sessions/{id}/transfers/{transfer}", security: ["session", "files"] },
+  session_transfer_cancel: { method: "POST", path: "/live-sessions/{id}/transfers/{transfer}/cancel", security: ["session", "files"] },
+  session_transfer_part: { method: "POST", path: "/live-sessions/{id}/transfers/{transfer}/files/{file}", security: ["session", "files"] },
+  session_transfer_data: { method: "GET", path: "/live-sessions/{id}/transfers/{transfer}/data", security: ["session", "files", "transfer_key"] },
+  session_link_create: { method: "POST", path: "/live-sessions/{id}/link", security: ["session"] },
+  session_link_close: { method: "POST", path: "/live-sessions/{id}/link/close", security: ["session"] },
   live_session_share: { method: "POST", path: "/live-sessions/{id}/share", security: ["session"] },
   live_session_ask_get: { method: "GET", path: "/live-sessions/{id}/ask", security: ["session"] },
   live_session_ask: { method: "POST", path: "/live-sessions/{id}/ask", security: ["session"] },
@@ -5921,6 +6454,26 @@ export type SessionFileUploadQuery = {
    * session account's home folder.
    */
   readonly path: string;
+};
+
+/** session_folder's query parameters. */
+export type SessionFolderQuery = {
+  /** The folder: absolute, or in the account's home folder. Left out: where browsing starts. */
+  readonly path?: string;
+  /** The last page's `next`. */
+  readonly after?: string;
+};
+
+/** session_transfer_part's query parameters. */
+export type SessionTransferPartQuery = {
+  /** Where in the file the part starts. */
+  readonly offset: number;
+};
+
+/** session_transfer_data's query parameters. */
+export type SessionTransferDataQuery = {
+  /** The transfer's own secret, from its `url`. */
+  readonly key?: string;
 };
 
 /** audit_list's query parameters. */
@@ -6334,7 +6887,7 @@ export class Api {
     }) as Promise<EmbedEvents>;
   }
 
-  /** Grant a host's page the moving of one embed terminal's files */
+  /** Grant a host's page the moving of one embed session's files */
   embedFiles(body: EmbedFilesRequest, options?: CallOptions): Promise<EmbedFiles> {
     return this.#transport.call({
       operation: "embed_files",
@@ -7080,6 +7633,154 @@ export class Api {
       signal: options?.signal,
       progress: options?.progress,
     }) as Promise<FileUploaded>;
+  }
+
+  /** What your session can do with files */
+  sessionFiles(id: string, options?: CallOptions): Promise<SessionFiles> {
+    return this.#transport.call({
+      operation: "session_files",
+      method: "GET",
+      path: `/live-sessions/${encodeURIComponent(id)}/files`,
+      signal: options?.signal,
+    }) as Promise<SessionFiles>;
+  }
+
+  /** Decline copied files */
+  sessionFilesDismiss(id: string, offer: string, options?: CallOptions): Promise<void> {
+    return this.#transport.call({
+      operation: "session_files_dismiss",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/files/${encodeURIComponent(offer)}/dismiss`,
+      signal: options?.signal,
+    }) as Promise<void>;
+  }
+
+  /** List a folder on your session's target */
+  sessionFolder(
+    id: string,
+    query: SessionFolderQuery = {},
+    options?: CallOptions,
+  ): Promise<Folder> {
+    return this.#transport.call({
+      operation: "session_folder",
+      method: "GET",
+      path: `/live-sessions/${encodeURIComponent(id)}/folder`,
+      query,
+      signal: options?.signal,
+    }) as Promise<Folder>;
+  }
+
+  /** Make a folder on your session's target */
+  sessionFolderCreate(id: string, body: FolderCreate, options?: CallOptions): Promise<FolderMade> {
+    return this.#transport.call({
+      operation: "session_folder_create",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/folder`,
+      body,
+      signal: options?.signal,
+    }) as Promise<FolderMade>;
+  }
+
+  /** List your session's transfers */
+  sessionTransfers(id: string, options?: CallOptions): Promise<TransferList> {
+    return this.#transport.call({
+      operation: "session_transfers",
+      method: "GET",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers`,
+      signal: options?.signal,
+    }) as Promise<TransferList>;
+  }
+
+  /** Start a transfer of files */
+  sessionTransferCreate(
+    id: string,
+    body: TransferCreate,
+    options?: CallOptions,
+  ): Promise<Transfer> {
+    return this.#transport.call({
+      operation: "session_transfer_create",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers`,
+      body,
+      signal: options?.signal,
+    }) as Promise<Transfer>;
+  }
+
+  /** One transfer */
+  sessionTransfer(id: string, transfer: string, options?: CallOptions): Promise<Transfer> {
+    return this.#transport.call({
+      operation: "session_transfer",
+      method: "GET",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers/${encodeURIComponent(transfer)}`,
+      signal: options?.signal,
+    }) as Promise<Transfer>;
+  }
+
+  /** Cancel a transfer */
+  sessionTransferCancel(id: string, transfer: string, options?: CallOptions): Promise<void> {
+    return this.#transport.call({
+      operation: "session_transfer_cancel",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers/${encodeURIComponent(transfer)}/cancel`,
+      signal: options?.signal,
+    }) as Promise<void>;
+  }
+
+  /** Send a part of a file */
+  sessionTransferPart(
+    id: string,
+    transfer: string,
+    file: string,
+    query: SessionTransferPartQuery,
+    data: Blob,
+    options?: CallOptions,
+  ): Promise<PartTaken> {
+    return this.#transport.call({
+      operation: "session_transfer_part",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers/${encodeURIComponent(transfer)}/files/${encodeURIComponent(file)}`,
+      query,
+      data: { body: data, type: "application/octet-stream" },
+      signal: options?.signal,
+      progress: options?.progress,
+    }) as Promise<PartTaken>;
+  }
+
+  /** A download's bytes */
+  sessionTransferData(
+    id: string,
+    transfer: string,
+    query: SessionTransferDataQuery = {},
+    options?: CallOptions,
+  ): Promise<Response> {
+    return this.#transport.call({
+      operation: "session_transfer_data",
+      method: "GET",
+      path: `/live-sessions/${encodeURIComponent(id)}/transfers/${encodeURIComponent(transfer)}/data`,
+      query,
+      raw: "application/octet-stream, application/zip",
+      signal: options?.signal,
+    }) as Promise<Response>;
+  }
+
+  /** Make a file address */
+  sessionLinkCreate(id: string, options?: CallOptions): Promise<FileLinkMade> {
+    return this.#transport.call({
+      operation: "session_link_create",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/link`,
+      signal: options?.signal,
+    }) as Promise<FileLinkMade>;
+  }
+
+  /** Close the file address */
+  sessionLinkClose(id: string, options?: CallOptions): Promise<void> {
+    return this.#transport.call({
+      operation: "session_link_close",
+      method: "POST",
+      path: `/live-sessions/${encodeURIComponent(id)}/link/close`,
+      signal: options?.signal,
+    }) as Promise<void>;
   }
 
   /** Share your live session */

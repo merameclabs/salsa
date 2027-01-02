@@ -62,7 +62,7 @@ test("the gallery's button, field and menu are complete from the keyboard @app",
   }
   // The icons: each inline SVG, hidden from the accessibility tree, beside its name.
   const icons = page.getByTestId('gallery-icons').locator('li');
-  await expect(icons).toHaveText(['appWindow', 'bot', 'chevronDown', 'circle', 'circleCheck', 'circleQuestionMark', 'circleUser', 'download', 'ellipsis', 'film', 'folder', 'graduationCap', 'inbox', 'keyRound', 'lock', 'logOut', 'maximize', 'menu', 'mic', 'monitor', 'panelLeft', 'pause', 'play', 'plug', 'plus', 'radio', 'rotateCw', 'scrollText', 'search', 'searchX', 'server', 'squareTerminal', 'sunMoon', 'triangleAlert', 'users', 'volume2', 'wifiOff', 'x']);
+  await expect(icons).toHaveText(['appWindow', 'bot', 'chevronDown', 'circle', 'circleCheck', 'circleQuestionMark', 'circleUser', 'download', 'ellipsis', 'file', 'film', 'folder', 'graduationCap', 'inbox', 'keyRound', 'lock', 'logOut', 'maximize', 'menu', 'mic', 'monitor', 'panelLeft', 'pause', 'play', 'plug', 'plus', 'radio', 'rotateCw', 'scrollText', 'search', 'searchX', 'server', 'squareTerminal', 'sunMoon', 'triangleAlert', 'upload', 'users', 'volume2', 'wifiOff', 'x']);
   for (const icon of await icons.locator('svg').all()) await expect(icon).toHaveAttribute('aria-hidden', 'true');
 
   // Tab from the heading reaches each control in reading order; the disabled ones are skipped,

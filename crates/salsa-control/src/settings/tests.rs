@@ -25,7 +25,7 @@ fn vnc(name: &str) -> Value {
            "user": null, "password_ref": "desk-pw", "cert_sha256": null, "cert_ca": null,
            "clipboard": {"mode": "both", "max_bytes": 1048576,
                          "formats": "text-html-image", "max_image_bytes": 8388608},
-           "roles": [], "tags": []})
+           "files": "both", "files_via": null, "roles": [], "tags": []})
 }
 
 fn rdp(name: &str) -> Value {
@@ -39,7 +39,7 @@ fn rdp(name: &str) -> Value {
                      "logon": "restricted-admin"},
            "clipboard": {"mode": "to-remote", "max_bytes": 4096, "formats": "text-image",
                          "max_image_bytes": 65536},
-           "audio": "off", "class": "lean", "session_hosts": [],
+           "files": "download", "files_via": null, "audio": "off", "class": "lean", "session_hosts": [],
            "roles": ["lab", "ops"], "tags": ["prod"]})
 }
 
@@ -252,6 +252,7 @@ fn flags(name: &str, kind: TargetKind) -> TargetInput {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),
@@ -424,6 +425,7 @@ fn the_cli_and_the_api_check_a_target_alike() {
     rdp_flags.tags = vec!["prod".into()];
     rdp_flags.class = Some("lean".into());
     rdp_flags.audio = Some("off".into());
+    rdp_flags.files = Some("download".into());
     for (cli, doc) in [
         (ssh_flags.clone(), ssh("web-1")),
         (vnc_flags, vnc("desk-1")),
@@ -855,4 +857,40 @@ fn a_broker_s_session_hosts_are_checked_at_their_pointer() {
     let p = refused(json!([{"host": "10.0.0.7", "port": 3389, "cert_sha256": HEX}]));
     assert_eq!(p.pointer, "/session_hosts");
     assert!(p.message.contains("by its DNS name"), "{p:?}");
+}
+
+/// A desktop's `files` and `files_via`, which a client of the first release doesn't send: its
+/// clipboard's directions then, and no files connection. An ssh target has no `files_via`.
+#[test]
+fn a_desktops_files_may_be_left_out_and_go_over_an_ssh_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    round_trip(&mut store, &ssh("host"));
+    for (doc, files) in [(rdp("r"), "upload"), (vnc("v"), "both")] {
+        let via = with(doc.clone(), "/files_via", json!("host"));
+        let (back, _) = round_trip(&mut store, &via);
+        assert_eq!(back, via);
+        let mut old = doc.clone();
+        for member in ["files", "files_via"] {
+            old.as_object_mut().unwrap().remove(member);
+        }
+        let name = doc["name"].as_str().unwrap();
+        assert_eq!(
+            document(&check(&old, name).unwrap()),
+            with(doc.clone(), "/files", json!(files))
+        );
+        for (pointer, value) in [
+            ("/files", json!("none")),
+            ("/files", Value::Null),
+            ("/files_via", json!("Not A Name")),
+            ("/files_via", json!(name)),
+            ("/files_via", json!(7)),
+        ] {
+            let problem = check(&with(doc.clone(), pointer, value.clone()), name).unwrap_err();
+            assert_eq!(problem.pointer, pointer, "{value}: {problem:?}");
+        }
+    }
+    let mut extra = ssh("s");
+    extra["files_via"] = json!("host");
+    assert_eq!(check(&extra, "s").unwrap_err().pointer, "/files_via");
 }

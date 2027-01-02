@@ -12,6 +12,7 @@ use salsa_proto::control::{
 use salsa_proto::cursor::CursorMessage;
 use salsa_proto::display::DisplayMessage;
 use salsa_proto::feedback::FeedbackMessage;
+use salsa_proto::files::{self, FilesMessage};
 use salsa_proto::frame::{Frame, Reassembler, decode_frames};
 use salsa_proto::input::InputMessage;
 use salsa_proto::terminal::{Notice, TerminalMessage};
@@ -51,6 +52,39 @@ fn message_json(m: &Message) -> Value {
         Message::Video(m) => video_json(m),
         Message::Audio(m) => audio_json(m),
     }
+}
+
+fn files_json(m: &FilesMessage) -> Value {
+    let mut v = match m {
+        FilesMessage::Copied {
+            offer,
+            way,
+            count,
+            names,
+            bytes,
+        } => json!({"offer": offer, "way": way, "count": count, "names": names, "bytes": bytes}),
+        FilesMessage::Gone { offer } => json!({"offer": offer}),
+        FilesMessage::Wanted {
+            transfer,
+            file,
+            offset,
+            until,
+        } => json!({"transfer": transfer, "file": file, "offset": offset, "until": until}),
+        FilesMessage::Transfer {
+            transfer,
+            state,
+            bytes,
+            size,
+            code,
+        } => json!({
+            "transfer": transfer, "state": state, "bytes": bytes, "size": size, "code": code,
+        }),
+        FilesMessage::Changed => json!({}),
+        FilesMessage::Notice { name, text } => json!({"name": name, "text": text}),
+    };
+    // An absent optional field is left out.
+    v.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    v
 }
 
 fn audio_json(m: &AudioMessage) -> Value {
@@ -552,6 +586,7 @@ fn control_json(m: &ControlMessage) -> Value {
             "labels": m.labels,
             "texts": m.texts,
         }),
+        ControlMessage::Files(m) => files_json(m),
         ControlMessage::Join {
             session_id,
             egress,
@@ -770,4 +805,114 @@ fn client_modes_round_trip() {
     for mode in [ClientMode::Desktop, ClientMode::Basic, ClientMode::Lite] {
         assert_eq!(ClientMode::parse(mode.as_str()), Some(mode));
     }
+}
+
+/// What a hostile host can put into the files messages, and the vector with the bytes the server
+/// sends for it, which the page's decoder reads too.
+#[test]
+fn what_a_host_chooses_reaches_the_page_as_a_message_it_reads() {
+    let copied = |names: &[&str], count, bytes| FilesMessage::Copied {
+        offer: "clipboard-1".into(),
+        way: "clipboard".into(),
+        count,
+        names: names.iter().map(|n| (*n).into()).collect(),
+        bytes,
+    };
+    let transfer = |size, code: Option<&str>| FilesMessage::Transfer {
+        transfer: "t-1".into(),
+        state: "going".into(),
+        bytes: u64::MAX,
+        size,
+        code: code.map(Into::into),
+    };
+    let notice = |name: &str, text: &str| FilesMessage::Notice {
+        name: Some(name.into()),
+        text: text.into(),
+    };
+    // 1,023 bytes, then a character of two: cut before it.
+    let cut = format!("x{}", "é".repeat(600));
+    let long = "é".repeat(600);
+    let FilesMessage::Copied { names, .. } = copied(&[&cut], 1, None).fitted().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(names, [format!("x{}", "é".repeat(511))]);
+    let drive = FilesMessage::Copied {
+        offer: "drive-1".into(),
+        way: "drive".into(),
+        count: u64::MAX,
+        names: vec![
+            "\0\n\u{85}".into(),
+            "line\r\n one".into(),
+            long,
+            String::new(),
+        ],
+        bytes: Some(files::MAX_NUMBER),
+    };
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    for (name, hostile) in [
+        (
+            "file-notice-of-no-file",
+            notice("", "Cancel the download first"),
+        ),
+        (
+            "files-hostile-copied-sizes",
+            copied(&["a", "b"], 2, Some(1 << 53)),
+        ),
+        (
+            "files-hostile-copied-sizes",
+            copied(&["a", "b"], 2, Some(1 << 62)),
+        ),
+        (
+            "files-hostile-copied-sizes",
+            copied(&["a", "b"], 2, Some(u64::MAX)),
+        ),
+        ("files-hostile-copied-names", drive),
+        (
+            "files-hostile-copied-nameless",
+            copied(&["\u{1b}", ""], 0, None),
+        ),
+        ("files-hostile-copied-nameless", copied(&[], 1, None)),
+        ("files-hostile-transfer", transfer(Some(u64::MAX), Some(""))),
+        (
+            "files-hostile-transfer",
+            transfer(Some(1 << 53), Some(&"c".repeat(65))),
+        ),
+        (
+            "files-hostile-notice",
+            notice("\u{7}\u{1b}", "no\u{1b}[2J\n"),
+        ),
+    ] {
+        let fitted = hostile.fitted().expect(name);
+        let case = vectors["cases"].as_array().unwrap().iter();
+        let case = case.clone().find(|c| c["name"] == name).expect(name);
+        let sent = Message::Control(ControlMessage::Files(fitted)).encode();
+        assert_eq!(hex(&sent), case["hex"].as_str().unwrap(), "{name}");
+    }
+
+    // Nothing can be made of these.
+    let gone = |offer: &str| FilesMessage::Gone {
+        offer: offer.into(),
+    };
+    let wanted = |offset, until| FilesMessage::Wanted {
+        transfer: "t-1".into(),
+        file: 0,
+        offset,
+        until,
+    };
+    for hostile in [
+        gone(""),
+        gone(&"o".repeat(65)),
+        wanted(0, u64::MAX),
+        wanted(1 << 53, 0),
+        notice("a", "\u{1b}\r\n"),
+    ] {
+        assert_eq!(hostile.clone().fitted(), None, "{hostile:?}");
+    }
+
+    let sizes = |all: &[Option<u64>]| files::size_of_all(all.iter().copied());
+    assert_eq!(sizes(&[]), Some(0));
+    assert_eq!(sizes(&[Some(3), Some(4)]), Some(7));
+    assert_eq!(sizes(&[Some(3), None]), None);
+    assert_eq!(sizes(&[Some(1 << 63), Some(1 << 63)]), None);
+    assert_eq!(sizes(&[Some(files::MAX_NUMBER), Some(1)]), None);
 }

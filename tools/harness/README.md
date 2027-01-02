@@ -960,6 +960,15 @@ which checks no password), with `--codec legacy` for xrdp 0.9's drawing. Its tar
 TLS alone: `salsa target add … --auth tls` in place of `--auth ntlm`; its dev stats' `login` says
 `tls`. A real xrdp, 0.9 or 0.10, takes a lab.
 
+**A host that moves files**: `testenv xrdp --json`, a real xrdp 0.10 with an X desktop behind it,
+whose clipboard takes and gives files and which mounts the client's drives. It needs no root, and
+takes any account over TLS alone: `--auth tls`. What the client has copied is in `.clipboard` under
+the JSON's `mount`, and its drives are folders beside it. On the desktop, `printf
+'copy\nfile:///PATH' | DISPLAY=:N xclip -selection clipboard -t x-special/gnome-copied-files` copies
+a file as its file manager does. xrdp moves files of less than 2 GiB, no folders, and has no
+clipboard locks: a newer copy there ends the older one's downloads. `crates/salsa/tests/rdp_files.rs`
+runs it.
+
 **An RDS farm behind a broker**: `salsa-dev testenv rdp-broker
 --password-file ~/scratch/rdp-pw --to-fqdn localhost --json` is a stand-in RD Connection Broker,
 which takes the NTLM login of `--user` (salsa) and redirects the client to `localhost` by FQDN

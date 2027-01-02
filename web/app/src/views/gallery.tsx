@@ -11,7 +11,7 @@ import { EmptyState } from '../ds/empty-state.tsx';
 import { Field } from '../ds/field.tsx';
 import { Form } from '../ds/form.tsx';
 import { Icon } from '../ds/icon.tsx';
-import { appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x } from '../ds/icons.ts';
+import { appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, file, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, upload, users, volume2, wifiOff, x } from '../ds/icons.ts';
 import { Menu } from '../ds/menu.tsx';
 import { PageHeader } from '../ds/page-header.tsx';
 import { Badge, StatusPill } from '../ds/pill.tsx';
@@ -29,7 +29,7 @@ const STATUSES = ['success', 'warning', 'danger', 'info'] as const;
 const TONES = ['neutral', ...STATUSES] as const;
 /** Every icon of ds/icons.ts, by its name there (imported one by one: a namespace import would put
  * them all in the entry's chunk). */
-const ICONS = Object.entries({ appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, users, volume2, wifiOff, x });
+const ICONS = Object.entries({ appWindow, bot, chevronDown, circle, circleCheck, circleQuestionMark, circleUser, download, ellipsis, file, film, folder, graduationCap, inbox, keyRound, lock, logOut, maximize, menu, mic, monitor, panelLeft, pause, play, plug, plus, radio, rotateCw, scrollText, search, searchX, server, squareTerminal, sunMoon, triangleAlert, upload, users, volume2, wifiOff, x });
 const RADII = ['-sm', '', '-lg', '-xl', '-full'] as const;
 const SHADOWS = ['', '-lg'] as const;
 const SIZES = [1, 2, 3, 4, 5] as const;

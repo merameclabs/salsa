@@ -876,6 +876,20 @@ enum Testenv {
         #[arg(long)]
         json: bool,
     },
+    /// An X desktop over xrdp, whose clipboard takes and gives files and which mounts the client's
+    /// drives: Xvnc on a free display with an xterm, and the dev shell's xrdp ($SALSA_XRDP) on
+    /// 127.0.0.1 with TLS, no NLA and no password check. It runs until SIGTERM or SIGINT, then
+    /// stops them and removes its directory.
+    Xrdp {
+        /// The X screen, each side 200–4096.
+        #[arg(long, value_name = "WxH", default_value = "1024x768", value_parser = salsa_dev::rdp::parse_size)]
+        size: (u16, u16),
+        /// Print one JSON line once xrdp listens: port, display, width, height, cert_sha256, pid,
+        /// server_pid, dir, home (the desktop's), mount (the files the client has copied, in
+        /// .clipboard, and its drives, once one has connected) and log_file.
+        #[arg(long)]
+        json: bool,
+    },
     /// A Kerberos realm, SALSA.TEST: MIT's KDC from the dev shell ($SALSA_KDC_BIN,
     /// patched as AD's AS-REP is) on 127.0.0.1, its keytab for TERMSRV/localhost, and a KDC proxy
     /// (MS-KKDCP) over HTTPS beside it. It runs until SIGTERM or SIGINT, then stops them and
@@ -2048,6 +2062,7 @@ fn main() -> ExitCode {
                 };
                 testenv_rdp(rdp, &password_file, &user, json).await
             }
+            Command::Testenv(Testenv::Xrdp { size, json }) => testenv_xrdp(size, json).await,
             Command::Tone {
                 out,
                 hz,
@@ -2683,6 +2698,42 @@ async fn testenv_rdp(
     drop(stdout);
     let died = until_signal(&mut term, &mut int, || env.exited()).await;
     env.stop();
+    if let Some(name) = died {
+        anyhow::bail!("{name} exited unexpectedly");
+    }
+    Ok(())
+}
+
+/// Starts the xrdp desktop, reports it, and runs until SIGTERM or SIGINT; then it stops it. If one
+/// of its programs exits first, it says which and fails.
+async fn testenv_xrdp(size: (u16, u16), json: bool) -> anyhow::Result<()> {
+    use std::io::Write;
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    let mut env = salsa_dev::xrdp::XrdpEnv::start(size)?;
+    let mut stdout = std::io::stdout().lock();
+    if json {
+        writeln!(stdout, "{}", env.info_json())?;
+    } else {
+        writeln!(
+            stdout,
+            "Xvnc :{} ({}x{}) with an xterm; xrdp on 127.0.0.1:{} (certificate {}, home {}, the \
+             client's files {})",
+            env.display,
+            env.size.0,
+            env.size.1,
+            env.port,
+            env.cert_sha256,
+            env.home().display(),
+            env.mount().display()
+        )?;
+    }
+    stdout.flush()?;
+    drop(stdout);
+    let died = until_signal(&mut term, &mut int, || env.exited()).await;
+    drop(env);
     if let Some(name) = died {
         anyhow::bail!("{name} exited unexpectedly");
     }

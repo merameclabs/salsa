@@ -70,17 +70,17 @@ pub use tags::tag;
 /// The edge ⇄ adapter IPC version. Each channel has a version of its own, raised with every
 /// change to its messages: the two ends exchange it first ([`IpcSocket::hello`]), and a peer of
 /// another build, which says another, is refused.
-pub const IPC_VERSION: u32 = 50;
+pub const IPC_VERSION: u32 = 51;
 /// The supervisor ⇄ edge channel's version.
 pub const CONTROL_IPC_VERSION: u32 = 15;
 /// The supervisor ⇄ dialer channel's version.
 pub const DIALER_IPC_VERSION: u32 = 3;
 /// The dialer ⇄ adapter channel's version.
-pub const DIAL_IPC_VERSION: u32 = 3;
+pub const DIAL_IPC_VERSION: u32 = 4;
 /// The edge ⇄ dialer egress channel's version.
 pub const EGRESS_IPC_VERSION: u32 = 7;
 /// The dialer ⇄ edge client streams' channel's version.
-pub const CLIENTS_IPC_VERSION: u32 = 2;
+pub const CLIENTS_IPC_VERSION: u32 = 3;
 /// The exit status of an edge whose node an admin removed from its instance:
 /// the supervisor starts no edge in its place, and `salsa serve` exits with it too.
 pub const EXIT_REMOVED: u8 = 3;
@@ -1258,6 +1258,9 @@ pub enum ToAdapter {
         /// (PLAN §5.1): a new connection through the dialer, the pin checked again, the
         /// Auto-Reconnect Cookie the host gave, and the session's login, which it keeps for that.
         reconnect: bool,
+        /// Which ways files may go, by the clipboard and by the drive: with neither, the adapter
+        /// does no file work on any channel. An agent's session moves none.
+        files: FilesPolicy,
     },
     /// A key from the desktop session's controller: a set-1 scancode, 0xE0xx for a prefixed key.
     Scancode { code: u16, down: bool },
@@ -1321,10 +1324,13 @@ pub enum ToAdapter {
         display: u32,
         at: Option<(u16, u16)>,
     },
-    /// A step of a person's file transfer `transfer` on a terminal session
-    /// (`Open`), over SFTP on the session's own SSH connection, as its account. Answered with
-    /// `FromAdapter::File` and the same `id`, but a `Cancel` with `id` 0, which has no answer. The
-    /// edge sends a transfer's next step once the last one is answered; `Cancel` at any time.
+    /// A step of a person's file transfer `transfer`: on a terminal session (`Open`) over SFTP on
+    /// the session's own SSH connection, as its account; on a files connection (`OpenFiles`) over
+    /// that; on an rdp session, a download of what was copied or written there
+    /// ([`FileSource::Copied`]). Answered with `FromAdapter::File` and the same `id`, but a `Cancel`
+    /// with `id` 0, which has no answer. A transfer's steps are answered in order, and the edge
+    /// has at most [`FILE_WINDOW`] `Read`s or `Write`s unanswered; `Cancel` at any time.
+    /// `List`, `Stat`, `MakeFolder` and `Held` belong to no transfer.
     File {
         id: u64,
         transfer: u64,
@@ -1382,42 +1388,287 @@ pub enum ToAdapter {
     /// its server for a pixel, whatever request it has already, and is answered with
     /// `FromAdapter::Alive` and its `seq` once an update has come. To an agent's vnc session alone.
     Alive { seq: u32 },
+    /// Connect for files alone: a files connection, which moves the files of a desktop session
+    /// another adapter has. Answered `Opened` or `Failed`, with the certificate exchange before it
+    /// for an ssh source; then it takes `File` and `Shutdown` alone. Sent once, first, instead of
+    /// `Open`.
+    OpenFiles { source: FilesSource },
+    /// Files the page offers an rdp session: they are in its drive, and with `clipboard` on its
+    /// clipboard too, in place of what was there. Their bytes are asked for as the host reads them
+    /// (`FromAdapter::FileWanted`), any of them, at any offset, more than once. An offer stays
+    /// readable until its `FileOfferEnd`.
+    FileOffer {
+        offer: u64,
+        clipboard: bool,
+        files: Vec<OfferedFile>,
+    },
+    /// The offer is gone: every read of it fails from now on, and the host's clipboard is emptied
+    /// if it still holds it.
+    FileOfferEnd { offer: u64 },
+    /// The answer to `FromAdapter::FileWanted`: exactly the bytes asked for.
+    FileBytes {
+        id: u64,
+        answer: Result<FileBytes, JobError>,
+    },
+    /// Nothing more of `FromAdapter::FilesCopied`'s `offer` will be read.
+    CopiedEnd { offer: u64 },
+    /// A file moved by a way this session's adapter didn't see the end of (an offer's file, a files
+    /// connection's): the `file` event for its recording.
+    FileMark {
+        way: FileWay,
+        upload: bool,
+        path: String,
+        bytes: u64,
+        /// `done`, `cancelled` or `failed`.
+        outcome: String,
+    },
 }
 
-/// The most bytes of one piece of a file transfer: a `Write`'s data, a `Data` answer's.
-pub const FILE_PIECE: usize = 512 * 1024;
+/// The most bytes of one piece of a file transfer: a `Write`'s data, a `Data` answer's, a
+/// `FileBytes`'. A session's other messages wait behind one piece at most.
+pub const FILE_PIECE: usize = 256 * 1024;
+/// The most pieces of one transfer on their way at once: `Read`s or `Write`s the edge has no
+/// answer to yet; for the files a session offers, `FileWanted`s the adapter has none to.
+pub const FILE_WINDOW: usize = 8;
+/// The most files of one transfer, offer or copy.
+pub const MAX_FILES: usize = 10_000;
+
+/// How a file goes between a person's page and a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FileWay {
+    /// The target's folders, over SFTP.
+    Folder,
+    /// The remote desktop's clipboard (RDP).
+    Clipboard,
+    /// The drive the remote desktop sees (RDP).
+    Drive,
+    /// A one-time address the remote computer opens.
+    Link,
+}
+
+impl FileWay {
+    /// The API's, SWP's and the audit log's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Clipboard => "clipboard",
+            Self::Drive => "drive",
+            Self::Link => "link",
+        }
+    }
+
+    /// The way `name` names, if it is one.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Folder, Self::Clipboard, Self::Drive, Self::Link]
+            .into_iter()
+            .find(|w| w.as_str() == name)
+    }
+}
+
+/// Which ways an rdp session's files may go: its target's `files` setting, for a person's session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesPolicy {
+    /// From the page to the target.
+    pub upload: bool,
+    /// From the target to the page.
+    pub download: bool,
+}
+
+/// What a files connection reaches ([`ToAdapter::OpenFiles`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilesSource {
+    /// An ssh target, logged in to as a session is, for its SFTP subsystem alone.
+    Ssh {
+        target: Box<SshTarget>,
+        password: Option<NamedSecret>,
+        websocket: Option<WebSocketTransport>,
+    },
+    /// The file server of the Salsa client on the desktop's own computer.
+    Client,
+}
+
+/// A file or folder the page offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferedFile {
+    /// Relative, `/` between its parts; the edge checked each part.
+    pub path: String,
+    pub folder: bool,
+    pub size: u64,
+    /// Unix seconds.
+    pub modified_at: Option<i64>,
+}
+
+/// A file or folder copied on the target, or written to the session's drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopiedFile {
+    /// Relative, `/` between its parts.
+    pub path: String,
+    pub folder: bool,
+    /// `None` when the host doesn't say, or is still writing it.
+    pub size: Option<u64>,
+    /// Unix seconds.
+    pub modified_at: Option<i64>,
+}
+
+/// A file's bytes, which print as their count.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileBytes(pub Vec<u8>);
+
+/// Never the data, which is the person's file.
+impl std::fmt::Debug for FileBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+/// What a download reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileSource {
+    /// A path on the target: relative to the account's home folder unless absolute.
+    Path(String),
+    /// File `file` of `FromAdapter::FilesCopied`'s `offer`.
+    Copied { offer: u64, file: u32 },
+}
+
+/// What an upload does when its name is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IfExists {
+    /// The file there is replaced, and keeps its permission bits.
+    Replace,
+    /// The upload gets a free name: `NAME (1).EXT`.
+    KeepBoth,
+    /// The upload fails ([`JobErrorCode::Exists`]).
+    Fail,
+}
+
+/// What an entry of a folder is, a symlink's being what it points to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileKind {
+    File,
+    Folder,
+    /// A device, a socket, a broken link: nothing that moves.
+    Other,
+}
+
+/// An entry of a folder on the target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub kind: FileKind,
+    pub size: Option<u64>,
+    /// Unix seconds.
+    pub modified_at: Option<i64>,
+    /// Whether `name` names it: false for a name that isn't UTF-8, shown as well as it can be,
+    /// which goes down only inside its folder.
+    pub usable: bool,
+}
+
+/// A file or folder of a [`FileStep::GetMany`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManyItem {
+    /// Relative, `/` between its parts.
+    pub name: String,
+    pub folder: bool,
+    pub size: Option<u64>,
+    /// Unix seconds.
+    pub modified_at: Option<i64>,
+    /// Why it couldn't be read, when it couldn't: it has no bytes.
+    pub skipped: Option<String>,
+}
+
+/// An upload still open on the target ([`FileStep::Held`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPut {
+    pub transfer: u64,
+    /// As `Put` was asked for it.
+    pub asked: String,
+    /// Absolute, as `Opened` said it.
+    pub path: String,
+    pub size: u64,
+    /// As `Put` said, with `if_exists`: what tells another version of the file from this one.
+    pub modified_at: Option<i64>,
+    pub if_exists: IfExists,
+    /// The bytes the target has.
+    pub offset: u64,
+}
 
 /// A step of a person's file transfer. Paths are relative to the account's
-/// home directory unless absolute.
+/// home folder unless absolute.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileStep {
-    /// A download: open `path`, a regular file of at most `max` bytes. Answered `Opened` with
-    /// its absolute path and size.
-    Get { path: String, max: u64 },
-    /// An upload of `size` bytes to `path`, in an existing directory: a temporary file beside it.
-    /// Answered `Opened` with its absolute path and whether a file is there now.
-    Put { path: String, size: u64 },
-    /// A download's next piece: answered `Data`, empty at the file's end.
+    /// A download: open a regular file of at most `max` bytes, if given, to read from `offset`.
+    /// Answered `Opened`; an offset past the end is `OutOfBounds`.
+    Get {
+        from: FileSource,
+        offset: u64,
+        max: Option<u64>,
+    },
+    /// An upload of `size` bytes to `path`, in an existing folder: a temporary file beside it,
+    /// which stays open, however long no step comes, until `Finish`, `Cancel` or the session's
+    /// end. Answered `Opened`.
+    Put {
+        path: String,
+        size: u64,
+        if_exists: IfExists,
+        /// When the person's file changed, in unix seconds: kept for [`HeldPut`].
+        modified_at: Option<i64>,
+    },
+    /// A download's next piece: answered `Data`, empty at the file's (or item's) end.
     Read,
     /// An upload's next piece, at most [`FILE_PIECE`] bytes, in order: answered `Written`.
     Write(Vec<u8>),
-    /// The transfer is whole: an upload's file is renamed over `path`. Answered `Done`.
+    /// The transfer is whole: an upload's file is renamed over its path. Answered `Done`.
     Finish,
     /// Stop: close the file, remove an upload's temporary file. Answered `Cancelled` once that is
-    /// done (or at once, for a transfer that has ended), unless its `id` is 0.
+    /// done (or at once, for a transfer that has ended), unless its `id` is 0. It may overtake
+    /// the transfer's other steps.
     Cancel,
+    /// A download of several files and folders, each folder with all it holds: answered `Opened`;
+    /// then `Next` and `Read`.
+    GetMany { paths: Vec<String> },
+    /// The next file or folder of a `GetMany`, skipping what is left of this one: answered `Item`.
+    Next,
+    /// A page of a folder, at most `limit` entries: folders first, then by name. `after` is the
+    /// last page's `next`; an empty path is where a person's browsing starts. Answered `Listing`.
+    List {
+        path: String,
+        after: Option<String>,
+        limit: u32,
+    },
+    /// What `path` is: answered `Stat`.
+    Stat { path: String },
+    /// Makes the folder `path`, and its parents: answered `Made`, also when it was there.
+    MakeFolder { path: String },
+    /// The uploads still open: answered `Held`. An edge that takes over a kept session goes on with
+    /// them.
+    Held,
 }
 
 /// Never the data, which is the person's file.
 impl std::fmt::Debug for FileStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Get { path, max } => write!(f, "Get({path:?}, max {max})"),
-            Self::Put { path, size } => write!(f, "Put({path:?}, {size} bytes)"),
+            Self::Get { from, offset, max } => {
+                write!(f, "Get({from:?}, from {offset}, max {max:?})")
+            }
+            Self::Put {
+                path,
+                size,
+                if_exists,
+                ..
+            } => write!(f, "Put({path:?}, {size} bytes, {if_exists:?})"),
             Self::Read => f.write_str("Read"),
             Self::Write(data) => write!(f, "Write({} bytes)", data.len()),
             Self::Finish => f.write_str("Finish"),
             Self::Cancel => f.write_str("Cancel"),
+            Self::GetMany { paths } => write!(f, "GetMany({paths:?})"),
+            Self::Next => f.write_str("Next"),
+            Self::List { path, after, limit } => {
+                write!(f, "List({path:?}, after {after:?}, at most {limit})")
+            }
+            Self::Stat { path } => write!(f, "Stat({path:?})"),
+            Self::MakeFolder { path } => write!(f, "MakeFolder({path:?})"),
+            Self::Held => f.write_str("Held"),
         }
     }
 }
@@ -1425,21 +1676,48 @@ impl std::fmt::Debug for FileStep {
 /// The adapter's answer to a [`FileStep`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileAnswer {
-    /// `Get` or `Put`: the absolute path, the file's size (a `Put`'s: what is there now, if
-    /// anything), and for a `Put` whether a file is replaced.
+    /// `Get`, `Put` or `GetMany`.
     Opened {
+        /// Absolute: where a `Put`'s file will be; what a `Get` reads (a copied file's relative
+        /// one). Empty for a `GetMany`.
         path: String,
-        size: u64,
+        /// The whole file's size; a `Put`'s: what is there now, if anything. `None` when the host
+        /// doesn't say.
+        size: Option<u64>,
+        /// Unix seconds.
+        modified_at: Option<i64>,
+        /// Whether a `Put` replaces a file.
         replaces: bool,
     },
     /// A download's piece; empty at the end.
     Data(Vec<u8>),
-    /// An upload's piece is written.
-    Written,
-    /// `Finish`: the bytes transferred and their SHA-256.
-    Done { size: u64, sha256: [u8; 32] },
+    /// An upload's piece is written: the target has every byte below `offset`.
+    Written { offset: u64 },
+    /// `Finish`: the file's path (a `KeepBoth`'s may have moved on since `Opened`), the bytes
+    /// transferred, and their SHA-256 when they are the whole file.
+    Done {
+        path: String,
+        size: u64,
+        sha256: Option<[u8; 32]>,
+    },
     /// `Cancel`: the transfer has stopped, and an upload's temporary file is gone.
     Cancelled,
+    /// `Next`; `None` after the last.
+    Item(Option<ManyItem>),
+    /// `List`: the folder's absolute path, its entries, and where the next page starts, if there is
+    /// one; `cut` when the folder holds more than is read of one.
+    Listing {
+        path: String,
+        entries: Vec<FileEntry>,
+        next: Option<String>,
+        cut: bool,
+    },
+    /// `Stat`: the absolute path, and what is there.
+    Stat { path: String, entry: FileEntry },
+    /// `MakeFolder`: the absolute path.
+    Made { path: String },
+    /// `Held`.
+    Held(Vec<HeldPut>),
 }
 
 /// Never the data.
@@ -1450,11 +1728,27 @@ impl std::fmt::Debug for FileAnswer {
                 path,
                 size,
                 replaces,
-            } => write!(f, "Opened({path:?}, {size} bytes, replaces: {replaces})"),
+                ..
+            } => write!(f, "Opened({path:?}, {size:?} bytes, replaces: {replaces})"),
             Self::Data(data) => write!(f, "Data({} bytes)", data.len()),
-            Self::Written => f.write_str("Written"),
+            Self::Written { offset } => write!(f, "Written(to {offset})"),
             Self::Done { size, .. } => write!(f, "Done({size} bytes)"),
             Self::Cancelled => f.write_str("Cancelled"),
+            Self::Item(item) => write!(f, "Item({item:?})"),
+            Self::Listing {
+                path,
+                entries,
+                next,
+                ..
+            } => write!(
+                f,
+                "Listing({path:?}, {} entries, more: {})",
+                entries.len(),
+                next.is_some()
+            ),
+            Self::Stat { path, entry } => write!(f, "Stat({path:?}, {entry:?})"),
+            Self::Made { path } => write!(f, "Made({path:?})"),
+            Self::Held(puts) => write!(f, "Held({} uploads)", puts.len()),
         }
     }
 }
@@ -1670,6 +1964,61 @@ pub enum FromAdapter {
     /// The answer to `ToAdapter::Alive`: the server has sent an update since, of any kind. It
     /// follows that update's batch.
     Alive { seq: u32 },
+    /// Whether the rdp session's host takes part in `way`, as far as it has said: sent at each
+    /// change. `why` is a short code when it does neither (`host_refuses`, `connecting`).
+    FilesReady {
+        way: FileWay,
+        upload: bool,
+        download: bool,
+        why: Option<String>,
+    },
+    /// Bytes of a file the page offered (`ToAdapter::FileOffer`), as the host reads it: `len` of
+    /// them, at most [`FILE_PIECE`], within the file's size. Answered with `ToAdapter::FileBytes`
+    /// and the same `id`, in any order; the adapter has at most [`FILE_WINDOW`] unanswered a way.
+    FileWanted {
+        id: u64,
+        offer: u64,
+        file: u32,
+        offset: u64,
+        len: u32,
+    },
+    /// `FileWanted` `id` is no longer waited for. A late answer is dropped.
+    FileUnwanted { id: u64 },
+    /// Files the host copied, or one written to the session's drive: read by [`FileStep::Get`]
+    /// with [`FileSource::Copied`], where each `Read` is room for one more piece. The same `offer`
+    /// again is the same files, renamed. `left_out` is how many more there are than it lists.
+    FilesCopied {
+        offer: u64,
+        way: FileWay,
+        files: Vec<CopiedFile>,
+        left_out: u32,
+    },
+    /// `offer` can no longer be read: another copy took its place, or the file was deleted there.
+    /// A download of it that is going may still end.
+    FilesGone { offer: u64 },
+    /// What was refused on the target's side of a file's way, in words for the person.
+    FileNotice { path: String, message: String },
+    /// These files of `offer`, by their place in it, can't be pasted from the host's clipboard (any
+    /// more); with none named, all that weren't read. The drive has them for as long as the offer
+    /// stands.
+    OfferLeft {
+        offer: u64,
+        files: Vec<u32>,
+        why: LeftWhy,
+    },
+}
+
+/// Why files aren't on an rdp host's clipboard ([`FromAdapter::OfferLeft`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeftWhy {
+    /// The host pastes no folders.
+    Folders,
+    /// The names of the folders they are in are too long for it.
+    Names,
+    /// The host takes files below 4 GiB alone.
+    Size,
+    /// Something else took their place there.
+    Replaced,
 }
 
 /// One encoded frame of a desktop session's sound, numbered from 1 with no gap: an Opus
@@ -2486,6 +2835,10 @@ pub enum JobErrorCode {
     PermissionDenied,
     /// `recording: fail_closed` holds the session's actions while its recording is behind.
     RecordingBehind,
+    /// A file of that name is there already ([`IfExists::Fail`]).
+    Exists,
+    /// The target doesn't do it: an SSH server without SFTP.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3820,6 +4173,57 @@ mod tests {
         peer.await.unwrap().unwrap();
     }
 
+    /// A file's bytes and the largest offsets cross whole, and print as counts.
+    #[tokio::test]
+    async fn ipc_file_messages_roundtrip() {
+        let (a, b) = pair();
+        let to = vec![
+            ToAdapter::File {
+                id: 1,
+                transfer: 9,
+                step: FileStep::Get {
+                    from: FileSource::Copied { offer: 3, file: 2 },
+                    offset: u64::MAX,
+                    max: None,
+                },
+            },
+            ToAdapter::File {
+                id: 2,
+                transfer: 9,
+                step: FileStep::Write(vec![7; FILE_PIECE]),
+            },
+            ToAdapter::FileBytes {
+                id: 4,
+                answer: Ok(FileBytes(vec![8; FILE_PIECE])),
+            },
+            ToAdapter::OpenFiles {
+                source: FilesSource::Client,
+            },
+        ];
+        for m in &to {
+            // Both at once: a piece is larger than the socket's buffer.
+            let (sent, got) = tokio::join!(a.send(m), b.recv::<ToAdapter>());
+            sent.unwrap();
+            assert_eq!(got.unwrap().as_ref(), Some(m));
+        }
+        let from = FromAdapter::File {
+            id: 1,
+            answer: Ok(FileAnswer::Held(vec![HeldPut {
+                transfer: 9,
+                asked: "a".into(),
+                path: "/home/u/a".into(),
+                size: u64::MAX,
+                modified_at: Some(1),
+                if_exists: IfExists::Replace,
+                offset: 1 << 40,
+            }])),
+        };
+        a.send(&from).await.unwrap();
+        assert_eq!(b.recv::<FromAdapter>().await.unwrap(), Some(from));
+        assert!(format!("{:?}", to[1]).contains("Write(262144 bytes)"));
+        assert!(format!("{:?}", to[2]).contains("262144 bytes"));
+    }
+
     #[tokio::test]
     async fn ipc_channels_check_versions() {
         assert_eq!(
@@ -3840,8 +4244,8 @@ mod tests {
             ]
         );
         // Each version, pinned: a change to a channel's messages raises it here too.
-        assert_eq!(IPC_VERSION, 50);
-        assert_eq!(DIAL_IPC_VERSION, 3);
+        assert_eq!(IPC_VERSION, 51);
+        assert_eq!(DIAL_IPC_VERSION, 4);
         assert_eq!(CONTROL_IPC_VERSION, 15);
         assert_eq!(frame::FRAME_IPC_VERSION, 21);
         assert_eq!(encode::ENCODE_IPC_VERSION, 11);
@@ -3849,7 +4253,7 @@ mod tests {
         assert_eq!(MAX_FDS, 4);
         assert_eq!(DIALER_IPC_VERSION, 3);
         assert_eq!(EGRESS_IPC_VERSION, 7);
-        assert_eq!(CLIENTS_IPC_VERSION, 2);
+        assert_eq!(CLIENTS_IPC_VERSION, 3);
         assert_eq!(keys::KEYS_IPC_VERSION, 17);
         assert_eq!(runner::RUNNER_IPC_VERSION, 8);
         for channel in Channel::ALL {
@@ -4162,6 +4566,7 @@ mod tests {
                 audio_aac: keyboard.is_some(),
                 lean: keyboard.is_none(),
                 reconnect: keyboard.is_some(),
+                files: FilesPolicy::default(),
             };
             a.send(&open).await.unwrap();
             let got = b.recv::<ToAdapter>().await.unwrap();
@@ -4259,6 +4664,7 @@ mod tests {
             audio_aac: true,
             lean: false,
             reconnect: false,
+            files: FilesPolicy::default(),
         };
         let (a, b) = pair();
         let sent = [
@@ -4307,6 +4713,7 @@ mod tests {
                 audio_aac: false,
                 lean: true,
                 reconnect: false,
+                files: FilesPolicy::default(),
             },
         ];
         for m in &sent {

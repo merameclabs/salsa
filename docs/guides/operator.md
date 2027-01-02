@@ -436,6 +436,19 @@ then: the log says how much is copied, and the image's health check stays `start
 minutes. When the backup can't be kept (a full disk), Salsa says so and doesn't start, with the
 store as it was: make room, or start the older image.
 
+**From 0.2.0 or before, RDP and VNC desktops begin to move files.** Before you update, look at each
+desktop's clipboard setting:
+
+- A desktop you already have moves files in the directions its clipboard does, and follows that
+  setting until you give it a File transfers setting of its own: one whose clipboard is off moves
+  none. To close files and keep the clipboard, open the desktop under Connections after the update,
+  and set **File transfers** to off.
+- A desktop you add later has a setting of its own: both ways, unless you or its clipboard setting
+  say less.
+- A computer whose Salsa client was enrolled before offers no files until its owner runs
+  `salsa-client run --files on` there
+  ([Its files](operator-clients.md#its-files)).
+
 ### Going back
 
 **One release back, nothing is lost.** The image you updated from runs on the volume as the newer
@@ -961,6 +974,20 @@ by Salsa's user CA, for the principal `NAME/USER` (the target's name and its acc
    ```
 
    `ssh-keyscan -t ed25519 db01.lan | ssh-keygen -lf -` prints the pin.
+
+**A Windows host** has OpenSSH Server as an optional feature, whose `sshd_config` is in
+`%ProgramData%\ssh`. Put the CA's line in `salsa_ca.pub` there, `win1/alice` in `principals\alice`,
+and these two lines above any `Match` block, then restart the `sshd` service:
+
+```
+TrustedUserCAKeys __PROGRAMDATA__/ssh/salsa_ca.pub
+AuthorizedPrincipalsFile __PROGRAMDATA__/ssh/principals/%u
+```
+
+Windows Server 2025 lets in administrators and the group OpenSSH Users alone (`AllowGroups`), and
+refuses anyone else's certificate until they are in it: `Add-LocalGroupMember 'OpenSSH Users' alice`.
+An RDP desktop can then move its files over this target, much faster than RDP does
+([Administering Salsa](admin.md#connections), **Move files over SSH**).
 
 An admin does all of this in the app instead, under Connections ([Administering
 Salsa](admin.md#connections)). [Targets and certificates](../homelab.md#targets-and-certificates)

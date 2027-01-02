@@ -172,6 +172,18 @@ fn run_guacamole(args: GuacamoleArgs, default: impl FnOnce() -> Result<PathBuf>)
         };
         guacamole::check_pin(name, protocol, pin).map_err(|e| anyhow!(e))?;
     }
+    for (t, entry) in plan.importable() {
+        if let Some(via) = &entry.target.files_via
+            && !existing.contains_key(&t.name)
+            && existing.get(via).is_some_and(|e| e.kind != TargetKind::Ssh)
+        {
+            bail!(
+                "{via} is a target already, and not an ssh one: {}'s files connection would be \
+                 named so. Rename one of them (the connection, or the target in Connections)",
+                t.name
+            );
+        }
+    }
     let vault = Vault::read(&state, &plan)?;
     let looked = look(&plan, &existing, &options.existing_groups, &vault);
     let done = if args.dry_run {
@@ -196,10 +208,12 @@ fn run_guacamole(args: GuacamoleArgs, default: impl FnOnce() -> Result<PathBuf>)
 
 /// A target Salsa has already: what the import compares its connection's with.
 struct Existing {
+    kind: TargetKind,
     roles: BTreeSet<String>,
     /// The folder it is in.
     group: Option<String>,
     password_ref: Option<String>,
+    files_via: Option<String>,
 }
 
 /// The folders, each with the roles granted on it.
@@ -220,9 +234,11 @@ fn existing_targets(state: &std::path::Path) -> Result<(BTreeMap<String, Existin
             (
                 e.target.name,
                 Existing {
+                    kind: e.target.kind,
                     roles: e.roles.into_iter().collect(),
                     group: e.group,
                     password_ref: e.target.password_ref,
+                    files_via: e.target.files_via,
                 },
             )
         })
@@ -316,6 +332,8 @@ struct Fate {
     /// A kept target: the secret to name for the connection's password (it names none, or one it
     /// can't use), and whether the vault holds that password there already.
     lacks_secret: Option<(String, bool)>,
+    /// A kept target: the files connection to name, where it has none.
+    lacks_files_via: Option<String>,
     /// A kept target: the secret it names, which isn't bound to it.
     unbound: Option<String>,
 }
@@ -371,6 +389,9 @@ fn first_look(t: &Planned, existing: &BTreeMap<String, Existing>, folders: &Fold
             .filter(|r| !have.roles.contains(*r) && !inherited.contains(r))
             .cloned()
             .collect(),
+        lacks_files_via: (t.entry.as_ref().ok())
+            .filter(|_| have.files_via.is_none())
+            .and_then(|e| e.target.files_via.clone()),
         ..Fate::default()
     }
 }
@@ -483,7 +504,12 @@ fn apply(
     // roles those don't give them.
     let made = plan.make_folders(&mut store, &cli_actor(), store::now())?;
     let mut published = Vec::new();
-    for t in &plan.targets {
+    // An ssh target before the desktops whose files it moves.
+    let (ssh_first, desktops): (Vec<_>, Vec<_>) = plan
+        .targets
+        .iter()
+        .partition(|t| (t.entry.as_ref()).map_or(true, |e| e.target.files_via.is_none()));
+    for t in ssh_first.into_iter().chain(desktops) {
         let r = targets.get_mut(&t.name).expect("looked at");
         if r.done == Some(Done::Added) {
             let Ok(entry) = &t.entry else {
@@ -569,7 +595,7 @@ fn next_steps(plan: &Plan, done: &Outcome) -> Vec<String> {
                 secret.name()
             ));
         }
-        if f.lacks_roles.is_empty() && f.lacks_secret.is_none() {
+        if f.lacks_roles.is_empty() && f.lacks_secret.is_none() && f.lacks_files_via.is_none() {
             continue;
         }
         let mut what = Vec::new();
@@ -588,6 +614,9 @@ fn next_steps(plan: &Plan, done: &Outcome) -> Vec<String> {
                      Guacamole's password there)"
                 )
             });
+        }
+        if let Some(via) = &f.lacks_files_via {
+            what.push(format!("its files connection {via}"));
         }
         next.push(format!(
             "{} is a target already, and is left as it is. If it is the host of Guacamole's \

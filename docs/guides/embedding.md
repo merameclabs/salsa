@@ -420,7 +420,7 @@ the principal's `file.transferred`, with your user, and leaves a mark in the ses
 
 The element moves the files through its `files` property. The page moves them with Salsa itself,
 with a **file grant** its backend asks for (`embed_files`), so no byte of a file goes through the
-backend. Salsa grants it only for the principal's open embed terminal of that user:
+backend. Salsa grants it only for the principal's open embed session of that user:
 
 <!-- snippet: web/examples/plain/serve.py -->
 ```python
@@ -442,6 +442,12 @@ terminal.files = fileGrantSource(async ({ session }, signal) => {
   return answer;
 });
 ```
+
+For files of any size, whole folders, and a desktop's files, give either element the same grants as
+its `fileAccess` (`fileGrantAccess(grants)`) and use its `fileMoves`: uploads go in parts and go on
+after a broken connection, and the browser saves downloads itself, so the page holds no file in
+memory. The attribute `file-drop` uploads what is dropped on the element. The READMEs of
+`@salsa/client` and `@salsa/elements` have both, with examples.
 
 `files` can also be an object of the host's own, `{upload, download}` (`FileSource`). A backend
 that would rather relay the bytes itself sends them with the grant too, which Salsa takes from

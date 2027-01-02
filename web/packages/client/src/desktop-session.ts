@@ -25,6 +25,8 @@ import { clipDetail, withinLimits } from './compose.ts';
 import { DesktopView, PASTE_KEYS, applePlatform } from './desktop.ts';
 import { type DesktopRequest, desktopRequest } from './desktop-size.ts';
 import { poolSize } from './display/pool.ts';
+import { bestWay, type FileMoves } from './file-transfers.ts';
+import { PasteFiles } from './paste-files.ts';
 import { sessionWorker } from './workers.ts';
 import type { Cover, FromDisplay, Look, LookAsk, ToDisplay } from './display/protocol.ts';
 import { type DecoderHost, chooseEgress, decodableCodecs, desktopMode, joinEgress, openEgress } from './egress.ts';
@@ -89,6 +91,11 @@ export interface DesktopEventMap extends SessionEventMap<DesktopSize> {
   details: CustomEvent<DesktopDetails>;
 }
 
+/** Whether files pasted on the desktop go to its clipboard. */
+function takesPaste(moves: FileMoves): boolean {
+  return moves.offered !== null && bestWay(moves.offered, 'upload') === 'clipboard';
+}
+
 const NO_DETAILS: DesktopDetails = { egress: null, still: null, display: null, keyboard: null, sound: 'none' };
 
 /** The keyboard's settings: the layout (`auto`, `translated` or one), and Cmd as Ctrl. */
@@ -135,6 +142,8 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
   #audioPost: PostToWorker;
   readonly #lifecycle: Lifecycle;
   readonly #clipboard: DesktopClipboard;
+  readonly #pasted = new PasteFiles();
+  #moves: FileMoves | null = null;
   readonly #resizer: ResizeRequester;
   readonly #mode: DesktopModeState = { wasm: false, webgl2: false, h264: false, pool: 0, renderer: null };
   readonly #modeKnown: Promise<unknown>;
@@ -311,10 +320,19 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
         this.link?.post({ type: 'scancode', code, down });
         if (keysym !== null) this.tap?.({ kind: 'key', keysym, down });
       },
-      clipboard: (clip) => this.#sendClipboard(clip),
+      clipboard: (clip) => {
+        if (this.#pasted.sends(clip)) this.#sendClipboard(clip);
+      },
+      pasteFiles: (data) => {
+        const moves = this.#moves;
+        if (moves === null || !takesPaste(moves) || !this.controlling()) return false;
+        this.#pasteFiles(moves, data);
+        return true;
+      },
       // A format the wire can't carry is left out here, and named.
       clipboardTooLarge: (format) => this.#ownNotice('clipboard_to_remote', 'blocked', clipDetail('size', format)),
       copyChord: () => this.#clipboard.copyChord(),
+      left: () => this.#pasted.left(),
       // The `escape` event first: unless it is prevented, the keyboard
       // leaves the desktop, and an own full screen ends.
       escape: () => this.escaped(),
@@ -488,6 +506,42 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     this.#view.sendKeys(keys);
   }
 
+  /** Moves the session's files with `moves` (`SalsaSession.useFiles`). Where the desktop's clipboard
+   * takes files, a paste of files copied on this computer puts them there first; and while files
+   * of the page's are there, a paste leaves them there until this computer's clipboard has
+   * something new. */
+  override useFiles(moves: FileMoves): void {
+    super.useFiles(moves);
+    this.#moves = moves;
+    moves.addEventListener('change', () => this.#pasted.moved(moves.list));
+    // A copy of files there takes the clipboard, and a paste there leaves it to them.
+    let copied = '';
+    moves.addEventListener('copied', () => {
+      const offer = moves.copied.findLast((c) => c.way === 'clipboard')?.offer ?? '';
+      if (offer !== '' && offer !== copied) this.#pasted.copiedThere();
+      copied = offer;
+    });
+  }
+
+  /** Files copied on this computer, pasted: once the desktop's clipboard has them, the paste's keys. */
+  #pasteFiles(moves: FileMoves, data: DataTransfer): void {
+    void moves.drop(data).then(
+      (move) => {
+        // (Another way than the clipboard has nothing to paste there.)
+        if (move?.way !== 'clipboard') return;
+        const sent = () => {
+          const now = moves.list.find((m) => m.id === move.id);
+          if (now?.state === 'queued' || now?.state === 'retrying') return;
+          moves.removeEventListener('change', sent);
+          if (now?.state === 'waiting' || now?.state === 'going') this.sendKeys('Ctrl+V');
+        };
+        moves.addEventListener('change', sent);
+        sent();
+      },
+      () => {},
+    );
+  }
+
   /** Sends `text` as the desktop's clipboard, then its paste keys (Shift+Insert). */
   paste(text: string): void {
     this.pasteFormats({ text: String(text) });
@@ -502,6 +556,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
     if (tooLarge !== null) this.#ownNotice('clipboard_to_remote', 'blocked', clipDetail('size', tooLarge));
     if (clip.text === undefined && !isRich(clip)) return;
     if (!this.controlled()) return;
+    this.#pasted.sent();
     this.#sendClipboard(clip);
     this.#view.sendKeys(PASTE_KEYS);
   }
@@ -950,6 +1005,7 @@ export class DesktopSession extends SalsaSession<DesktopSize> {
    * copy's every format. */
   received(clip: ClipboardFormats): void {
     if (!this.controlling()) return;
+    this.#pasted.copiedThere(clip);
     if (isRich(clip)) this.#clipboard.receivedRich(clip);
     else if (clip.text !== undefined) this.#clipboard.received(clip.text);
   }

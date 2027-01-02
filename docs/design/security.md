@@ -175,6 +175,31 @@ connection the client already authenticated.
    name. A pinned client accepts one too, and then drops its pin. From there back to a
    certificate of one's own is a new enrolment.
 
+**The computer's files.** A Salsa client serves the files of the person signed in at its
+computer to its server, for the sessions of its desktop: with that person's rights, never the
+system's, and not while the screen is locked: the client looks when a stream opens, and again,
+at most a second later than the lock, before each listing, file or change that an open stream
+begins. Meanwhile an upload under way may still look at names in its own folder, and give its file
+one of them. On Linux the sign is systemd's `LockedHint`: for a file server that root's client
+started, of the session it was started for, which must also still be that person's and on the
+screen; for a client run by a person, of their desktop, and with no desktop there (a server, a
+container) nothing is locked. On Windows any one of these refuses: the
+service's word, from the lock and unlock events Windows sends it; `LogonUI.exe` in the person's
+session; and an input desktop the person can't open. Windows' own flag for a locked session
+(`WTSSessionInfoEx`) has no safe crate, and it doesn't document that `LogonUI.exe` is a sign of a
+lock. The service's events cover its file servers except for a screen that was locked before the
+service started; a client run as a person's own program has the other two signs alone. A
+program in the session whose name can't be read isn't taken for `LogonUI.exe`, and another account
+could imitate the service's word: each leaves the other signs to refuse. An answer that can't be
+read, or doesn't come, counts as locked. Two switches guard them: the connection's `files`
+setting in Salsa, which the edge reads before each stream it opens, and only for a files
+connection it started itself, never for the adapter that reads the computer's screen; and the
+computer's own, `--files off`, which the client keeps to whatever its server asks. A compromised
+server reaches the files of every computer that offers them, with nothing to see on its screen.
+So an enrolment offers them only when it was made with a client that says so as it enrols: one
+made before offers none after its client's update, until `salsa-client run --files on` there
+(`run --service --files on` for a service).
+
 **What the build key signs of builds:** those an admin signs (`salsa target updates sign`),
 and, with no admin, the builds that came with this Salsa: `share/salsa-client` beside the `bin`
 it runs from, and nowhere else. The keys process reads their names and SHA-256s at its start,
@@ -344,7 +369,7 @@ Salsa says plainly which of its controls hold against a determined person and wh
 | Enforced at the node | Not claimed |
 |---|---|
 | Who may open which target, and what an agent may do there (roles, the Cedar policy, holds) | Stopping a person from photographing a screen or retyping what they see |
-| Clipboard direction, formats and size, for each target. A DLP webhook (`[dlp]`) that sees each desktop clipboard transfer first and refuses on a "no", an error or a timeout | Stopping exfiltration of anything visible |
+| Clipboard direction, formats and size, for each target. A DLP webhook (`[dlp]`) that sees each desktop clipboard transfer, and the names and sizes of a desktop's files, first and refuses on a "no", an error or a timeout | Stopping exfiltration of anything visible |
 | File transfer direction, for each target | Recognizing a dangerous command: the policy matches a command as text |
 | Only the RDP channels Salsa implements are attached; a host's other virtual channels are dropped | |
 | What a terminal's escape sequences may do in the browser: clipboard writes refused by default, links limited to `http` and `https`, inline files and graphics refused ([`terminal.md`](terminal.md) §2) | |
@@ -356,7 +381,7 @@ Salsa says plainly which of its controls hold against a determined person and wh
 **One origin.** The app, the API, the viewer, playback and the OAuth server are served from the
 one public URL. Salsa doesn't split them across sites.
 
-**Requests:**
+**Requests:** (a file address's are [below](#a-file-address))
 - Cookies are `__Host-` prefixed and `HttpOnly`. The session's is `SameSite=Strict`; the
   short-lived ones of a sign-in under way are `Lax`, since the identity provider's redirect
   back is a cross-site navigation. (On `http://localhost`, where browsers don't reliably keep
@@ -415,6 +440,65 @@ false` turns it off, and a service principal, which has no passkey, is not asked
 
 All of `keys/` is files on the node's disk. Protect the state directory and its backups as you
 would a private key.
+
+### A file address
+
+A VNC computer with neither SSH nor the Salsa client can still move files: the person makes an
+address, `https://SALSA/f/CODE`, and opens it in the remote computer's own browser, or with curl
+there. Nobody is signed in on that computer, so **the code is the whole right**: whoever has it
+takes the files the person offers and can send files to the person. It gives nothing else: no app, no
+API, no name of the person or the target, and no list of what was there before.
+
+**What bounds the code:**
+- **Guessing.** A code is 10 characters of 32, 50 random bits, short enough to type. An address (IPv6:
+  its /64) gets 20 wrong codes, then one every 3 s; a node takes 200 at once, then 20 a second, from
+  everyone together. Ten nodes guessed at without pause, with a thousand codes live, hit one every 178
+  years on average. An address in `[pre_auth] uncapped`, a proxy's, has only the node's limit. While
+  guesses use that up, a new address can't be opened (429); one that is held goes on.
+- **One holder.** Whoever opens the address first holds it: a browser by a cookie (`HttpOnly`,
+  `SameSite=Strict`, good below that address alone), a command by its network address. Everyone else is
+  refused from then on. The person is shown which network address opened it, and is told when another
+  tries. So a page loaded twice, or a download that goes on, works, and a link preview (`HEAD`, a
+  prefetch) uses nothing up.
+- **A short life.** 15 minutes to be opened, then until 30 minutes unused. It ends with the session,
+  with the next address, when the person closes it, and when the node's edge restarts, and what is
+  moving ends with it.
+- **The directions** of the target's `files` setting, and the person's right to the target, are read
+  again at each request. `[files] links = false` turns addresses off.
+- **Traces.** The store has the code's SHA-256. Salsa's logs, the audit log and error texts never have
+  the code or its path, and `Referrer-Policy` keeps it from other sites. The audit log has
+  `file.link_made`, `file.link_opened` with the network address, and each file as
+  `file.transferred`, `way` `link`. A proxy before Salsa logs paths if it is set to: a code
+  in there is over 15 minutes after it was made, or held by who opened it.
+- **The page** is HTML with one small script and one style, allowed by their hashes, and loads nothing
+  else. Names of files are shown as text, without control and direction characters, and are never part
+  of a command it suggests. Every wrong, ended or closed code has the same answer.
+- **Cost.** At most 10,000 addresses live, and for each: 64 requests at once, 8 reads, 20 sends on their
+  way back with 1 MiB of each held until the person takes it, and after 20 sends one more a second.
+  Six of the requests may bring a body, of which up to 6 MiB each is held unread; the next is refused
+  (503, try again in 5 seconds) with its body dropped, and so is the body of any other request. So a holder
+  costs the edge some 42 MiB in bodies: 120 uploads at once that nobody took raised it by that much.
+- **A page an embedder made,** with a file grant, can't make an address: it was lent one session's files, not
+  a way in for another computer.
+
+**What a hostile remote computer can do.** It sees all that is offered to it: that is the point, as with
+any file put there. It can send files with any name and content: names are made safe, nothing is
+saved that the person didn't take, and nothing tells the person what is in a file. It can keep
+sends waiting until the limits above, which stops only its own address.
+
+**What someone who sees the code can do** (over a shoulder, on a shared desktop, as a viewer of the session):
+- *Before it is opened:* open it first. They then get what is offered, and can send a file in the remote
+  computer's name. The person sees an address opened from somewhere else, and their own browser on
+  the remote is told that it is open elsewhere. Close it, and make another.
+- *After:* nothing from another computer. Someone else **on the same remote computer** can read the
+  browser's cookie if they are its administrator or the same account. For a command, the
+  holder is a network address: anyone behind the same NAT, or the same proxy before Salsa, who has
+  the code gets in too.
+- *Later,* from a recording of the session: nothing, since it is over.
+
+**Not defended:** with a self-signed certificate, the remote's browser warns and curl needs `-k`. Whoever
+is between the two can then read the files and the code, unless the person compares the certificate's
+SHA-256, which the app shows beside the address. Use a certificate the remote trusts.
 
 ## 11. Responding to a compromise
 
@@ -488,6 +572,6 @@ None of the following is in the code, and nothing above depends on it.
 - **Limits on typing speed** as a brake on retyping data where the clipboard is closed.
 - **Finding or ending sessions by the build that serves them,** and encrypted core dumps for
   forensics.
-- **Printing and drive redirection,** and so any policy for them.
+- **Printing,** and so any policy for it.
 - **`cargo vet`,** continuous fuzzing, fuzz targets for the SSH, clipboard, audio and CredSSP
   parsers, and FIPS-validated cryptography.

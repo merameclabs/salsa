@@ -97,10 +97,10 @@ metric app app_samples .samples ge 40 samples "20 of each"
 # leaves one of these under 2% of room.
 # The catalogue's words load with the views that use them (web/scripts/catalogue-split.ts), so the
 # entry keeps only its own (58.98 to 43.39 kB). app_js_kb's limit was raised to 230, then to 250,
-# to 260 and to 280, each once no more room was found that changes nothing a person sees: the app's whole
-# JavaScript grows with each feature, and the entry's is the budget a person feels, which stays at
+# to 260 and to 280, each once no more room was found that changes nothing a person sees, and to 350
+# when file transfers came, with room for what comes next: the app's whole JavaScript grows with each feature, and the entry's is the budget a person feels, which stays at
 # 60.
 budget bundle -- bash "$C/bundle.sh"
 metric bundle app_entry_js_kb .app_entry_js_kb le 60 kB "the JavaScript /app/ loads before any session (its module, its modulepreloads and their static imports); 44 with the views added since (Preact's 5, the shell, home and sign-in were 15); 60.0 before, 54.3 with the views a first paint doesn't need in chunks of their own, 43.4 with their words in those chunks too; \`just bundle-size\` lists its largest modules"
-metric bundle app_js_kb .app_js_kb le 280 kB "all of the app's JavaScript but the client's assets; 142: the session chunk carries @salsa/client (59 kB without ghostty-web's embedded WebAssembly), the app's own code is 83; the limit was raised from 200 to 230, to 250, to 260 and to 280: the whole grows with each feature, and app_entry_js_kb is the budget held tight"
+metric bundle app_js_kb .app_js_kb le 350 kB "all of the app's JavaScript but the client's assets; 142: the session chunk carries @salsa/client (59 kB without ghostty-web's embedded WebAssembly), the app's own code is 83; the limit was raised from 200 to 230, to 250, to 260, to 280 and to 350: the whole grows with each feature, and app_entry_js_kb is the budget held tight"
 metric bundle app_css_kb .app_css_kb le 16 kB "the app's CSS; expected under 6"

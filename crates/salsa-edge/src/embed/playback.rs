@@ -25,7 +25,8 @@ use axum::Json;
 use axum::body::Body;
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    ACCESS_CONTROL_MAX_AGE, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, ORIGIN, VARY,
+    ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE, ACCESS_CONTROL_REQUEST_METHOD,
+    AUTHORIZATION, ORIGIN, VARY,
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -203,8 +204,8 @@ pub(crate) async fn authenticate(
 /// What a grant may send to `path` (under `/api/v1`): the methods and the request headers a
 /// preflight allows. A playback grant `GET`s a recording's records, checkpoint or cast with
 /// `Authorization`;
-/// a file grant (embed-terminal-files, [`super::files`]) downloads (`GET`) and uploads (`POST`,
-/// with its `Content-Type`) a live session's file. `None` for any other route.
+/// a file grant (embed-terminal-files, [`super::files`]) uses a live session's file, folders and
+/// transfers. `None` for any other route.
 fn grant_route(path: &str) -> Option<(&'static str, &'static str)> {
     let readable = path
         .strip_prefix("/api/v1/recordings")
@@ -215,7 +216,8 @@ fn grant_route(path: &str) -> Option<(&'static str, &'static str)> {
     if readable {
         return Some(("GET", "authorization"));
     }
-    super::files::file_route(path).then_some(("GET, POST", "authorization, content-type"))
+    super::files::file_route(path)
+        .map(|methods| (methods, "authorization, content-type, range, if-range"))
 }
 
 /// The request's `Origin`, when it is one `[embed] origins` lists, exactly, and the request is to
@@ -289,6 +291,11 @@ pub(crate) fn allow(mut response: Response, origin: Option<HeaderValue>) -> Resp
     if let Some(origin) = origin {
         let h = response.headers_mut();
         h.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        // What a download's reader goes by, and isn't a page's to read otherwise.
+        h.insert(
+            ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("content-disposition, content-range, etag"),
+        );
         // A carried answer has it already: the node that served it allowed the origin too.
         if !h.get_all(VARY).iter().any(|v| v == "Origin") {
             h.append(VARY, HeaderValue::from_static("Origin"));

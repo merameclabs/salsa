@@ -1540,6 +1540,8 @@ async fn next(
             }
             // Others attaching to the session; counted, never a step's answer.
             Event::Message(ControlMessage::Watchers(w)) => seen.watchers.push(w.count),
+            // What the session's files do, which the API shows a check.
+            Event::Message(ControlMessage::Files(_)) => {}
             Event::Message(m) => return Ok(Some(m)),
             Event::Display(m, len) => {
                 seen.display_bytes += len as u64;

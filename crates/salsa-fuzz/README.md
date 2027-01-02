@@ -1,8 +1,8 @@
 # salsa-fuzz: coverage-guided fuzz targets
 
-Four libFuzzer targets for the parsers that read what Salsa doesn't control: a browser's SWP, a
-target's terminal output, a VNC server's RFB and an RDP host's graphics channel. Each target's body
-is a function in `src/lib.rs` (`salsa_fuzz::swp`, `vt`, `rfb`, `gfx`), which the four
+Five libFuzzer targets for the parsers that read what Salsa doesn't control: a browser's SWP, a
+target's terminal output, a VNC server's RFB and an RDP host's graphics and drive channels. Each target's body
+is a function in `src/lib.rs` (`salsa_fuzz::swp`, `vt`, `rfb`, `gfx`, `rdpdr`), which the five
 `fuzz_targets/*.rs` binaries hand to libFuzzer and the replay tests (`tests/replay.rs`) call on
 every committed input. A body panics only on a finding: a panic in the code under test, or its
 oracle's `assert!`.
@@ -18,6 +18,7 @@ it, and `deny.toml`'s one NCSA exception is for `libfuzzer-sys` alone.
 | `vt` | Bytes 0–2 a header: cols = 2 + b0 % 199, rows = 1 + b1 % 60, chunk = 1 + b2; the rest the target's output | A `differential::Session` of cols × rows (scrollback 1,000) with `check_subset` on: the bytes fed in chunks, each followed by `sync()` | No panic or abort; `feed` and `sync` return `Ok`; no diff outside the restricted subset | 65,536 |
 | `rfb` | Byte 0's low bit: agent mode. The rest: everything a VNC server sends, from the connection's first byte | Served over a socket pair to `rfb::handshake` (user and password `fuzz`, so ARD too, and VeNCrypt's negotiation up to its TLS handshake), then to the update loop a VNC session runs (`vnc::fuzzing::serve`), until the stream ends | No panic; the run returns; every rect handed on lies inside the framebuffer ServerInit or the last DesktopSize announced | 262,144 |
 | `gfx` | Records, each a u32 little-endian length and one graphics-channel message, ZGFX-framed: a `.sgfx` recording without its first line | One ZGFX history and one translator under the Video profile across the records (`rdp::gfx::fuzzing::Channel`), as the relay runs them; every display message emitted into one `salsa_frame::model::Model`, AVC payloads skipped | No panic; the model takes every message of each PDU that translated, but for rule 6 on a ClearCodec, Progressive or Alpha payload, which only its decoder can check | 524,288 |
+| `rdpdr` | Records: a u16 little-endian length and that many bytes, an RDPDR message of the host's; or length 0 and two bytes, a step of the page's (offers, reads, a declined file) or of the clock | A drive whose host has taken it (`rdp::drive::fuzzing::Session`), the steps in turn | No panic; no message fails the session; every answer encodes; the opens, the waiting requests and the bytes held stay within their bounds | 65,536 |
 
 The fuzz build has no sanitizer (`--sanitizer none`, on the stable toolchain): Salsa's crates
 forbid `unsafe`, so what the fuzzer finds is panics (overflow checks and debug assertions are on),
@@ -35,15 +36,15 @@ just fuzz rfb          # an hour of rfb
 just fuzz swp 600      # ten minutes of swp
 ```
 
-`just fuzz TARGET [SECONDS]` (`fuzz.sh run`) builds the four binaries (`cargo fuzz build --fuzz-dir
+`just fuzz TARGET [SECONDS]` (`fuzz.sh run`) builds the five binaries (`cargo fuzz build --fuzz-dir
 crates/salsa-fuzz --sanitizer none --target-dir target/fuzz`, two jobs, `ReleaseSafe`), then runs
 TARGET with `-timeout=10 -rss_limit_mb=2048 -max_len=<its own>` and `-print_final_stats=1`. It
 reads `corpus/TARGET` and `regressions/TARGET`, writes new inputs to `target/fuzz/corpus/TARGET`
 (given first, so the committed corpus never changes under a run), and writes a finding to
 `artifacts/TARGET/` (git-ignored) as `crash-*`, `timeout-*`, `oom-*` or `slow-unit-*`. The binaries
-are `target/fuzz/<host triple>/release/{swp,vt,rfb,gfx}` (`fuzz.sh bin TARGET` prints the path).
+are `target/fuzz/<host triple>/release/{swp,vt,rfb,gfx,rdpdr}` (`fuzz.sh bin TARGET` prints the path).
 Its own target directory keeps the build from waiting on, or rebuilding, `target/release`.
-`fuzz.sh check` type-checks the four targets with the build's flags (`--cfg fuzzing` among them),
+`fuzz.sh check` type-checks the five targets with the build's flags (`--cfg fuzzing` among them),
 target directory and build scripts, without optimizing or linking: a few seconds where the build
 takes about a minute. It's the gate's `51.fuzz.check`, which a change to the parsers runs. The build itself
 (`51.fuzz.build`) is a setup step of the deep fuzz checks.
@@ -62,7 +63,7 @@ after a campaign. The corpus and the regressions together stay under 10 MiB (`51
 
 `seeds.py` wrote the first corpus (`seed-*` files): the SWP vectors, the terminal recordings, hand-
 built RFB streams with one real opening tapped from `salsa-dev testenv vnc`, and the graphics
-recordings. The campaign's minimized corpus grew from them.
+recordings, and requests built by hand for the drive. The campaign's minimized corpus grew from them.
 
 ## A finding
 

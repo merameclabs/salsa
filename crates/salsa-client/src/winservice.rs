@@ -2,7 +2,7 @@
 //! over Win32 that runs [`crate::service`]'s rules, through safe crates (the workspace forbids
 //! unsafe code): `windows-service` talks to the service manager, `win-custody` starts the helper
 //! as LocalSystem in the console's session and makes the named pipes, and `winsafe`
-//! follows the input desktop ([`crate::windows`]). Four processes:
+//! follows the input desktop ([`crate::windows`]). Its processes:
 //!
 //! - **`service`**, run by the service manager as LocalSystem in session 0: it starts the client
 //!   beside it and the helper in the console's session, and each again when it exits, or the
@@ -17,6 +17,15 @@
 //!   pipe [`PIPE`], which only LocalSystem may open.
 //! - **`console`**, which serves the console's screen and input to `link`, following the input
 //!   desktop and asking the service for Ctrl+Alt+Del ([`crate::windows::following`]).
+//!
+//! - **`files`**, one for each stream of files: a file server as the person signed in at the
+//!   console, started with that person's own token, so Windows itself holds it to their rights
+//!   ([`files`], [`crate::files`]). `link` makes its pipe and asks the service for it
+//!   ([`answer_asks`]): a process in a job, as `link` is, can't start one in another session, and
+//!   the one that reads the network is given no leave to start any outside its job. Each is in a
+//!   job the service holds, and ends with its stream, with `link`, with the service, and when the
+//!   console moves to another session. While the service has heard from Windows that the screen is
+//!   locked it starts none, and those that run begin nothing new ([`Screens`]).
 //!
 //! The pipe between `link` and `console` has a name of its own for each `link`, which nobody can
 //! guess and take first, and only LocalSystem may open it: the screen and what is typed cross it.
@@ -34,20 +43,21 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use win_custody::{
-    Job, JobLimits, Launch, PipeAccess, PipeClient, PipeDirection, PipeError, PipeServer, PipeWait,
-    PrimaryToken, Process, SecurityDescriptor,
+    Job, JobLimits, Launch, NamedMutex, PipeAccess, PipeClient, PipeDirection, PipeError,
+    PipeServer, PipeWait, PrimaryToken, Process, ProcessAccess, SecurityDescriptor,
 };
 use windows_service::service::{
     ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
     ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
-    ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
+    ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType, SessionChangeReason,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
+use crate::files::person::each_second;
 use crate::remote::{self, Pipe};
-use crate::service::{self, Next, Watch};
+use crate::service::{self, Heard, LockedSessions, Next, Watch};
 
 /// The pipe the helper's output comes to the service on.
 const PIPE: &str = r"\\.\pipe\SalsaClient";
@@ -78,7 +88,7 @@ fn log_path(config: &Path) -> PathBuf {
     config.with_file_name("client.log")
 }
 
-/// Before `enrol --service` sends anything: run as an administrator, the enrolment's folder left
+/// Before `enrol --service` sends anything, or `run --service` changes what is saved: run as an administrator, the enrolment's folder left
 /// to LocalSystem and administrators, so that its token is never readable by others, and the
 /// service stopped if it is installed and running. Else the new enrolment shuts out its client's
 /// link, and that client deletes the enrolment it takes to be its own: the new one, in the same
@@ -141,7 +151,7 @@ pub fn resume() {
     }
 }
 
-/// After `enrol --service`: the program copied to `%ProgramFiles%\Salsa`, where only
+/// After `enrol --service` or `run --service`: the program copied to `%ProgramFiles%\Salsa`, where only
 /// administrators write (the service runs it as LocalSystem), the service made or changed and
 /// started, and the policy that lets it send Ctrl+Alt+Del. The program and the log.
 pub fn install(config: &Path) -> Result<(PathBuf, PathBuf)> {
@@ -225,8 +235,10 @@ fn copy_program() -> Result<PathBuf> {
     let me = std::env::current_exe().context("finding this program")?;
     let dir = known_dir("ProgramFiles", r"C:\Program Files");
     let kept = dir.join("salsa-client.exe");
-    if me == kept {
-        return Ok(me);
+    // However its path was typed: the service's own copy can't be written while it runs here.
+    let same = |a: &Path, b: &Path| Some(a.canonicalize().ok()? == b.canonicalize().ok()?);
+    if same(&me, &kept) == Some(true) {
+        return Ok(kept);
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
     // Not run from where it was saved: any account may write there.
@@ -331,7 +343,23 @@ fn service_main(_arguments: Vec<OsString>) {
 
 fn serve(config: &Path, log: &Log) -> Result<()> {
     let (stop_tx, stop_rx) = mpsc::channel();
+    let screens = Screens::default();
+    let hears = screens.clone();
     let handler = move |control| match control {
+        ServiceControl::SessionChange(change) => {
+            let what = match change.reason {
+                SessionChangeReason::SessionLock => Some(Heard::Locked),
+                SessionChangeReason::SessionUnlock
+                | SessionChangeReason::SessionLogon
+                | SessionChangeReason::SessionLogoff
+                | SessionChangeReason::SessionTerminate => Some(Heard::Open),
+                _ => None,
+            };
+            if let Some(what) = what {
+                hears.heard(change.notification.session_id, what);
+            }
+            ServiceControlHandlerResult::NoError
+        }
         ServiceControl::Stop | ServiceControl::Shutdown => {
             let _ = stop_tx.send(());
             ServiceControlHandlerResult::NoError
@@ -354,14 +382,16 @@ fn serve(config: &Path, log: &Log) -> Result<()> {
     };
     set(
         ServiceState::Running,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        ServiceControlAccept::STOP
+            | ServiceControlAccept::SHUTDOWN
+            | ServiceControlAccept::SESSION_CHANGE,
     )?;
     log.line(&format!(
         "salsa-client: the service started, with {}",
         config.display()
     ));
     listen(log.clone());
-    let end = supervise(config, log, &stop_rx);
+    let end = supervise(config, log, &screens, &stop_rx);
     set(ServiceState::StopPending, ServiceControlAccept::empty())?;
     if end == Next::Remove {
         let deleted = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
@@ -392,22 +422,47 @@ impl Helper {
 
 /// The client the service runs in its own session.
 struct Client {
-    process: Process,
-    /// Ends the client with the service, however that ends.
+    process: Arc<Process>,
+    /// Ends the client with the service, however that ends. Before the file servers go: each one's
+    /// pipe ends with the client, and it removes what it was writing.
     _job: Job,
+    files: FileServers,
     /// The pipe it reads the console's screen over, which its helper is told.
     screen: String,
 }
 
-/// Starts `salsa-client link`, whose output goes to the log.
-fn start_client(config: &Path, log: &Log) -> Result<Client> {
+/// A pipe's name that nobody can guess and take first.
+fn pipe_name() -> Result<String> {
     use ring::rand::SecureRandom as _;
     let mut random = [0u8; 16];
     ring::rand::SystemRandom::new()
         .fill(&mut random)
         .map_err(|_| anyhow::anyhow!("the system gave no random bytes"))?;
-    let screen = format!(r"\\.\pipe\SalsaClient-{:032x}", u128::from_be_bytes(random));
+    Ok(format!(
+        "{}{:032x}",
+        service::PIPE_PREFIX,
+        u128::from_be_bytes(random)
+    ))
+}
+
+/// Starts `salsa-client link`, whose output goes to the log.
+fn start_client(config: &Path, log: &Log, screens: &Screens) -> Result<Client> {
+    let screen = pipe_name()?;
+    // There before the client is, which alone is told its name.
+    let asks = SecurityDescriptor::from_sddl(PIPE_SDDL)
+        .and_then(|descriptor| {
+            let name = service::asks_pipe(&screen);
+            PipeServer::create(&name, PipeDirection::Duplex, &descriptor)
+        })
+        .context("making the pipe it asks for file servers on")?;
     let (process, job, reader) = start_part("link", config, &screen)?;
+    let process = Arc::new(process);
+    let files = FileServers::new(screens.clone());
+    let (link, servers, said) = (process.clone(), files.clone(), log.clone());
+    std::thread::Builder::new()
+        .name("salsa-files-asks".into())
+        .spawn(move || answer_asks(&asks, &link, &servers, &said))
+        .context("answering the client's asks for file servers")?;
     let log = log.clone();
     std::thread::Builder::new()
         .name("salsa-client-log".into())
@@ -420,8 +475,230 @@ fn start_client(config: &Path, log: &Log) -> Result<Client> {
     Ok(Client {
         process,
         _job: job,
+        files,
         screen,
     })
+}
+
+/// A file server the service started.
+struct FileServer {
+    process: Process,
+    /// Ends it when this goes, however the service does.
+    _job: Job,
+    /// The console's session, whose person it serves.
+    session: u32,
+    /// The service's word on that session's screen, for it to look at.
+    _word: Word,
+    started: Instant,
+}
+
+/// What the service has heard of the sessions' screens, and its word to each file server: an
+/// object that is there while no lock is known of ([`service::open_sign`]). A process in another
+/// session inherits no handle to be told over.
+#[derive(Clone, Default)]
+struct Screens(Arc<Mutex<Said>>);
+
+#[derive(Default)]
+struct Said {
+    locked: LockedSessions,
+    /// Each file server's session, its object's name, and the object while the word is "open".
+    words: Vec<(u32, String, Option<NamedMutex>)>,
+}
+
+/// One file server's word, which goes with it.
+struct Word(Screens, String);
+
+impl Drop for Word {
+    fn drop(&mut self) {
+        self.0.lock().words.retain(|(_, name, _)| *name != self.1);
+    }
+}
+
+/// The object of the word "open", which only LocalSystem may open: a file server sees that it is
+/// there by being refused it ([`said_locked`]).
+fn say_open(name: &str) -> std::io::Result<NamedMutex> {
+    NamedMutex::create(name, &SecurityDescriptor::from_sddl(PIPE_SDDL)?)
+}
+
+impl Screens {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Said> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn heard(&self, session: u32, what: Heard) {
+        let said = &mut *self.lock();
+        said.locked.heard(session, what);
+        for (_, name, open) in said.words.iter_mut().filter(|(of, ..)| *of == session) {
+            // One that can't be made leaves the word at "locked".
+            *open = match what {
+                Heard::Locked => None,
+                Heard::Open => open.take().or_else(|| say_open(name).ok()),
+            };
+        }
+    }
+
+    /// The word for a new file server on `pipe`; an `Err` while the screen is known to be locked.
+    fn word(&self, session: u32, pipe: &str) -> Result<Word, String> {
+        let said = &mut *self.lock();
+        if said.locked.locked(session) {
+            return Err(crate::files::person::LOCKED.to_owned());
+        }
+        let failed =
+            |e: &dyn std::fmt::Display| format!("starting this computer's file server: {e}");
+        let name = service::open_sign(pipe).ok_or_else(|| failed(&"not a pipe of ours"))?;
+        let open = say_open(&name).map_err(|e| failed(&e))?;
+        said.words.push((session, name.clone(), Some(open)));
+        Ok(Word(self.clone(), name))
+    }
+}
+
+/// In `files`: whether the service's word on the screen is "locked". Opened as another kind of
+/// object than it is, so that looking can never make one.
+fn said_locked(name: &str) -> bool {
+    use winsafe::{co::ERROR, prelude::Handle as _};
+    let looked =
+        winsafe::HEVENT::NULL.OpenEvent(winsafe::co::EVENT_RIGHTS::SYNCHRONIZE, false, name);
+    !matches!(
+        looked.map(drop),
+        Err(ERROR::INVALID_HANDLE | ERROR::ACCESS_DENIED)
+    )
+}
+
+/// The file servers of one client; `None` once that has ended, and no more are started.
+#[derive(Clone)]
+struct FileServers(Arc<Mutex<Option<Vec<FileServer>>>>, Screens);
+
+/// The most file servers at once: several times what a server asks for.
+const MAX_FILE_SERVERS: usize = 64;
+
+impl FileServers {
+    fn new(screens: Screens) -> Self {
+        Self(Arc::new(Mutex::new(Some(Vec::new()))), screens)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Vec<FileServer>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts one on `pipe`, as the person signed in at the console: its process's id.
+    fn start(&self, pipe: &str) -> Result<u32, String> {
+        let failed = |e: anyhow::Error| format!("starting this computer's file server: {e:#}");
+        let (session, token) = signed_in()?;
+        // Held through the start, so that none is started once the client has ended.
+        let mut servers = self.lock();
+        let servers = servers
+            .as_mut()
+            .ok_or_else(|| failed(anyhow::anyhow!("the client has ended")))?;
+        if servers.len() >= MAX_FILE_SERVERS {
+            return Err(failed(anyhow::anyhow!("too many are running")));
+        }
+        // Before it starts: it looks for the word at once.
+        let word = self.1.word(session, pipe)?;
+        let started = start_files(&token, pipe).and_then(|(process, job)| {
+            let pid = process.pid().context("its process's id")?;
+            Ok((pid, process, job))
+        });
+        let (pid, process, job) = started.map_err(failed)?;
+        servers.push(FileServer {
+            process,
+            _job: job,
+            session,
+            _word: word,
+            started: Instant::now(),
+        });
+        Ok(pid)
+    }
+
+    /// Lets go of those that have ended, and ends those of a person who isn't at the console any
+    /// more. One that has just ended is kept a while: its id names no other process until then,
+    /// and the client may be about to open it.
+    fn look(&self, console: Option<u32>) {
+        if let Some(servers) = self.lock().as_mut() {
+            servers.retain(|s| {
+                let here = console.is_none_or(|console| console == s.session);
+                let ended = s.process.exit_code().ok().flatten().is_some();
+                here && (!ended || s.started.elapsed() < 2 * FILES_START)
+            });
+        }
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // Ended already, or ended here, and the pipes of its file servers with it.
+        let _ = self.process.terminate(0);
+        let servers = self.files.lock().take().unwrap_or_default();
+        let deadline = Instant::now() + FILES_END;
+        for server in &servers {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let _ = server.process.wait(Some(left));
+        }
+        // Their jobs close here, which ends any that is left.
+    }
+}
+
+/// The person signed in at the console: its session, and their own token.
+fn signed_in() -> Result<(u32, PrimaryToken), String> {
+    win_custody::active_console_session_id()
+        .and_then(|session| Some((session, PrimaryToken::for_session_user(session).ok()?)))
+        .ok_or_else(|| crate::files::person::NOBODY.to_owned())
+}
+
+/// In `service`: answers `link`'s asks for file servers ([`service::files_ask`]), one after
+/// another, until it ends.
+fn answer_asks(pipe: &PipeServer, link: &Process, servers: &FileServers, log: &Log) {
+    let long = || files_wait(FILES_WAIT).with_peer(link);
+    loop {
+        match pipe.connect(&long()) {
+            // LocalSystem alone may open it, and of its programs this one asks.
+            Ok(()) if pipe.client_process_id().ok() == link.pid().ok() => {
+                while let Ok(line) = read_line(|buf| pipe.read(buf, &long())) {
+                    let started = match service::asked_files(&line) {
+                        Some(name) => servers.start(name),
+                        None => Err("the service was asked for something else".to_owned()),
+                    };
+                    if let Err(why) = &started {
+                        log.line(&format!("salsa-client: {why}"));
+                    }
+                    let answer = service::files_answer(&started);
+                    let wait = PipeWait::within(PIPE_WAIT).with_peer(link);
+                    if pipe.write_all(answer.as_bytes(), &wait).is_err() {
+                        break;
+                    }
+                }
+            }
+            Ok(()) => log.line("salsa-client: another program opened the client's pipe"),
+            Err(PipeError::TimedOut) => continue,
+            Err(PipeError::PeerExited) => return,
+            Err(e) => {
+                log.line(&format!("salsa-client: the client's asks: {e}"));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+        if link.exit_code().ok().flatten().is_some() {
+            return;
+        }
+        let _ = pipe.disconnect();
+    }
+}
+
+/// A line of at most 1 KiB, without its end. Each side says one and waits for the other's.
+fn read_line(
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, PipeError>,
+) -> std::io::Result<String> {
+    let mut line = Vec::new();
+    let mut buffer = [0u8; 256];
+    while line.last() != Some(&b'\n') {
+        match read(&mut buffer).map_err(failed)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => line.extend_from_slice(&buffer[..n]),
+        }
+        if line.len() > 1024 {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+    }
+    line.pop();
+    String::from_utf8(line).map_err(|_| std::io::ErrorKind::InvalidData.into())
 }
 
 /// Starts this program again as `part`, in a job that ends with this process, with its output on
@@ -454,7 +731,7 @@ fn start_part(
 
 /// Keeps the client running, and a helper in the console's session, until the service is stopped,
 /// or the client says the computer was removed ([`Next::Remove`]) or replaced ([`Next::Stop`]).
-fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
+fn supervise(config: &Path, log: &Log, screens: &Screens, stop: &mpsc::Receiver<()>) -> Next {
     let (mut client_watch, mut watch) = (Watch::default(), Watch::default());
     let mut client: Option<Client> = None;
     let mut helper: Option<Helper> = None;
@@ -500,7 +777,7 @@ fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
             }
         }
         if let Next::Start(_) = client_watch.next(now, Some(0)) {
-            match start_client(config, log) {
+            match start_client(config, log, screens) {
                 Ok(started) => {
                     client = Some(started);
                     client_watch.started(0, now);
@@ -512,6 +789,7 @@ fn supervise(config: &Path, log: &Log, stop: &mpsc::Receiver<()>) -> Next {
             }
         }
         let Some(client) = &client else { continue };
+        client.files.look(win_custody::active_console_session_id());
         if let Some(code) = helper.as_ref().and_then(|h| h.0.exit_code().ok().flatten()) {
             helper = None;
             log.line(&format!(
@@ -770,6 +1048,9 @@ fn fill(
 /// The console, as the service's client reaches it.
 static HELPER: OnceLock<remote::Helper> = OnceLock::new();
 
+/// The pipe the service's client asks for file servers on, and its connection once it has one.
+static ASKS: OnceLock<(String, Mutex<Option<PipeClient>>)> = OnceLock::new();
+
 /// The console's helper, in the service's client alone.
 pub fn helper() -> Option<&'static remote::Helper> {
     HELPER.get()
@@ -792,6 +1073,7 @@ pub fn reach_console(screen: &str) -> Result<()> {
         })
         .with_context(|| format!("making {screen}"))?;
     let server = Arc::new(server);
+    let _ = ASKS.set((service::asks_pipe(screen), Mutex::new(None)));
     let _ = HELPER.set(remote::Helper::new(move |wait| {
         server.connect(&PipeWait::within(wait)).map_err(failed)?;
         Ok(Box::new(ToConsole(server.clone())))
@@ -820,4 +1102,234 @@ pub fn console(screen: &str) -> ExitCode {
         Err(e) => eprintln!("salsa-client: reaching the client: {e}"),
     }
     ExitCode::FAILURE
+}
+
+/// What `files` says first on its pipe: it serves, or the screen is locked.
+const SERVING: u8 = b'+';
+const LOCKED: u8 = b'-';
+/// How long the file servers have to remove what they were writing, once their client ended.
+const FILES_END: Duration = Duration::from_secs(2);
+/// How long a file server may take to start.
+const FILES_START: Duration = Duration::from_secs(10);
+/// A file's bytes wait as long as the person's browser takes.
+const FILES_WAIT: Duration = Duration::from_secs(24 * 3600);
+
+/// A wait on a file server's pipe: for a slow reader, and woken by the bytes themselves.
+fn files_wait(within: Duration) -> PipeWait<'static> {
+    PipeWait {
+        poll: Duration::from_millis(250),
+        ..PipeWait::within(within)
+    }
+}
+
+/// In `link`: asks the service for a file server on the pipe `name`: its process's id.
+fn ask_files(name: &str) -> Result<u32, String> {
+    let (asks, connection) = ASKS.get().ok_or("this client has no service to ask")?;
+    let mut connection = connection.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ask = || -> std::io::Result<Result<u32, String>> {
+        let deadline = Instant::now() + FILES_START;
+        let pipe = match connection.take() {
+            Some(pipe) => pipe,
+            None => PipeClient::open(
+                asks,
+                PipeAccess::ReadWrite,
+                deadline,
+                Duration::from_millis(50),
+            )
+            .map_err(failed)?,
+        };
+        let wait = PipeWait::until(deadline);
+        pipe.write_all(service::files_ask(name).as_bytes(), &wait)
+            .map_err(failed)?;
+        let line = read_line(|buf| pipe.read(buf, &wait))?;
+        let answer = service::files_answered(&line).ok_or(std::io::ErrorKind::InvalidData)?;
+        // Kept for the next only after a whole answer, so that no late one is taken for its.
+        *connection = Some(pipe);
+        Ok(answer)
+    };
+    ask().unwrap_or_else(|e| Err(format!("asking the service for a file server: {e}")))
+}
+
+/// A file server and its pipe, in `link`. As this goes the server hears of its stream's end and
+/// removes what it was writing; one that doesn't end by itself is ended.
+struct Theirs {
+    server: PipeServer,
+    process: Process,
+}
+
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        let _ = self.server.disconnect();
+        let _ = self.process.wait(Some(FILES_START));
+        if let Ok(None) = self.process.exit_code() {
+            let _ = self.process.terminate(1);
+        }
+    }
+}
+
+/// In `link`: a file server run as the person signed in at the console, over a pipe that the
+/// system and that person alone may open. It ends with its stream.
+pub fn files() -> Result<tokio::io::DuplexStream, String> {
+    use crate::files::person;
+    let failed = |e: anyhow::Error| format!("starting this computer's file server: {e:#}");
+    let (_, token) = signed_in()?;
+    let (name, server) = files_pipe(&token).map_err(failed)?;
+    let pid = ask_files(&name)?;
+    // The service holds the process, so the id is still its.
+    let process = Process::open(pid, ProcessAccess::Terminate)
+        .context("opening its process")
+        .map_err(failed)?;
+    let theirs = Theirs { server, process };
+    reached(&theirs, pid).map_err(failed)?;
+    let mut first = [0];
+    let wait = files_wait(FILES_START).with_peer(&theirs.process);
+    match theirs.server.read(&mut first, &wait) {
+        Ok(1) if first[0] == SERVING => {}
+        Ok(1) if first[0] == LOCKED => return Err(person::LOCKED.to_owned()),
+        Ok(_) => return Err(failed(anyhow::anyhow!("it said something else"))),
+        Err(e) => return Err(failed(anyhow::anyhow!("{e}"))),
+    }
+    let (near, far) = tokio::io::duplex(person::WAITING);
+    let (mut from_link, mut to_link) = tokio::io::split(far);
+    let runtime = tokio::runtime::Handle::current();
+    // Its process ends with the last of the two threads.
+    let theirs = Arc::new(theirs);
+    let (reads, rt) = (theirs.clone(), runtime.clone());
+    let spawn = |name: &str, run: Box<dyn FnOnce() + Send>| {
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(run)
+            .map(drop)
+            .map_err(|e| format!("starting this computer's file server: {e}"))
+    };
+    spawn(
+        "salsa-files-out",
+        Box::new(move || {
+            use tokio::io::AsyncWriteExt as _;
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                let wait = files_wait(FILES_WAIT).with_peer(&reads.process);
+                match reads.server.read(&mut buffer, &wait) {
+                    Err(PipeError::TimedOut) => {}
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if rt.block_on(to_link.write_all(&buffer[..n])).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = rt.block_on(to_link.shutdown());
+        }),
+    )?;
+    spawn(
+        "salsa-files-in",
+        Box::new(move || {
+            use tokio::io::AsyncReadExt as _;
+            let mut buffer = vec![0; 64 * 1024];
+            while let Ok(n @ 1..) = runtime.block_on(from_link.read(&mut buffer)) {
+                let wait = files_wait(FILES_WAIT).with_peer(&theirs.process);
+                if theirs.server.write_all(&buffer[..n], &wait).is_err() {
+                    break;
+                }
+            }
+            // The server there reads the end, and the other thread with it.
+            let _ = theirs.server.disconnect();
+        }),
+    )?;
+    Ok(near)
+}
+
+/// The pipe of a file server for the person of `token`, which the system and that person alone may
+/// open, and its name.
+fn files_pipe(token: &PrimaryToken) -> Result<(String, PipeServer)> {
+    let person = token.user_sid_string().context("who is signed in")?;
+    let name = pipe_name()?;
+    let descriptor =
+        SecurityDescriptor::from_sddl(&format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{person})"))?;
+    let size = crate::files::person::WAITING as u32;
+    let server =
+        PipeServer::create_with_buffers(&name, PipeDirection::Duplex, &descriptor, size, size)
+            .with_context(|| format!("making {name}"))?;
+    Ok((name, server))
+}
+
+/// Waits until the file server `pid` is on its pipe.
+fn reached(theirs: &Theirs, pid: u32) -> Result<()> {
+    let wait = files_wait(FILES_START).with_peer(&theirs.process);
+    let connected = theirs.server.connect(&wait);
+    connected.map_err(failed).context("waiting for it")?;
+    // Another program of that person's has their rights, and nothing of Salsa's to say.
+    anyhow::ensure!(
+        theirs.server.client_process_id()? == pid,
+        "another program took its pipe"
+    );
+    Ok(())
+}
+
+/// In `service`: `salsa-client files` on the pipe `name`, started with the person's `token`, in a
+/// job of its own from its first moment.
+fn start_files(token: &PrimaryToken, name: &str) -> Result<(Process, Job)> {
+    let job = Job::create(&JobLimits::new().kill_on_close(true)).context("making a job")?;
+    let program = std::env::current_exe().context("finding this program")?;
+    let process = Launch::new(program)
+        .args(["files", "--screen", name])
+        .as_user(token)
+        // The system's own: with none, Windows says where the person's folder is.
+        .env_remove("USERPROFILE")
+        .desktop(r"winsta0\default")
+        .create_no_window(true)
+        .spawn_in_job(&job)
+        .context("starting it as the person signed in")?;
+    Ok((process, job))
+}
+
+/// A file server's end of its pipe.
+struct ToLink(PipeClient);
+
+impl Pipe for ToLink {
+    fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        fill(buf, |buf| {
+            loop {
+                match self.0.read(buf, &files_wait(FILES_WAIT)) {
+                    Err(PipeError::TimedOut) => {}
+                    read => return read,
+                }
+            }
+        })
+    }
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.0
+            .write_all(buf, &files_wait(FILES_WAIT))
+            .map_err(failed)
+    }
+}
+
+/// `salsa-client files`: this account's files, over the pipe `name`, until that ends.
+pub fn serve_files(name: &str) -> ExitCode {
+    let opened = PipeClient::open(
+        name,
+        PipeAccess::ReadWrite,
+        Instant::now() + FILES_START,
+        Duration::from_millis(50),
+    );
+    let Ok(pipe) = opened else {
+        return ExitCode::FAILURE;
+    };
+    let mut pipe = ToLink(pipe);
+    let word = service::open_sign(name);
+    let locked = || crate::windows::locked(Some(word.as_deref().is_none_or(said_locked)));
+    if locked() {
+        let _ = pipe.write_all(&[LOCKED]);
+        // It ends once that is read, and the pipe with it.
+        let _ = pipe.read_exact(&mut [0]);
+        return ExitCode::FAILURE;
+    }
+    let Ok(folders) = crate::files::person::own_folders() else {
+        return ExitCode::FAILURE;
+    };
+    if pipe.write_all(&[SERVING]).is_ok() {
+        crate::files::serve(&mut pipe, &folders, &mut each_second(locked));
+    }
+    ExitCode::SUCCESS
 }

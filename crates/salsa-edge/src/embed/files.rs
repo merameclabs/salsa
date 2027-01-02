@@ -1,20 +1,21 @@
-//! File grants (embed-terminal-files): `<salsa-terminal>` on a host's page moves files to and from
-//! its embed session's target with Salsa's own two file operations, not through the host's
-//! backend. A playback grant's twin ([`super::playback`]).
+//! File grants: `<salsa-terminal>` or `<salsa-desktop>` on a host's page moves files to and from its
+//! embed session's target with Salsa's own file operations, not through the host's backend. A
+//! playback grant's twin ([`super::playback`]).
 //!
 //! - **The grant** (`POST /api/v1/embed/files` `{session, user}`, `embed_files`): an embedder's
 //!   backend, a service principal `[embed] principals` names (`dev` in `--dev`), asks for one for
-//!   an open terminal session it opened by an embed ticket for that user. Anything else (another
-//!   principal's session, another user's, a desktop, an ended one) is `not_found`, as tickets'
+//!   an open session it opened by an embed ticket for that user. Anything else (another
+//!   principal's session, another user's, an ended one) is `not_found`, as tickets'
 //!   refusals are. It is a bearer secret of 43 base64url characters for that one session, for
 //!   [`super::playback::GRANT_TTL_S`], held by its SHA-256 in the store's `held`, as playback
 //!   grants are: any node reads it, and a restart keeps it. The host asks again near its end.
-//! - **Its use:** `session_file_download` and `session_file_upload` take `Authorization: Files
-//!   GRANT` for the grant's session (any other is `forbidden`), as the grant's principal: the
+//! - **Its use:** `session_file_download`, `session_file_upload` and the operations of
+//!   [`crate::files::api`] take `Authorization: Files GRANT` for the grant's session (any other is `forbidden`), as the grant's principal: the
 //!   transfer is checked as the app's are (`crate::files`: the target's `files` setting, the
 //!   limits), kill and `[limits]` again at each call, and audited as `file.transferred` by the
-//!   principal with the embed session's user. It reaches no other operation.
-//! - **CORS** on those two routes for the origins `[embed] origins` lists, as a playback grant's
+//!   principal with the embed session's user. It reaches no other operation. A download it starts has
+//!   an address with a key of its own, which the browser opens with no header.
+//! - **CORS** on those routes for the origins `[embed] origins` lists, as a playback grant's
 //!   routes have it (`GET` and `POST`, with `Authorization` and `Content-Type`).
 //! - **Logs** name the principal and the session, never the grant or the user.
 
@@ -35,19 +36,27 @@ pub const MAX_BODY: usize = 1024;
 /// The `Authorization` scheme a file grant is sent with.
 pub const SCHEME: &str = "Files";
 
-/// What a file grant moves: one embed terminal session's files, as its principal, for its user.
+/// What a file grant moves: one embed session's files, as its principal, for its user.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct FileGrant {
     pub(crate) principal: Principal,
     pub(crate) session: String,
 }
 
-/// Whether `path` is a live session's file: the routes of `session_file_download` and
-/// `session_file_upload`.
-pub(crate) fn file_route(path: &str) -> bool {
-    path.strip_prefix("/api/v1/live-sessions/")
-        .and_then(|rest| rest.strip_suffix("/file"))
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+/// The methods a file grant may use on `path`, when that is a live session's file
+/// (`session_file_download`, `session_file_upload`), or one of its files' and transfers' routes
+/// ([`crate::files::api::FilesOp`]).
+pub(crate) fn file_route(path: &str) -> Option<&'static str> {
+    let (id, rest) = path
+        .strip_prefix("/api/v1/live-sessions/")?
+        .split_once('/')?;
+    if id.is_empty() {
+        return None;
+    }
+    if rest == "file" {
+        return Some("GET, POST");
+    }
+    crate::files::api::methods(rest)
 }
 
 /// `POST /api/v1/embed/files` `{session, user}`: a grant to move that session's files, `{grant,
@@ -77,7 +86,7 @@ pub(crate) async fn mint(
             ));
         }
     };
-    // The principal's own open embed terminal, for this user: anything else is as if it weren't
+    // The principal's own open embed session, for this user: anything else is as if it weren't
     // there.
     let moves = crate::hub::lookup_owned(&state.sessions, &session, p).is_some_and(|hub| {
         !hub.is_closed() && hub.files.is_some() && hub.embed_user() == Some(user.as_str())
@@ -85,7 +94,7 @@ pub(crate) async fn mint(
     if !moves {
         return Err(ApiError::new(
             Code::NotFound,
-            "no open embed terminal session of this principal's for that user has that id",
+            "no open embed session of this principal's for that user has that id",
         ));
     }
     let (grant, expires_at) = state

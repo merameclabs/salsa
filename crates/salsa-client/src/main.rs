@@ -35,6 +35,11 @@
 //!   computer's own sshd instead (`--ssh`, `127.0.0.1:22` by default; `off` offers none), for an
 //!   ssh target that Salsa reaches through this computer's target. Salsa logs in to that sshd as
 //!   to any ssh target's, with its user CA's certificates, which the sshd must trust.
+//! - **Its files**: for `{"open": ID, "stream": "files"}` it serves the signed-in person's files
+//!   over the stream itself, as an SFTP server in the process ([`files`]), beside its desktop;
+//!   `--files off` offers none. It says which as it links (`salsa-client-files: on` or `off`): a
+//!   server offers the files of a client that says `on` alone, since an older one would open its
+//!   desktop for that ask.
 //! - **Its updates**: it says its version and build as it links, and takes
 //!   the build its server offers once that build's SHA-256 and the server's signature hold and no
 //!   session is open, after a trial that links (`--trial`); one that doesn't is deleted, and the
@@ -52,6 +57,7 @@
 mod awake;
 mod backoff;
 mod desktop;
+mod files;
 mod input;
 mod key;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -108,6 +114,8 @@ const DEFAULT_VNC: &str = desktop::BUILTIN;
 const DEFAULT_SSH: &str = "127.0.0.1:22";
 /// `--ssh off`: no shell is offered.
 const SSH_OFF: &str = "off";
+/// The link's header that says whether this computer's files are offered: `on` or `off`.
+const FILES_HEADER: &str = "salsa-client-files";
 /// No desktop is offered: what a key's enrolment saves when the key offers the computer's shell
 /// alone. No `--vnc` gives it: a `run --vnc` replaces it.
 const VNC_OFF: &str = "off";
@@ -120,18 +128,19 @@ const USAGE: &str = "\
 salsa-client: lets a Salsa server reach this computer's desktop, with no inbound port open.
 
 Usage:
-  salsa-client enrol URL CODE [--pin SHA256] [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE]
-      [--no-run] [--service]
+  salsa-client enrol URL CODE [--pin SHA256] [--vnc HOST:PORT] [--ssh HOST:PORT]
+      [--files on|off] [--config FILE] [--no-run] [--service]
       Enrol this computer with the one-time code an admin got from Salsa, then connect.
   salsa-client enrol URL --key KEY [--name NAME] [--host-key PIN|FILE] [--principals FILE]
-      [--wait SECONDS] [--pin SHA256] [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE] [--no-run]
-      [--service]
+      [--wait SECONDS] [--pin SHA256] [--vnc HOST:PORT] [--ssh HOST:PORT] [--files on|off]
+      [--config FILE] [--no-run] [--service]
       Enrol this computer with an enrolment key, the same on every computer, then connect. It
       becomes a target named from its host name, in the key's folder. Run again on a computer
       enrolled with that server, it sends nothing and keeps that enrolment.
-  salsa-client run [--vnc HOST:PORT] [--ssh HOST:PORT] [--config FILE] [--service]
-      Connect with the enrolment saved by `enrol`; a --vnc or --ssh given here replaces the
-      saved one and is saved.
+  salsa-client run [--vnc HOST:PORT] [--ssh HOST:PORT] [--files on|off] [--config FILE]
+      [--service]
+      Connect with the enrolment saved by `enrol`; a --vnc, --ssh or --files given here replaces
+      the saved one and is saved.
   salsa-client licences
       Print the client's licence and the notices that go with every copy of it: whose work it
       carries, and the copyright notices and licence texts of every work it is built from.
@@ -149,6 +158,11 @@ Usage:
              (default 127.0.0.1:22 at enrolment, then the saved one); `off` offers no shell
              (with a key that offers both, the computer's desktop alone). Salsa logs in with
              certificates from its user CA, which the sshd must trust
+  --files    whether people in a session of this computer's desktop may move files to and from
+             it (default on at enrolment, then the saved one), with the rights of the person
+             signed in here, as the connection in Salsa allows; `off` offers none. For a client
+             that is a service, `run --service --files off`: on Windows as an administrator, on
+             Linux as who installed it (root, for a service of the computer's)
   --config   where the enrolment is kept (default $XDG_CONFIG_HOME/salsa-client/client.json,
              or ~/.config/salsa-client/client.json; on Windows %APPDATA%\\Salsa\\client.json)
   --no-run   exit once enrolled (0), for `salsa-client run` to connect later
@@ -160,7 +174,8 @@ Usage:
              (SalsaClient) from the computer's start, before anyone logs on. It serves whoever
              is at the console, the sign-in and lock screens too, where a session's Send
              Ctrl+Alt+Del unlocks it. The enrolment is kept in %ProgramData%\\Salsa\\client.json,
-             which administrators alone may read, with the service's log, client.log
+             which administrators alone may read, with the service's log, client.log; `run
+             --service` changes what that one offers, and starts the service again
   --key      an enrolment key (sek_…) an admin made for a folder
   --name     the name to give this computer in place of its host name's first part
   --host-key this computer's sshd's host key, for a key that offers its shell: its pin
@@ -197,6 +212,10 @@ struct Enrolment {
     /// saved before it offers the default.
     #[serde(default = "default_ssh")]
     ssh: String,
+    /// Whether it offers the signed-in person's files. An enrolment saved before it doesn't:
+    /// nobody at this computer agreed to it, and an update must not widen what the server reaches.
+    #[serde(default)]
+    files: bool,
     /// What its updates keep: the server's build key. An enrolment saved
     /// before it keeps none.
     #[serde(default, skip_serializing_if = "Kept::is_empty")]
@@ -240,6 +259,13 @@ struct KeyArgs {
     wait_s: u64,
 }
 
+/// What an enrolment offers of this computer.
+struct Offers {
+    vnc: String,
+    ssh: String,
+    files: bool,
+}
+
 enum Command {
     Enrol {
         url: String,
@@ -249,8 +275,7 @@ enum Command {
         /// `--service`: installed as a service, which runs it: Windows', or systemd's.
         service: bool,
         pin: Option<String>,
-        vnc: String,
-        ssh: String,
+        offers: Offers,
         config: PathBuf,
     },
     Run {
@@ -258,6 +283,8 @@ enum Command {
         vnc: Option<String>,
         /// An sshd in place of the saved one, saved from then on.
         ssh: Option<String>,
+        /// Whether its files are offered, in place of what is saved, saved from then on.
+        files: Option<bool>,
         config: PathBuf,
         mode: Mode,
         /// `--service`: installed as systemd's service, which runs it.
@@ -286,6 +313,9 @@ enum Mode {
     Session,
     /// `console`: the console's screen and input for `link`, following the input desktop.
     Console,
+    /// `files`: a file server as the person signed in, for a client that isn't theirs
+    /// ([`files::person`]).
+    Files,
 }
 
 impl Mode {
@@ -296,6 +326,7 @@ impl Mode {
             "link" => Self::Link,
             "session" => Self::Session,
             "console" => Self::Console,
+            "files" => Self::Files,
             _ => return None,
         })
     }
@@ -325,7 +356,7 @@ fn default_config(_service: bool) -> Result<PathBuf> {
 
 fn parse(args: &[String]) -> Result<Command> {
     let mut words = Vec::new();
-    let (mut pin, mut vnc, mut ssh, mut config) = (None, None, None, None);
+    let (mut pin, mut vnc, mut ssh, mut files, mut config) = (None, None, None, None, None);
     let (mut key, mut name, mut host_key, mut principals, mut wait, mut no_run) =
         (None, None, None, None, None, false);
     let (mut service, mut trial, mut screen) = (false, false, None);
@@ -343,6 +374,13 @@ fn parse(args: &[String]) -> Result<Command> {
             "--pin" => pin = Some(value("--pin")?),
             "--vnc" => vnc = Some(value("--vnc")?),
             "--ssh" => ssh = Some(value("--ssh")?),
+            "--files" => {
+                files = Some(match value("--files")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => bail!("--files {other:?}: on or off"),
+                });
+            }
             "--config" => config = Some(PathBuf::from(value("--config")?)),
             "--key" => key = Some(value("--key")?),
             "--name" => name = Some(value("--name")?),
@@ -370,7 +408,9 @@ fn parse(args: &[String]) -> Result<Command> {
     let mode = words.first().and_then(|w| Mode::of(w));
     let config = match config {
         Some(path) => path,
-        None => default_config(service || mode.is_some_and(|m| m != Mode::Alone))?,
+        None => default_config(
+            service || mode.is_some_and(|m| !matches!(m, Mode::Alone | Mode::Files)),
+        )?,
     };
     let config = std::path::absolute(&config)
         .with_context(|| format!("--config {}: making it absolute", config.display()))?;
@@ -419,8 +459,11 @@ fn parse(args: &[String]) -> Result<Command> {
                 no_run,
                 service,
                 pin,
-                vnc,
-                ssh,
+                offers: Offers {
+                    vnc,
+                    ssh,
+                    files: files.unwrap_or(true),
+                },
                 config,
             })
         }
@@ -435,11 +478,18 @@ fn parse(args: &[String]) -> Result<Command> {
             if trial && mode != Mode::Alone {
                 bail!("--trial goes with run");
             }
-            if screen.is_some() != matches!(mode, Mode::Link | Mode::Session | Mode::Console) {
+            let piped = matches!(mode, Mode::Link | Mode::Session | Mode::Console)
+                || mode == Mode::Files && cfg!(windows);
+            // Linux's `files` is told the session it serves when root's client starts it.
+            let told = mode == Mode::Files && cfg!(not(windows));
+            if screen.is_some() != piped && !told {
                 bail!("--screen is between the service's own parts");
             }
-            if mode != Mode::Alone && (vnc.is_some() || ssh.is_some()) {
-                bail!("the service's run takes the enrolment as it is saved: no --vnc or --ssh");
+            if mode != Mode::Alone && (vnc.is_some() || ssh.is_some() || files.is_some()) {
+                bail!(
+                    "the service's run takes the enrolment as it is saved: no --vnc, --ssh or \
+                     --files"
+                );
             }
             if pin.is_some() {
                 bail!("--pin is given at enrolment: enrol again to change it");
@@ -453,6 +503,7 @@ fn parse(args: &[String]) -> Result<Command> {
             Ok(Command::Run {
                 vnc,
                 ssh,
+                files,
                 config,
                 mode,
                 service,
@@ -747,8 +798,13 @@ async fn read_answer<S: AsyncRead + Unpin>(stream: &mut S, out: &mut Vec<u8>) ->
 }
 
 /// The saved enrolment, its VNC server and sshd replaced (and saved) when `vnc` or `ssh` names
-/// another.
-fn load_for_run(config: &Path, vnc: Option<String>, ssh: Option<String>) -> Result<Enrolment> {
+/// another, and so whether its files are offered.
+fn load_for_run(
+    config: &Path,
+    vnc: Option<String>,
+    ssh: Option<String>,
+    files: Option<bool>,
+) -> Result<Enrolment> {
     let mut enrolment = load(config)?;
     if vnc.is_none() && enrolment.vnc != VNC_OFF {
         // Saved by a client that took what this system can't offer (`builtin` off Windows).
@@ -770,6 +826,15 @@ fn load_for_run(config: &Path, vnc: Option<String>, ssh: Option<String>) -> Resu
         println!(
             "salsa-client: this computer's sshd is {} now (was {old}); saved in {}",
             enrolment.ssh,
+            config.display()
+        );
+    }
+    if let Some(files) = files.filter(|f| *f != enrolment.files) {
+        enrolment.files = files;
+        save(config, &enrolment)?;
+        println!(
+            "salsa-client: this computer's files are {} now; saved in {}",
+            if files { "offered" } else { "not offered" },
             config.display()
         );
     }
@@ -877,8 +942,7 @@ async fn enrol(
     url: String,
     with: Credential,
     pin: Option<String>,
-    vnc: String,
-    ssh: String,
+    Offers { vnc, ssh, files }: Offers,
     config: &Path,
     service: bool,
 ) -> Result<Enrolment> {
@@ -944,6 +1008,7 @@ async fn enrol(
         } else {
             ssh
         },
+        files,
         updates: Kept::default(),
     };
     save(config, &enrolment)?;
@@ -953,6 +1018,12 @@ async fn enrol(
         enrolment.url,
         config.display()
     );
+    if offers_files(&enrolment) {
+        println!(
+            "salsa-client: people who open this computer in Salsa may move files to and from it, \
+             as the person signed in here; `--files off` offers none"
+        );
+    }
     if let Some((shell, user)) = &answered.shell {
         let principal = format!("{shell}/{user}");
         match principals {
@@ -1354,7 +1425,12 @@ async fn follow(server: Server, config: PathBuf, token: String, next: String) {
     }
 }
 
-/// What the client's link offers, in its words: the desktop, then the shell.
+/// Whether the client offers the signed-in person's files: they come with the desktop.
+fn offers_files(enrolment: &Enrolment) -> bool {
+    enrolment.files && enrolment.vnc != VNC_OFF
+}
+
+/// What the client's link offers, in its words: the desktop, the shell, then the files.
 fn offered(enrolment: &Enrolment) -> String {
     let shell = match enrolment.ssh.as_str() {
         SSH_OFF => None,
@@ -1366,11 +1442,16 @@ fn offered(enrolment: &Enrolment) -> String {
         desktop::TEST_PATTERN => Some("a test pattern".to_owned()),
         vnc => Some(format!("the VNC server at {vnc}")),
     };
-    match (desktop, shell) {
+    let screens = match (desktop, shell) {
         (Some(desktop), Some(shell)) => format!("{desktop}, and {shell}"),
         (Some(desktop), None) => format!("{desktop}, and no shell"),
         (None, Some(shell)) => format!("{shell}, and no desktop"),
         (None, None) => "nothing".to_owned(),
+    };
+    if offers_files(enrolment) {
+        format!("{screens}; its files too")
+    } else {
+        screens
     }
 }
 
@@ -1390,10 +1471,16 @@ async fn run(mut enrolment: Enrolment, config: &Path, trial: bool, own: bool) ->
     // A build this client couldn't take, which its next link says.
     let mut failed: Option<(String, String)> = None;
     loop {
-        let said = me
+        let mut said = me
             .as_ref()
             .map(|me| me.said(failed.as_ref()))
             .unwrap_or_default();
+        let files = if offers_files(&enrolment) {
+            "on"
+        } else {
+            "off"
+        };
+        said.push((FILES_HEADER, files.to_owned()));
         let outcome = match server
             .websocket("/client/link", &enrolment.token, &said)
             .await
@@ -1669,13 +1756,13 @@ async fn serve_link(
                         let open = open.clone();
                         open.send_modify(|n| *n += 1);
                         let id = id.to_owned();
-                        // An ssh target's stream, to the sshd.
-                        let shell = json["stream"].as_str() == Some("ssh");
+                        let kind = json["stream"].as_str().map(str::to_owned);
                         tokio::spawn(async move {
-                            let opened = if shell {
-                                shell_stream(&server, &enrolment, &id).await
-                            } else {
-                                stream(&server, &enrolment, &id).await
+                            let opened = match kind.as_deref() {
+                                // An ssh target's stream, to the sshd.
+                                Some("ssh") => shell_stream(&server, &enrolment, &id).await,
+                                Some("files") => file_stream(&server, &enrolment, &id).await,
+                                _ => stream(&server, &enrolment, &id).await,
                             };
                             if let Err(message) = opened {
                                 eprintln!("salsa-client: stream {id}: {message}");
@@ -1719,6 +1806,16 @@ async fn shell_stream(server: &Server, enrolment: &Enrolment, id: &str) -> Resul
     relay_stream(server, enrolment, id, sshd).await
 }
 
+/// One stream of files: a file server with the signed-in person's rights, and the server's stream
+/// `id`, copied both ways. An `Err` is what the server should say.
+async fn file_stream(server: &Server, enrolment: &Enrolment, id: &str) -> Result<(), String> {
+    if !offers_files(enrolment) {
+        return Err("this computer's Salsa client offers no files: `salsa-client run --files on`, there, offers them; where it is a service, `salsa-client run --service --files on`, as who installed it (on Windows, an administrator)".into());
+    }
+    let served = files::person::open().await?;
+    relay_stream(server, enrolment, id, served).await
+}
+
 /// A connection to this computer's `what` at `address`, or what the server should say.
 async fn connect_local(what: &str, address: &str) -> Result<TcpStream, String> {
     let local = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
@@ -1734,7 +1831,7 @@ async fn relay_stream(
     server: &Server,
     enrolment: &Enrolment,
     id: &str,
-    local: TcpStream,
+    local: impl files::person::Stream,
 ) -> Result<(), String> {
     let ws = match server
         .websocket(&format!("/client/stream/{id}"), &enrolment.token, &[])
@@ -1816,22 +1913,20 @@ fn redial<'a>(
     }
 }
 
-/// Refuses what this system can't do: the service's parts are Windows' alone, and an enrolled
-/// client is made a service by `run` on Linux alone.
+/// Refuses what this system can't do: the service's parts are Windows' alone.
 fn check_system(command: &Command) -> Result<()> {
-    if let Command::Run { mode, service, .. } = command {
-        if *mode != Mode::Alone && !cfg!(windows) {
-            bail!("the service's parts are Windows' alone: on this system, `run` the client");
-        }
-        if *service && cfg!(windows) {
-            bail!("on Windows, --service goes with enrol: enrol this computer again with it");
-        }
+    if let Command::Run { mode, .. } = command
+        && !matches!(mode, Mode::Alone | Mode::Files)
+        && !cfg!(windows)
+    {
+        bail!("the service's parts are Windows' alone: on this system, `run` the client");
     }
     Ok(())
 }
 
-/// Before `enrol --service` sends anything: on Linux, a systemd that answers. On Windows, an administrator's run, the enrolment's folder for
-/// the system and administrators alone, and the service stopped while its enrolment is replaced.
+/// Before `enrol --service` sends anything, or `run --service` changes what is saved: on Linux, a
+/// systemd that answers. On Windows, an administrator's run, the enrolment's folder for the system
+/// and administrators alone, and the service stopped while its enrolment is replaced or changed.
 /// Whether it stopped the service.
 fn before_enrol(service: bool, config: &Path) -> Result<bool> {
     #[cfg(windows)]
@@ -1846,7 +1941,7 @@ fn before_enrol(service: bool, config: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// After an `enrol --service` that failed: the service it stopped runs again.
+/// After an `enrol --service` or a `run --service` that failed: the service it stopped runs again.
 fn after_failed_enrol(stopped: bool) {
     #[cfg(windows)]
     if stopped {
@@ -1855,7 +1950,8 @@ fn after_failed_enrol(stopped: bool) {
     let _ = stopped;
 }
 
-/// After `enrol --service`, and for `run --service`: the service installed and started, which runs the client.
+/// After `enrol --service`, and for `run --service`: the service installed and started, which runs
+/// the client.
 fn install_service(config: &Path) -> ExitCode {
     #[cfg(windows)]
     match winservice::install(config) {
@@ -1974,6 +2070,7 @@ fn start(args: &[String]) -> ExitCode {
             Mode::Service => return winservice::dispatch(config.clone()),
             Mode::Session => return winservice::session(config, screen),
             Mode::Console => return winservice::console(screen),
+            Mode::Files => return winservice::serve_files(screen),
             Mode::Link => {
                 if let Err(e) = winservice::reach_console(screen) {
                     eprintln!("salsa-client: {e:#}");
@@ -1982,6 +2079,15 @@ fn start(args: &[String]) -> ExitCode {
             }
             Mode::Alone => {}
         }
+    }
+    #[cfg(not(windows))]
+    if let Command::Run {
+        mode: Mode::Files,
+        screen,
+        ..
+    } = &command
+    {
+        return files::person::on_stdio(screen.clone());
     }
     // Before anything reads the screen: its pixels are the monitor's.
     #[cfg(windows)]
@@ -2023,15 +2129,14 @@ fn start(args: &[String]) -> ExitCode {
                 no_run,
                 service,
                 pin,
-                vnc,
-                ssh,
+                offers,
                 config,
             } => match before_enrol(service, &config) {
                 Err(e) => {
                     eprintln!("salsa-client: {e:#}");
                     ExitCode::FAILURE
                 }
-                Ok(stopped) => match enrol(url, with, pin, vnc, ssh, &config, service).await {
+                Ok(stopped) => match enrol(url, with, pin, offers, &config, service).await {
                     Ok(_) if service => install_service(&config),
                     Ok(_) if no_run => ExitCode::SUCCESS,
                     Ok(enrolment) => {
@@ -2055,20 +2160,28 @@ fn start(args: &[String]) -> ExitCode {
             Command::Run {
                 vnc,
                 ssh,
+                files,
                 config,
                 mode,
                 service,
                 trial,
                 screen: _,
-            } => match before_enrol(service, &config).and_then(|_| load_for_run(&config, vnc, ssh))
-            {
-                Ok(_) if service => install_service(&config),
-                Ok(enrolment) => run(enrolment, &config, trial, mode == Mode::Alone).await,
-                Err(e) => {
-                    eprintln!("salsa-client: {e:#}");
-                    ExitCode::FAILURE
+            } => {
+                let mut stopped = false;
+                let ready = before_enrol(service, &config).and_then(|was| {
+                    stopped = was;
+                    load_for_run(&config, vnc, ssh, files)
+                });
+                match ready {
+                    Ok(_) if service => install_service(&config),
+                    Ok(enrolment) => run(enrolment, &config, trial, mode == Mode::Alone).await,
+                    Err(e) => {
+                        eprintln!("salsa-client: {e:#}");
+                        after_failed_enrol(stopped);
+                        ExitCode::FAILURE
+                    }
                 }
-            },
+            }
         }
     })
 }
@@ -2100,9 +2213,10 @@ mod tests {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
-    /// Its parts are Windows' alone: on Linux the service is systemd's, which `run` too installs.
+    /// `enrol` and `run` make the client a service on both systems; the parts of one are Windows'
+    /// alone.
     #[test]
-    fn the_service_is_asked_for_at_enrolment_and_is_windows_alone() {
+    fn the_service_is_asked_for_with_enrol_or_run_and_its_parts_are_windows_alone() {
         let Command::Enrol { service, .. } = parse(&args(
             "enrol https://salsa.example CODE --service --config /c.json",
         ))
@@ -2145,7 +2259,15 @@ mod tests {
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad}");
         }
-        // Off Windows its parts are refused; on Windows, so is a service of an enrolment kept.
+        // `run --service --files off` is what the help and the guides name for a service: taken on
+        // every system, for the enrolment kept.
+        let Command::Run { service, files, .. } =
+            parse(&args("run --service --files off --config /c.json")).unwrap()
+        else {
+            panic!("not a run");
+        };
+        assert!(service && files == Some(false));
+        // Off Windows its parts are refused.
         let run = "run --config /c.json";
         for (line, refused) in [
             (
@@ -2154,7 +2276,7 @@ mod tests {
             ),
             ("console --screen p --config /c.json", !cfg!(windows)),
             (run, false),
-            (&format!("{run} --service"), cfg!(windows)),
+            (&format!("{run} --service --files off"), false),
         ] {
             let refusal = check_system(&parse(&args(line)).unwrap());
             assert_eq!(refusal.is_err(), refused, "{line}: {refusal:?}");
@@ -2176,6 +2298,7 @@ mod tests {
             token: "sct_secret".into(),
             vnc: "test-pattern".into(),
             ssh: SSH_OFF.into(),
+            files: true,
             updates: Kept::default(),
         };
         save(&config, &enrolment).unwrap();
@@ -2194,6 +2317,7 @@ mod tests {
             token: "sct_old".into(),
             vnc: "test-pattern".into(),
             ssh: SSH_OFF.into(),
+            files: true,
             updates: Kept::default(),
         };
         // Its own: deleted.
@@ -2225,7 +2349,7 @@ mod tests {
         let Command::Enrol {
             url,
             pin: got,
-            vnc,
+            offers: Offers { vnc, .. },
             config: c,
             ..
         } = parse(&args(&format!(
@@ -2328,13 +2452,18 @@ mod tests {
     /// `--ssh` is the computer's sshd, 127.0.0.1:22 unless given, or off.
     #[test]
     fn the_sshd_is_given_or_off() {
-        let Command::Enrol { ssh, .. } = parse(&args("enrol https://salsa.example CODE")).unwrap()
+        let Command::Enrol {
+            offers: Offers { ssh, .. },
+            ..
+        } = parse(&args("enrol https://salsa.example CODE")).unwrap()
         else {
             panic!("not enrol");
         };
         assert_eq!(ssh, "127.0.0.1:22");
-        let Command::Enrol { ssh, .. } =
-            parse(&args("enrol https://salsa.example CODE --ssh off")).unwrap()
+        let Command::Enrol {
+            offers: Offers { ssh, .. },
+            ..
+        } = parse(&args("enrol https://salsa.example CODE --ssh off")).unwrap()
         else {
             panic!("not enrol");
         };
@@ -2418,13 +2547,14 @@ mod tests {
             token: "sct_x".into(),
             vnc: desktop::BUILTIN.into(),
             ssh: DEFAULT_SSH.into(),
+            files: true,
             updates: Kept::default(),
         };
         save(&path, &enrolment).unwrap();
-        let e = format!("{:#}", load_for_run(&path, None, None).unwrap_err());
+        let e = format!("{:#}", load_for_run(&path, None, None, None).unwrap_err());
         assert!(e.contains("on Windows alone"), "{e}");
         // Given a VNC server of this computer, it runs on it, saved.
-        let moved = load_for_run(&path, Some(DEFAULT_VNC.into()), None).unwrap();
+        let moved = load_for_run(&path, Some(DEFAULT_VNC.into()), None, None).unwrap();
         assert_eq!(moved.vnc, DEFAULT_VNC);
     }
 
@@ -2437,16 +2567,23 @@ mod tests {
             token: "sct_x".into(),
             vnc: desktop::TEST_PATTERN.into(),
             ssh: DEFAULT_SSH.into(),
+            files: true,
             updates: Kept::default(),
         };
         assert_eq!(
             offered(&enrolment),
-            "a test pattern, and the sshd at 127.0.0.1:22"
+            "a test pattern, and the sshd at 127.0.0.1:22; its files too"
         );
         // A key that offers the desktop alone: no sshd named.
         enrolment.ssh = SSH_OFF.into();
+        assert_eq!(
+            offered(&enrolment),
+            "a test pattern, and no shell; its files too"
+        );
+        enrolment.files = false;
         assert_eq!(offered(&enrolment), "a test pattern, and no shell");
-        // A key that offers the shell alone: no desktop named, and none served.
+        // A key that offers the shell alone: no desktop named, and none served, nor any files.
+        enrolment.files = true;
         enrolment.ssh = DEFAULT_SSH.into();
         enrolment.vnc = VNC_OFF.into();
         assert_eq!(
@@ -2457,7 +2594,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("client.json");
         save(&path, &enrolment).unwrap();
-        assert_eq!(load_for_run(&path, None, None).unwrap().vnc, VNC_OFF);
+        assert_eq!(load_for_run(&path, None, None, None).unwrap().vnc, VNC_OFF);
         assert!(check_vnc(VNC_OFF).is_err());
     }
 
@@ -2474,6 +2611,7 @@ mod tests {
             token: "sct_x".into(),
             vnc: DEFAULT_VNC.into(),
             ssh: DEFAULT_SSH.into(),
+            files: true,
             updates: Kept::default(),
         };
         save(&path, &enrolment).unwrap();
@@ -2507,8 +2645,11 @@ mod tests {
                     url,
                     with(),
                     None,
-                    "test-pattern".into(),
-                    SSH_OFF.into(),
+                    Offers {
+                        vnc: "test-pattern".into(),
+                        ssh: SSH_OFF.into(),
+                        files: true,
+                    },
                     &config,
                     false,
                 )
@@ -2524,6 +2665,7 @@ mod tests {
             token: "sct_x".into(),
             vnc: "test-pattern".into(),
             ssh: SSH_OFF.into(),
+            files: true,
             updates: Kept::default(),
         };
         save(&config, &saved).unwrap();
@@ -2536,8 +2678,11 @@ mod tests {
             url,
             Credential::Code("ABCD".into()),
             None,
-            "test-pattern".into(),
-            SSH_OFF.into(),
+            Offers {
+                vnc: "test-pattern".into(),
+                ssh: SSH_OFF.into(),
+                files: true,
+            },
             &config,
             false,
         )
@@ -2577,16 +2722,17 @@ mod tests {
             token: "sct_x".into(),
             vnc: DEFAULT_VNC.into(),
             ssh: DEFAULT_SSH.into(),
+            files: true,
             updates: Kept::default(),
         };
         save(&path, &enrolment).unwrap();
         // None, or the same one, leaves it as it was.
-        assert_eq!(load_for_run(&path, None, None).unwrap(), enrolment);
+        assert_eq!(load_for_run(&path, None, None, None).unwrap(), enrolment);
         assert_eq!(
-            load_for_run(&path, Some(DEFAULT_VNC.into()), None).unwrap(),
+            load_for_run(&path, Some(DEFAULT_VNC.into()), None, None).unwrap(),
             enrolment
         );
-        let moved = load_for_run(&path, Some("127.0.0.1:5901".into()), None).unwrap();
+        let moved = load_for_run(&path, Some("127.0.0.1:5901".into()), None, None).unwrap();
         let want = Enrolment {
             vnc: "127.0.0.1:5901".into(),
             ..enrolment
@@ -2595,13 +2741,48 @@ mod tests {
         // Saved: the next run without --vnc keeps it, and the rest of the enrolment is unchanged.
         assert_eq!(load(&path).unwrap(), want);
         // So is an sshd that moved, or turned off.
-        let off = load_for_run(&path, None, Some("off".into())).unwrap();
+        let off = load_for_run(&path, None, Some("off".into()), None).unwrap();
         let want = Enrolment {
             ssh: "off".into(),
             ..want
         };
         assert_eq!(off, want);
         assert_eq!(load(&path).unwrap(), want);
+        // And whether its files are offered.
+        let none = load_for_run(&path, None, None, Some(false)).unwrap();
+        let want = Enrolment {
+            files: false,
+            ..want
+        };
+        assert_eq!(none, want);
+        assert_eq!(load(&path).unwrap(), want);
+    }
+
+    /// A new enrolment offers files unless told not to; one saved before a client knew of them
+    /// doesn't, until somebody at the computer says so.
+    #[test]
+    fn files_are_offered_unless_turned_off() {
+        let old = r#"{"url":"https://salsa.example","target":"box","token":"t","vnc":"off"}"#;
+        let mut enrolment: Enrolment = serde_json::from_str(old).unwrap();
+        assert!(!enrolment.files);
+        enrolment.files = true;
+        // They come with the desktop.
+        assert!(!offers_files(&enrolment));
+        enrolment.vnc = desktop::TEST_PATTERN.into();
+        assert!(offers_files(&enrolment));
+        let files = |line: &str| match parse(&args(line)).unwrap() {
+            Command::Enrol { offers, .. } => Some(offers.files),
+            Command::Run { files, .. } => files,
+            _ => panic!("{line}"),
+        };
+        assert_eq!(files("enrol https://salsa.example CODE"), Some(true));
+        assert_eq!(
+            files("enrol https://salsa.example CODE --files off"),
+            Some(false)
+        );
+        assert_eq!(files("run"), None);
+        assert_eq!(files("run --files on"), Some(true));
+        assert!(parse(&args("run --files maybe")).is_err());
     }
 
     #[test]

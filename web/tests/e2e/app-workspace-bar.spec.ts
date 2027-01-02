@@ -96,11 +96,13 @@ test('every action is in the bar or the Session menu, by mouse and by keyboard @
   await expect(tab).toHaveAttribute('aria-keyshortcuts', 'Delete');
   // The actions, in their order, named; Full screen's tooltip is the escape chord's hint, which is
   // also the Session menu's foot (and no line of its own).
+  await expect(ssh.getByTestId('app-session-files')).toBeVisible();
   const names = await ssh.getByTestId('app-session-toolbar').locator('button').evaluateAll((list) =>
     list.map((b) => `${(b as HTMLElement).dataset['testid']}`),
   );
-  expect(names).toEqual(['app-session-agent', 'app-session-fullscreen', 'app-session-menu']);
+  expect(names).toEqual(['app-session-agent', 'app-session-files', 'app-session-fullscreen', 'app-session-menu']);
   await expect(ssh.getByTestId('app-session-agent')).toHaveAccessibleName('Agent');
+  await expect(ssh.getByTestId('app-session-files')).toHaveAccessibleName('Files');
   await expect(ssh.getByTestId('app-session-fullscreen')).toHaveAccessibleName('Full screen');
   await expect(ssh.getByTestId('app-session-menu')).toHaveAccessibleName('Session menu');
   const hint = 'Ctrl+Alt+Shift+Enter leaves the session';
@@ -142,11 +144,13 @@ test('every action is in the bar or the Session menu, by mouse and by keyboard @
   await expect(ssh.getByTestId('app-session-details-panel')).toBeHidden();
   await expect(menu).toBeFocused();
 
-  // By keyboard: the escape chord to Full screen; Shift+Tab to Agent, whose panel takes the focus.
+  // By keyboard: the escape chord to Full screen; Shift+Tab past Files to Agent, whose panel takes the focus.
   await panelElement(ssh).click();
   await page.keyboard.press('Control+Alt+Shift+Enter');
   await expect(ssh.getByTestId('app-session-fullscreen')).toBeFocused();
   await ringed(page);
+  await page.keyboard.press('Shift+Tab');
+  await expect(ssh.getByTestId('app-session-files')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(agent).toBeFocused();
   await ringed(page);
@@ -157,6 +161,7 @@ test('every action is in the bar or the Session menu, by mouse and by keyboard @
   await page.keyboard.press('Enter');
   await expect(agent).toHaveAttribute('aria-expanded', 'false');
   // Full screen by Enter.
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(ssh.getByTestId('app-session-fullscreen')).toBeFocused();
   await page.keyboard.press('Enter');

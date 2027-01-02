@@ -1,11 +1,13 @@
 // A person's file transfers in their own terminal session, through the
-// router, with the session's adapter played (its `Cmd::File` steps answered here). Included in
+// router, with the session's adapter played (its `ToAdapter::File` steps answered here). Included in
 // the router tests (`http.rs`), with the app API's helpers (`app_api::tests`).
 
 use std::collections::HashMap;
 
 use axum::http::StatusCode;
-use salsa_ipc::{FILE_PIECE, FileAnswer, FileStep, JobError, JobErrorCode};
+use salsa_ipc::{
+    FILE_PIECE, FileAnswer, FileSource, FileStep, FromAdapter, JobError, JobErrorCode, ToAdapter,
+};
 use salsa_proto::control::Role;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -13,6 +15,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::app_api::tests::{LOGIN_HOST, SO, h, login_state, signed_in, target_input, with};
+use crate::files::session::{Kind, Played, SessionFiles, Whose};
 use crate::hub::{Cmd, Hub};
 
 const A: &str = "s-0000000000000000000000f1";
@@ -27,19 +30,16 @@ struct Seen {
 /// Plays a terminal's adapter for its transfers: every download is `file`, but `missing` (not
 /// found) and `huge` (over the limit); every upload replaces a file, but `full.bin`'s first write
 /// fails.
-fn play(mut rx: mpsc::Receiver<Cmd>, file: Vec<u8>) -> Seen {
+fn play((hub, mut played): (mpsc::Receiver<Cmd>, Played), file: Vec<u8>) -> Seen {
     let (up_tx, uploads) = mpsc::unbounded_channel();
     let (cancel_tx, cancels) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut reads: HashMap<u64, usize> = HashMap::new();
         let mut puts: HashMap<u64, (String, Vec<u8>)> = HashMap::new();
-        while let Some(cmd) = rx.recv().await {
-            let Cmd::File {
-                transfer,
-                step,
-                reply,
-            } = cmd
-            else {
+        // The session goes on while these are held.
+        let _session = (hub, played.page);
+        while let Some(message) = played.adapter.recv().await {
+            let ToAdapter::File { id, transfer, step } = message else {
                 continue;
             };
             let refuse = |code, message: &str| {
@@ -49,17 +49,27 @@ fn play(mut rx: mpsc::Receiver<Cmd>, file: Vec<u8>) -> Seen {
                 })
             };
             let answer = match step {
-                FileStep::Get { path, .. } if path == "missing" => {
+                FileStep::Get {
+                    from: FileSource::Path(path),
+                    ..
+                } if path == "missing" => {
                     refuse(JobErrorCode::NotFound, "missing doesn't exist")
                 }
-                FileStep::Get { path, .. } if path == "huge" => {
+                FileStep::Get {
+                    from: FileSource::Path(path),
+                    ..
+                } if path == "huge" => {
                     refuse(JobErrorCode::OutOfBounds, "huge is over the limit")
                 }
-                FileStep::Get { path, .. } => {
+                FileStep::Get {
+                    from: FileSource::Path(path),
+                    ..
+                } => {
                     reads.insert(transfer, 0);
                     Ok(FileAnswer::Opened {
                         path: format!("/home/u/{path}"),
-                        size: file.len() as u64,
+                        size: Some(file.len() as u64),
+                        modified_at: None,
                         replaces: false,
                     })
                 }
@@ -74,7 +84,8 @@ fn play(mut rx: mpsc::Receiver<Cmd>, file: Vec<u8>) -> Seen {
                     puts.insert(transfer, (path.clone(), Vec::new()));
                     Ok(FileAnswer::Opened {
                         path,
-                        size: 1,
+                        size: Some(1),
+                        modified_at: None,
                         replaces: true,
                     })
                 }
@@ -83,37 +94,43 @@ fn play(mut rx: mpsc::Receiver<Cmd>, file: Vec<u8>) -> Seen {
                 }
                 FileStep::Write(data) => {
                     puts.get_mut(&transfer).unwrap().1.extend_from_slice(&data);
-                    Ok(FileAnswer::Written)
+                    Ok(FileAnswer::Written {
+                        offset: puts[&transfer].1.len() as u64,
+                    })
                 }
                 FileStep::Finish => {
-                    let bytes = match puts.remove(&transfer) {
+                    let (path, bytes) = match puts.remove(&transfer) {
                         Some(put) => {
-                            let bytes = put.1.clone();
-                            let _ = up_tx.send(put);
-                            bytes
+                            let _ = up_tx.send(put.clone());
+                            put
                         }
-                        None => file.clone(),
+                        None => (String::new(), file.clone()),
                     };
                     Ok(FileAnswer::Done {
+                        path,
                         size: bytes.len() as u64,
-                        sha256: Sha256::digest(&bytes).into(),
+                        sha256: Some(Sha256::digest(&bytes).into()),
                     })
                 }
                 FileStep::Cancel => {
                     let _ = cancel_tx.send(transfer);
                     Ok(FileAnswer::Cancelled)
                 }
+                other => panic!("a step these operations never send: {other:?}"),
             };
-            if let Some(reply) = reply {
-                let _ = reply.send(answer);
-            }
+            let _ = played.says.send(FromAdapter::File { id, answer });
         }
     });
     Seen { uploads, cancels }
 }
 
 /// A person's terminal session `id` of `owner` on `target`, which moves files.
-fn terminal(state: &AppState, id: &str, owner: &str, target: &str) -> mpsc::Receiver<Cmd> {
+fn terminal(
+    state: &AppState,
+    id: &str,
+    owner: &str,
+    target: &str,
+) -> (mpsc::Receiver<Cmd>, Played) {
     let rx = Hub::register_live(
         &state.sessions,
         id,
@@ -122,9 +139,30 @@ fn terminal(state: &AppState, id: &str, owner: &str, target: &str) -> mpsc::Rece
         1_000,
         vec![(Role::Controller, "x".into())],
     );
+    (rx, moves_files(state, id, None))
+}
+
+/// Gives the registered terminal session `id` its files, its adapter played; `user` is an embed
+/// session's.
+fn moves_files(state: &AppState, id: &str, user: Option<&str>) -> Played {
     let mut hubs = state.sessions.lock().unwrap();
-    hubs.get_mut(id).unwrap().files = Some(Default::default());
-    rx
+    let hub = hubs.get_mut(id).unwrap();
+    let whose = Whose {
+        actor: hub.owner().to_owned(),
+        session: id.to_owned(),
+        user: user.map(str::to_owned),
+        target: hub.info.target.clone(),
+        kind: Kind::Terminal,
+    };
+    let (files, played) = SessionFiles::played(state.files_setup(), whose, false);
+    hub.files = Some(files);
+    played
+}
+
+/// An embed terminal session `id` of `user`, which moves files.
+fn embed_terminal(state: &AppState, id: &str, user: &str) -> (mpsc::Receiver<Cmd>, Played) {
+    let rx = Hub::register_embed_session(&state.sessions, id, "dev", user, ("dev-ssh", false));
+    (rx, moves_files(state, id, Some(user)))
 }
 
 /// Sets dev-ssh's file transfers to `mode`.
@@ -288,7 +326,12 @@ async fn files_move_both_ways_in_a_persons_own_terminal_and_are_audited() {
 
 #[tokio::test]
 async fn files_obey_the_targets_setting_the_sessions_owner_and_the_limits() {
-    let (state, _root, _) = login_state().await;
+    let (mut state, _root, _) = login_state().await;
+    // This server's limit: there is none unless one is set.
+    let max = 1 << 30;
+    let mut config = (*state.config).clone();
+    config.targets.files.max_bytes = Some(max);
+    state.config = std::sync::Arc::new(config);
     let (alice, alice_id) = signed_in(&state, "alice", &["ops"]).await;
     let (bob, _) = signed_in(&state, "bob", &["ops"]).await;
     let _seen = play(terminal(&state, A, &alice_id, "dev-ssh"), b"x".to_vec());
@@ -350,11 +393,11 @@ async fn files_obey_the_targets_setting_the_sessions_owner_and_the_limits() {
         assert_eq!((got.status, got.code()), (StatusCode::BAD_REQUEST, "invalid_request".into()));
     }
 
-    // An upload's size: its Content-Length, required; over 1 GiB is 413 before the target hears
+    // An upload's size: its Content-Length, required; over the server's limit is 413 before the target hears
     // of it, and audited as refused.
     let got = send(&app, "POST", &url(A, "g"), &alice, Some((b"y".to_vec(), Some(String::new())))).await;
     assert_eq!(got.status, StatusCode::BAD_REQUEST);
-    let over = crate::files::MAX_FILE_BYTES + 1;
+    let over = max + 1;
     let got = send(&app, "POST", &url(A, "h"), &alice, Some((Vec::new(), Some(over.to_string())))).await;
     assert_eq!(got.status, StatusCode::PAYLOAD_TOO_LARGE);
 
@@ -423,7 +466,7 @@ async fn files_a_transfer_dropped_before_the_target_opened_it_is_cancelled_and_a
     use tower::ServiceExt;
     let (state, _root, _) = login_state().await;
     let (alice, alice_id) = signed_in(&state, "alice", &["ops"]).await;
-    let mut rx = terminal(&state, A, &alice_id, "dev-ssh");
+    let (_hub, mut played) = terminal(&state, A, &alice_id, "dev-ssh");
     let app = crate::http::router(state.clone());
     for (method, body) in [("POST", b"abc".to_vec()), ("GET", Vec::new())] {
         let mut request = axum::http::Request::builder()
@@ -438,26 +481,26 @@ async fn files_a_transfer_dropped_before_the_target_opened_it_is_cancelled_and_a
         let request = request.body(axum::body::Body::from(body)).unwrap();
         let call = tokio::spawn(app.clone().oneshot(request));
         // The target hears the first step and hasn't answered it when the person goes.
-        let first = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+        let first = tokio::time::timeout(std::time::Duration::from_secs(10), played.adapter.recv())
             .await
             .expect("the first step")
             .unwrap();
-        let Cmd::File {
+        let ToAdapter::File {
             transfer,
             step: FileStep::Put { .. } | FileStep::Get { .. },
-            reply: Some(_unanswered),
+            ..
         } = first
         else {
             panic!("not a first step");
         };
         call.abort();
         let _ = call.await;
-        let next = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+        let next = tokio::time::timeout(std::time::Duration::from_secs(10), played.adapter.recv())
             .await
             .expect("the target hears the cancel")
             .unwrap();
         assert!(
-            matches!(next, Cmd::File { transfer: t, step: FileStep::Cancel, .. } if t == transfer),
+            matches!(next, ToAdapter::File { transfer: t, step: FileStep::Cancel, .. } if t == transfer),
             "{method}: not its cancel"
         );
     }
@@ -668,11 +711,11 @@ async fn files_an_embed_terminal_moves_with_a_file_grant_from_a_listed_origin() 
     state.config = std::sync::Arc::new(config);
     let file = b"from the target\n".to_vec();
     let mut seen = play(
-        Hub::register_embed_terminal(&state.sessions, A, "dev", "u1", "dev-ssh"),
+        embed_terminal(&state, A, "u1"),
         file.clone(),
     );
     let _b = play(
-        Hub::register_embed_terminal(&state.sessions, B, "dev", "u2", "dev-ssh"),
+        embed_terminal(&state, B, "u2"),
         file.clone(),
     );
     let _p = play(terminal(&state, P, "dev", "dev-ssh"), file.clone());
@@ -738,7 +781,7 @@ async fn files_an_embed_terminal_moves_with_a_file_grant_from_a_listed_origin() 
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     assert_eq!(acao(&r).as_deref(), Some(LISTED));
     assert_eq!(r.headers["access-control-allow-methods"], "GET, POST");
-    assert_eq!(r.headers["access-control-allow-headers"], "authorization, content-type");
+    assert_eq!(r.headers["access-control-allow-headers"], "authorization, content-type, range, if-range");
     let r = preflight("https://evil.example").await;
     assert_eq!((r.status, acao(&r)), (StatusCode::FORBIDDEN, None));
 

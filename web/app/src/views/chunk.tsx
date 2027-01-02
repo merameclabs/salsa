@@ -95,6 +95,8 @@ export function Chunk<M>({ chunk, render }: { readonly chunk: Lazy<M>; readonly 
 // auditor does with the gallery (admin/views.tsx).
 export const personViews = lazy(() => import('../person-views.ts'));
 export const adminViews = lazy(() => import('../admin/views.tsx'));
+/** The Files panel of a session that moves files, and its cards: loaded once one is open. */
+export const filesViews = lazy(() => import('../workspace/files.tsx'));
 /** What the workspace uses of the session's client (@salsa/client and @salsa/elements, 78 kB
  * gzipped), in the client's chunk: the shell draws the workspace once it is there (its
  * `workspaceModule`), so the workspace reads it as `sessionClient.value`. */

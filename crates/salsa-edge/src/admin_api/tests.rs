@@ -129,7 +129,8 @@ fn vnc_doc(name: &str) -> Value {
     json!({"name": name, "kind": "vnc",
            "address": {"type": "tcp", "host": "192.0.2.11", "port": 5900},
            "user": "ec2-user", "password_ref": "mac-pw", "cert_sha256": null, "cert_ca": null,
-           "clipboard": {"mode": "both", "max_bytes": 1048576, "formats": "text-html-image", "max_image_bytes": 8388608}, "roles": [], "tags": []})
+           "clipboard": {"mode": "both", "max_bytes": 1048576, "formats": "text-html-image", "max_image_bytes": 8388608},
+           "files": "both", "files_via": null, "roles": [], "tags": []})
 }
 
 fn changed(mut doc: Value, pointer: &str, value: Value) -> Value {
@@ -924,6 +925,51 @@ async fn target_edits_take_an_etag_and_never_lose_an_update() {
     // A query on an operation that takes none.
     let a = call(&app, "GET", "/api/v1/admin/targets/dev-ssh?x=1", &b, None).await;
     problem(&a, 400, "invalid_request", &[("query", "x")]);
+}
+
+/// An ssh target a desktop's files go over: the desktop is refused without it, at its member, and
+/// it can't be deleted or made a desktop while one names it, which the refusal says.
+#[tokio::test]
+async fn an_ssh_target_that_moves_a_desktops_files_is_held() {
+    let (state, _dir, _agent) = dev_admin_state().await;
+    let app = crate::http::router(state.clone());
+    let b = browser();
+    let none = with(&b, &[header("if-none-match", "*")]);
+    let any = with(&b, &[header("if-match", "*")]);
+    let at = |name: &str| format!("/api/v1/admin/targets/{name}");
+    let desk = changed(vnc_doc("desk"), "/files_via", json!("host"));
+    let a = send(&app, "PUT", &at("desk"), &none, Some(&desk)).await;
+    problem(&a, 400, "invalid_request", &[("body", "/files_via")]);
+    let a = send(&app, "PUT", &at("host"), &none, Some(&ssh_doc("host", &[]))).await;
+    tagged(&a, 201);
+    let a = send(&app, "PUT", &at("desk"), &none, Some(&desk)).await;
+    tagged(&a, 201);
+    assert_eq!(a.json["settings"], desk);
+
+    let replaced = send(&app, "PUT", &at("host"), &any, Some(&vnc_doc("host"))).await;
+    let deleted = call(&app, "DELETE", &at("host"), &any, None).await;
+    for a in [replaced, deleted] {
+        problem(&a, 403, "forbidden", &[]);
+        let said = a.json["detail"].as_str().unwrap();
+        assert!(said.starts_with("host moves the files of desk: "), "{said}");
+    }
+    // A client that knows neither member keeps both as an admin set them; null takes one off.
+    let off = changed(desk.clone(), "/files", json!("off"));
+    let a = send(&app, "PUT", &at("desk"), &any, Some(&off)).await;
+    tagged(&a, 200);
+    let mut old = vnc_doc("desk");
+    for member in ["files", "files_via"] {
+        old.as_object_mut().unwrap().remove(member);
+    }
+    let a = send(&app, "PUT", &at("desk"), &any, Some(&old)).await;
+    tagged(&a, 200);
+    assert_eq!(a.json["settings"], off);
+    let none_named = changed(off, "/files_via", json!(null));
+    let a = send(&app, "PUT", &at("desk"), &any, Some(&none_named)).await;
+    tagged(&a, 200);
+    assert_eq!(a.json["settings"], none_named);
+    let a = call(&app, "DELETE", &at("host"), &any, None).await;
+    assert_eq!(a.status.as_u16(), 204, "{a:?}");
 }
 
 /// Deleting a target unbinds its secrets with it, so a

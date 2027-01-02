@@ -356,6 +356,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     migration!("skill_versions"),
     migration!("run_keys"),
     migration!("runs_ended"),
+    migration!("client_files"),
+    migration!("files_via"),
 ];
 
 /// The version that the migration `name` (`migration!("NAME")` in [`MIGRATIONS`]) brings a store
@@ -2281,6 +2283,7 @@ mod tests {
         "client_events",
         "client_key_enrolments",
         "client_keys",
+        "client_link_files",
         "client_links",
         "client_shells",
         "client_updates",
@@ -2352,6 +2355,7 @@ mod tests {
         "spent_once",
         "target_clipboard",
         "target_files",
+        "target_files_via",
         "target_group_members",
         "target_group_roles",
         "target_groups",
@@ -2666,6 +2670,7 @@ mod tests {
                 "runs_ended",
                 "runs_owner",
                 "runs_state",
+                "target_files_via_via",
                 "target_group_members_path",
                 "target_group_roles_role",
                 "target_groups_parent",

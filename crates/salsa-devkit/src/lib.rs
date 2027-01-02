@@ -22,6 +22,7 @@ pub mod term;
 pub mod testenv;
 pub mod ticket;
 pub mod vnc;
+pub mod xrdp;
 
 /// Writes `line` and a newline in one write, so a check that reads the file as it grows never
 /// sees half a line.

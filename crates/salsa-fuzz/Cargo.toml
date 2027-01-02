@@ -1,6 +1,6 @@
 [package]
 name = "salsa-fuzz"
-description = "Coverage-guided fuzz targets for Salsa's parsers of untrusted input: SWP, VT, RFB and GFX. Built with cargo fuzz; in no shipped binary"
+description = "Coverage-guided fuzz targets for Salsa's parsers of untrusted input: SWP, VT, RFB, GFX and RDPDR. Built with cargo fuzz; in no shipped binary"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 cargo-fuzz = true
 
 [dependencies]
-# libFuzzer's driver, for the four binaries alone. Its licence adds NCSA
+# libFuzzer's driver, for the five binaries alone. Its licence adds NCSA
 # (deny.toml's one exception); libFuzzer is in no binary Salsa ships.
 libfuzzer-sys = "0.4"
 salsa-adapter.workspace = true
@@ -46,6 +46,13 @@ bench = false
 [[bin]]
 name = "gfx"
 path = "fuzz_targets/gfx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdpdr"
+path = "fuzz_targets/rdpdr.rs"
 test = false
 doc = false
 bench = false

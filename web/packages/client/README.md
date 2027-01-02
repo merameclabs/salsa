@@ -347,6 +347,35 @@ origins` (CORS); a refusal rejects with Salsa's `code` and its `detail` as the m
 `file transfers on NAME are off`), a broken connection with `network`. A grant source's answer that
 isn't a grant is `grant_source`.
 
+### Files of any size: `FileMoves`
+
+`FileMoves` moves a session's files in parts, for a file of any size. The elements make one
+(`fileMoves`) from their `fileAccess`; with a session of your own, make it and give it to the
+session:
+
+```ts
+import { FileMoves, fileGrantAccess, pickedFiles } from '@salsa/client';
+
+const moves = new FileMoves(sessionId, fileGrantAccess(grants)); // grants as fileGrantSource's
+session.useFiles(moves); // it hears what the server says of them
+moves.addEventListener('change', () => draw(moves.list));
+
+const { ways } = await moves.offer(); // what the target can do now
+moves.upload(pickedFiles(input.files!), { path: '/srv/in', ifExists: 'keep_both' });
+const { entries } = await moves.folder('/srv/out');
+moves.download({ paths: ['/srv/out/report.pdf'] }); // the browser saves it
+```
+
+- **`list`** has each transfer (`FileMove`): its `state`, its bytes `done` of `total`, its `rate` and
+  the seconds `left`, its `error`, and the files of it that `failed` while the rest went on.
+  `pause`, `resume`, `cancel` and `dismiss` take its `id`.
+- **The ways** (`FileWay`): `folder`, the target's folders; `clipboard`, an RDP desktop's, where the
+  person pastes what was sent and copies what they want; `drive`, its Salsa drive; `link`, an
+  address to open there. `bestWay(offer, direction)` picks one, as `drop(dataTransfer)` does.
+- **`copied`**, with its event, is what the person copied there: `moves.download({ way, offer })`.
+- **After a reload**, a new `FileMoves` of the same session finds its half-sent uploads (`recover()`),
+  and goes on once it has the same files (`give(id, picked)`).
+
 ## `@salsa/client/internal/`
 
 Salsa's own code and its tests import single modules under `@salsa/client/internal/` (the

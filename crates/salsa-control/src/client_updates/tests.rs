@@ -84,11 +84,11 @@ fn a_link_records_its_build_and_a_failure_halts_the_build_until_an_admin_chooses
     client(&mut store, "box-2");
     store.client_updates_set(Mode::On, "cli:root", 10).unwrap();
     store
-        .client_linked("box-1", "l-1", Some(&said('a', None)), 20)
+        .client_linked("box-1", "l-1", Some(&said('a', None)), "", 20)
         .unwrap()
         .unwrap();
     store
-        .client_linked("box-2", "l-2", Some(&said('b', None)), 21)
+        .client_linked("box-2", "l-2", Some(&said('b', None)), "", 21)
         .unwrap()
         .unwrap();
     let builds = store.client_builds().unwrap();
@@ -112,6 +112,7 @@ fn a_link_records_its_build_and_a_failure_halts_the_build_until_an_admin_chooses
             "box-2",
             "l-3",
             Some(&said('b', Some(('c', "it exited (1)")))),
+            "",
             30,
         )
         .unwrap()
@@ -140,7 +141,11 @@ fn a_link_records_its_build_and_a_failure_halts_the_build_until_an_admin_chooses
     // What a client says that isn't a build is refused, and nothing is written.
     let mut bad = said('d', None);
     bad.build = "not-a-sha".into();
-    assert!(store.client_linked("box-1", "l-4", Some(&bad), 50).is_err());
+    assert!(
+        store
+            .client_linked("box-1", "l-4", Some(&bad), "", 50)
+            .is_err()
+    );
     assert_eq!(store.client_builds().unwrap()[0].build, "a".repeat(64));
 
     // Removing a target removes its row.

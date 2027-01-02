@@ -159,6 +159,7 @@ async fn a_connector_token_made_by_signing_in_is_held_for_its_person() {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),

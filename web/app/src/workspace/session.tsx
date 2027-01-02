@@ -35,16 +35,15 @@
 // - a desktop target's Teach a skill (teach.tsx), from the Session
 //   menu while the page controls it: the strip counts the steps the person does, with Stop and
 //   Cancel; Stop opens the dialog of what they did, which drafts the skill.
-// - a terminal's file transfers (files.tsx), while the page controls its own
-//   target's session: the Session menu's Upload a file… and Download a file…, and files dropped
-//   on the screen, which go to the folder the tab's last upload named (the home folder at first);
-//   the tab's transfers over the screen's corner. The element moves them (embed-terminal-files:
-//   its `upload()`, `download()` and `salsa-transfer`), over the app's file source.
+// - files to and from the target (files.tsx, in a chunk of its own), while the page controls its own
+//   target's session and the target lets them: the Files panel, beside the screen in the agent
+//   panel's place; files dropped on the screen; the Session menu's Upload files… and Download
+//   files…; and the transfers over the screen's corner while the panel is hidden. The element's
+//   `fileMoves` moves them, with the person's sign-in.
 //
 // A target's tab reads the target's kind first (`target_get`), unless a list of the page showed it
 // (known-targets.ts: home's), when its session starts at once and `target_get` goes beside it, to
-// read its file transfers and make the right element if the target changed since; a join's kind
-// comes with its link.
+// make the right element if the target changed since; a join's kind comes with its link.
 // The element is made once and kept while the tab lives: leaving the route hides it, and removing
 // it (closing the tab) closes its session.
 
@@ -62,7 +61,7 @@ import type {
   TicketRequest,
   WatchersDetail,
 } from '@salsa/client';
-import type { FileTransfer, SalsaDesktopElement, SalsaTerminalElement, TransferDetail } from '@salsa/elements';
+import type { SalsaDesktopElement, SalsaTerminalElement } from '@salsa/elements';
 import type { Ref, RefObject } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
@@ -70,12 +69,11 @@ import { api, messageOf, notFound, signedOut } from '../api.ts';
 import { useAnswers, useWaiting } from '../confirms/decide.ts';
 import { GraceBar } from '../confirms/grace.tsx';
 import { type Waiting, gracesOf, onWaiting, ownJoined, refresh, waiting } from '../confirms/waiting.ts';
-import { saveAs } from '../download.ts';
 import { Button } from '../ds/button.tsx';
 import { Dialog } from '../ds/dialog.tsx';
 import { useFocusKept } from '../ds/focus-kept.ts';
 import { Icon } from '../ds/icon.tsx';
-import { bot, circleQuestionMark, ellipsis, maximize, rotateCw, x } from '../ds/icons.ts';
+import { bot, circleQuestionMark, ellipsis, folder, maximize, rotateCw, x } from '../ds/icons.ts';
 import { Menu, type MenuItem } from '../ds/menu.tsx';
 import { safeId } from '../ds/tabs.tsx';
 import { addToast, TOAST_MS, type ToastItem, Toasts } from '../ds/toast.tsx';
@@ -87,7 +85,7 @@ import { whenSignedIn } from '../signed-in.ts';
 import { ticketSource } from '../tickets.ts';
 import { hrefOfRun, nextNeed, sessionsOf } from '../runs/sessions.ts';
 import { HeldButtons, HeldLine, LapsedLine, ReplyBox, RunWords, SendBox, stopRun, useNow } from '../runs/words.tsx';
-import { sessionClient } from '../views/chunk.tsx';
+import { filesViews, sessionClient } from '../views/chunk.tsx';
 import { ErrorState } from '../views/states.tsx';
 import { User, isJsonSignIn } from '../views/user.ts';
 import { type Why, failureText, reopens, whyIn } from './failure.ts';
@@ -100,8 +98,7 @@ import { claimAgentFocus, onAgentFocusAsked } from './agent-focus.ts';
 import { endKey, runOfSession, runWords, targetOfSession } from './agent-model.ts';
 import { ESCAPE_TWICE_MS, claimHeld, claimTakeOver, handKey, handTakes, holdAcrossReload, keptFromAgent, leaseButtons, leaseHandle, leaseAsks, leaseKey, leaseRequestView, onTakeOverAsked } from './lease.ts';
 import { Skipped, type SkippedOpen } from './skipped.tsx';
-import { type FilesMode, type Transfer, allows, appFiles, baseName, transferOf, uploadPath } from './files.ts';
-import { type FilesAsk, FilesDialog, Transfers } from './files.tsx';
+import type { FilesHub, SessionActs } from './files.tsx';
 import { type Demonstrated, TeachDialog, TeachStrip } from './teach.tsx';
 import { AskDialog } from './ask.tsx';
 import { pageEgress, pageTransport, withPageLatency } from './page-params.ts';
@@ -135,12 +132,11 @@ export interface SessionPanelProps {
 type Loaded =
   | { readonly state: 'loading' }
   | { readonly state: 'error'; readonly message: string }
-  | { readonly state: 'ready'; readonly kind: SessionKind; readonly protocol: 'vnc' | 'rdp' | null; readonly files: FilesMode };
+  | { readonly state: 'ready'; readonly kind: SessionKind; readonly protocol: 'vnc' | 'rdp' | null };
 
-/** The element a target's kind needs, and the file transfers it allows. */
-function loadedOf(target: TargetDetail): Loaded {
-  const { files } = target;
-  return target.kind === 'ssh' ? { state: 'ready', kind: 'terminal', protocol: null, files } : { state: 'ready', kind: 'desktop', protocol: target.kind, files };
+/** The element a target's kind needs. */
+function loadedOf(target: Pick<TargetDetail, 'kind'>): Loaded {
+  return target.kind === 'ssh' ? { state: 'ready', kind: 'terminal', protocol: null } : { state: 'ready', kind: 'desktop', protocol: target.kind };
 }
 
 /** A tab's title: a target's name; a join's target and who opened it, or "Session ID" until (or
@@ -187,12 +183,12 @@ export function SessionPanel(props: SessionPanelProps) {
       off();
     };
   }, [reads]);
-  // A target a list of this page showed (known-targets.ts) starts as that list said it is, its
-  // files 'off' until `target_get` says: the session's launch doesn't wait for that answer.
+  // A target a list of this page showed (known-targets.ts) starts as that list said it is: the
+  // session's launch doesn't wait for `target_get`.
   const [loaded, setLoaded] = useState<Loaded>(() => {
-    if (tab.kind === 'join') return tab.sessionKind !== null ? { state: 'ready', kind: tab.sessionKind, protocol: null, files: 'off' } : { state: 'loading' };
+    if (tab.kind === 'join') return tab.sessionKind !== null ? { state: 'ready', kind: tab.sessionKind, protocol: null } : { state: 'loading' };
     const listed = knownKind(tab.name);
-    return listed === null ? { state: 'loading' } : loadedOf({ name: tab.name, kind: listed, files: 'off' });
+    return listed === null ? { state: 'loading' } : loadedOf({ kind: listed });
   });
   // Whether `loaded` is a list's word, which `target_get` hasn't confirmed yet.
   const assumed = useRef(tab.kind === 'target' && loaded.state === 'ready');
@@ -219,7 +215,7 @@ export function SessionPanel(props: SessionPanelProps) {
         // Read as the tab opens, before it has a session: one refused so has nothing to keep.
         if (signedOut(e)) onRefused(tab.key);
         else if (notFound(e)) onNotFound(tab.key);
-        // The session runs on the list's word; it offers no file transfers, as it hasn't read them.
+        // The session runs on the list's word.
         else if (assumed.current) assumed.current = false;
         else setLoaded({ state: 'error', message: messageOf(e) });
       },
@@ -240,7 +236,7 @@ export function SessionPanel(props: SessionPanelProps) {
   if (loaded.state === 'error') return <ErrorState message={loaded.message} onRetry={() => setAttempt((n) => n + 1)} />;
   // Keyed by what the element is: a target found to be another kind than its list said gets a new
   // element (and the old one's session closes as it is removed).
-  return <Session key={`${loaded.kind}:${loaded.protocol ?? ''}`} {...props} kind={loaded.kind} protocol={loaded.protocol} files={loaded.files} />;
+  return <Session key={`${loaded.kind}:${loaded.protocol ?? ''}`} {...props} kind={loaded.kind} protocol={loaded.protocol} />;
 }
 
 /** Where the escape chord's toast is remembered as said. */
@@ -290,12 +286,11 @@ function Session({
   tab,
   kind,
   protocol,
-  files,
   visible,
   onState,
   onClose,
   onRefused,
-}: SessionPanelProps & { readonly kind: SessionKind; readonly protocol: 'vnc' | 'rdp' | null; readonly files: FilesMode }) {
+}: SessionPanelProps & { readonly kind: SessionKind; readonly protocol: 'vnc' | 'rdp' | null }) {
   const { preferences } = useContext(Prefs);
   // What a new session takes once: the layout and sound (desktops), screen-reader mode (terminals).
   const initial = useRef(preferences).current;
@@ -372,15 +367,13 @@ function Session({
   // Teach a skill, while the person teaches; then what they did.
   const [teaching, setTeaching] = useState(false);
   const [taught, setTaught] = useState<Demonstrated | null>(null);
-  // The files dialog, the tab's transfers (the terminal element's, which moves
-  // them: embed-terminal-files), how to stop each one that hasn't ended, and a drag of files over
-  // the screen.
-  const [filesAsk, setFilesAsk] = useState<FilesAsk | null>(null);
-  const [transfers, setTransfers] = useState<readonly Transfer[]>([]);
-  const handles = useRef(new Map<number, FileTransfer>());
+  // The session's files, once it is open and its target lets them move: what the panel and the
+  // cards draw. Then whether the panel shows, how many times the person opened it (each time the
+  // focus moves into it), and a drag of files over the screen.
+  const [hub, setHub] = useState<FilesHub | null>(null);
+  const [filesShown, setFilesShown] = useState(false);
+  const [filesOpened, setFilesOpened] = useState(0);
   const [dragging, setDragging] = useState(false);
-  // The folder the tab's uploads go to, the dialog's and a drop's: empty is the home folder.
-  const [uploadFolder, setUploadFolder] = useState('');
   const id = idOf(tab.key);
   const state = status?.status ?? 'idle';
   // A join's run, when one of the person's own runs opened its session,
@@ -483,7 +476,8 @@ function Session({
     const tickets = withPageLatency(ticketSource(api, sessionClient.value!.TicketError, refused, whenSignedIn, tab.unlisted === true));
     if (pageTransport === 'auto') memory.current = rememberingTickets(tickets, pageStorage(), Date.now, pageReaches());
     el.tickets = memory.current?.tickets ?? tickets;
-    if (kind === 'terminal') (el as SalsaTerminalElement).files = appFiles(t('files.failed'));
+    // (A join, another's session or a watched one, moves none.)
+    if (tab.kind === 'target') el.fileAccess = sessionClient.value!.ownFiles;
     el.transport = pageTransport;
     if (kind === 'desktop' && pageEgress !== 'auto') (el as SalsaDesktopElement).egress = pageEgress;
     if (tab.kind === 'target') el.target = tab.name;
@@ -804,37 +798,16 @@ function Session({
       (e: unknown) => toast({ kind: 'link', text: t('session.toast.share-failed', { why: messageOf(e) }) }),
     );
   };
-  /** The element's transfer, at each change: its row, and a done download saved. */
-  const onTransfer = (e: CustomEvent<TransferDetail>) => {
-    const d = e.detail;
-    const row = transferOf(d, t('files.failed'), t('files.too-large'));
-    setTransfers((list) => (list.some((each) => each.id === d.id) ? list.map((each) => (each.id === d.id ? row : each)) : [...list, row]));
-    if (d.state === 'done' && d.direction === 'download' && d.file !== null) saveAs(d.file, baseName(d.path));
+  const acts: SessionActs = {
+    focus: back,
+    paste: () => send('Ctrl+V'),
+    type: kind === 'desktop' ? (text) => [...text].forEach(send) : null,
   };
-  const terminal = () => (kind === 'terminal' ? (element.current as SalsaTerminalElement | null) : null);
-  /** Starts a transfer through the element, which queues it behind the session's going ones. */
-  const track = (start: (el: SalsaTerminalElement) => FileTransfer) => {
-    const el = terminal();
-    if (el === null) return;
-    try {
-      const handle = start(el);
-      handles.current.set(handle.id, handle);
-      // Kept until it ends, whatever its end (one over the limit ended already).
-      void handle.ended.then(() => handles.current.delete(handle.id));
-    } catch {
-      // No open session any more: the menu and the drop offer nothing then.
-    }
-  };
-  const startUpload = (file: File, folder: string) => track((el) => el.upload(file, uploadPath(folder, file.name)));
-  const startDownload = (path: string) => track((el) => el.download(path));
-  // A row's button goes as it is pressed: the focus goes back to the screen.
-  const cancelTransfer = (id: number) => {
-    handles.current.get(id)?.cancel();
-    back();
-  };
-  const dismissTransfer = (id: number) => {
-    setTransfers((list) => list.filter((each) => each.id !== id));
-    back();
+  /** Shows the panel, in the agent's place, with the focus in it. */
+  const openFiles = () => {
+    setAgentShown(false);
+    setFilesShown(true);
+    setFilesOpened((n) => n + 1);
   };
   // The details' own Hide: the focus to the menu that shows them again.
   const hideDetails = () => {
@@ -857,6 +830,46 @@ function Session({
     api.liveSessionAskGet(ownDesktop).then((ask) => setAskable(ask.allowed), () => {});
   }, [open, ownDesktop]);
   const ended = state === 'closed' || state === 'error';
+  // Its files, from the first word that the target moves any; each session's are its own.
+  const session = status?.session ?? null;
+  useEffect(() => {
+    const moves = open ? (element.current?.fileMoves ?? null) : null;
+    if (moves === null || hub?.moves === moves) return undefined;
+    let live = true;
+    const ready = () => {
+      if (!moves.offered?.ways.some((w) => w.why_not !== 'off')) return;
+      moves.removeEventListener('ways', ready);
+      filesViews.get().then(
+        ({ FilesHub: Hub }) => {
+          if (!live) return;
+          const made = new Hub(tab.name, moves, sessionClient.value!);
+          made.onNotice = (text) => toast({ kind: 'files', text });
+          setHub((was) => {
+            was?.close();
+            return made;
+          });
+        },
+        () => {},
+      );
+    };
+    moves.addEventListener('ways', ready);
+    ready();
+    return () => {
+      live = false;
+      moves.removeEventListener('ways', ready);
+    };
+  }, [open, session]);
+  useEffect(() => () => hub?.close(), [hub]);
+  useEffect(() => {
+    if (ended) hub?.close();
+  }, [ended, hub]);
+  // (What the target lets move may change while it is open.)
+  const [, drawWays] = useState(0);
+  useEffect(() => {
+    const again = () => drawWays((n) => n + 1);
+    hub?.moves.addEventListener('ways', again);
+    return () => hub?.moves.removeEventListener('ways', again);
+  }, [hub]);
   // A sign-out in another tab, or the sign-in's expiry,
   // detached the session; its resume waits for the browser's next sign-in, here or in another tab.
   const waitingSignIn = state === 'reconnecting' && user.state === 'signed-out';
@@ -910,14 +923,29 @@ function Session({
   if (open && kind === 'terminal' && gapCount > 0) {
     view.push({ id: 'skipped', text: t('session.menu.skipped'), testId: 'app-session-menu-skipped', onSelect: () => showSkipped(null) });
   }
-  // A person's own terminal moves files; a join (another's session, or a watched one) doesn't. The
+  // A person's own session moves files; a join (another's session, or a watched one) doesn't. The
   // menu offers what the target's setting allows.
-  const movesFiles = open && kind === 'terminal' && controls && tab.kind === 'target';
-  const uploads = movesFiles && allows(files, 'upload');
-  if (uploads) toComputer.push({ id: 'upload', text: t('session.menu.upload'), testId: 'app-session-menu-upload', onSelect: () => setFilesAsk('upload') });
-  if (movesFiles && allows(files, 'download')) {
-    toComputer.push({ id: 'download', text: t('session.menu.download'), testId: 'app-session-menu-download', onSelect: () => setFilesAsk('download') });
+  const own = open && controls && tab.kind === 'target';
+  const files = own && hub !== null && !hub.closed && (hub.allows('upload') || hub.allows('download')) ? hub : null;
+  const dropsTo = files?.dropsTo ?? null;
+  if (files?.allows('upload') === true) {
+    toComputer.push({
+      id: 'upload',
+      text: t('session.menu.upload'),
+      testId: 'app-session-menu-upload',
+      // (What can't be sent now, the panel says why.)
+      onSelect: () => {
+        if (files.dropsTo === null) openFiles();
+        else {
+          filesViews.value!.pick('files', (picked) => {
+            files.send(picked);
+            back();
+          });
+        }
+      },
+    });
   }
+  if (files?.allows('download') === true) toComputer.push({ id: 'download', text: t('session.menu.download'), testId: 'app-session-menu-download', onSelect: openFiles });
   if (open) others.push({ id: 'copy-link', text: t('session.menu.copy-link'), testId: 'app-session-menu-copy-link', onSelect: copyLink });
   // Only the person who opened it shares it: a join (another's, or a watched one) doesn't.
   if (open && tab.kind === 'target' && person) others.push({ id: 'share', text: t('session.menu.share'), testId: 'app-session-menu-share', onSelect: share });
@@ -983,6 +1011,9 @@ function Session({
     'onsalsa-lease': (e: CustomEvent<LeaseDetail>) => setLease(e.detail),
     'onsalsa-clipboard': onClipboard,
   };
+  // The agent's panel, which a run on the target shows, has the place before the files'.
+  const { FilesPanel, FilesCards } = filesViews.value ?? ({} as never);
+  const filesOpen = files !== null && filesShown && !agentShown;
   const offered = lease === null ? null : leaseButtons(lease.state, role);
   const request = leaseRequestView(lease?.request, state === 'open');
   // What this tab took over for: still done by the person when the session dropped and they reopened it.
@@ -1077,11 +1108,26 @@ function Session({
               title={t('session.agent')}
               onClick={() => {
                 if (!agentShown) setAgentOpened((n) => n + 1);
+                setFilesShown(false);
                 setAgentShown(!agentShown);
               }}
             >
               <Icon icon={bot} />
               <span class="session-action-name">{t('session.agent')}</span>
+            </button>
+          )}
+          {files !== null && (
+            <button
+              type="button"
+              class="ds-button quiet session-action"
+              data-testid="app-session-files"
+              aria-expanded={filesOpen ? 'true' : 'false'}
+              aria-controls={`${id}-files`}
+              title={t('session.files')}
+              onClick={() => (filesOpen ? setFilesShown(false) : openFiles())}
+            >
+              <Icon icon={folder} />
+              <span class="session-action-name">{t('session.files')}</span>
             </button>
           )}
           {askable && open && (
@@ -1261,6 +1307,21 @@ function Session({
             }}
           />
         )}
+        {files !== null && filesOpened > 0 && (
+          <FilesPanel
+            key={files.moves.session}
+            id={id}
+            hub={files}
+            acts={acts}
+            shown={filesOpen && visible}
+            opened={filesOpened}
+            admin={admin}
+            onClose={() => {
+              setFilesShown(false);
+              back();
+            }}
+          />
+        )}
         <div
           class="session-stage"
           data-state={state}
@@ -1268,12 +1329,11 @@ function Session({
           onPointerUpCapture={onHandRelease}
           onKeyDownCapture={onHandKey}
           onKeyUpCapture={onHandKeyUp}
-          data-dragging={dragging ? 'true' : undefined}
           onDragOver={(e) => {
-            if (!movesFiles || !(e.dataTransfer?.types.includes('Files') ?? false)) return;
-            // A target that takes no uploads says so, and takes no drop.
+            if (!own || !(e.dataTransfer?.types.includes('Files') ?? false)) return;
+            // A target that takes none says so, and the browser doesn't open the file in the page's place.
             e.preventDefault();
-            e.dataTransfer!.dropEffect = uploads ? 'copy' : 'none';
+            e.dataTransfer!.dropEffect = dropsTo === null ? 'none' : 'copy';
             setDragging(true);
           }}
           onDragLeave={(e) => {
@@ -1281,10 +1341,12 @@ function Session({
           }}
           onDrop={(e) => {
             setDragging(false);
-            if (!movesFiles || (e.dataTransfer?.files.length ?? 0) === 0) return;
+            if (!own || e.dataTransfer === null || !e.dataTransfer.types.includes('Files')) return;
             e.preventDefault();
-            if (!uploads) return;
-            for (const file of Array.from(e.dataTransfer!.files)) startUpload(file, uploadFolder);
+            if (files === null || dropsTo === null) return;
+            void sessionClient.value!.droppedFiles(e.dataTransfer).then((picked) => files.send(picked));
+            // (The keyboard is the desktop's, for the Ctrl+V.)
+            back();
           }}
         >
           {/* A hold's Stop that goes with the focus gives it to the agent's lease (Pause, Take over), else the title. */}
@@ -1299,7 +1361,6 @@ function Session({
               data-testid="app-session-terminal"
               screenReader={reader}
               onsalsa-gap={(e: CustomEvent<GapDetail>) => showSkipped(e.detail)}
-              onsalsa-transfer={onTransfer}
               {...screen}
             />
           ) : (
@@ -1408,16 +1469,18 @@ function Session({
             )}
           </div>
           <Details id={`${id}-details`} shown={showDetails} status={status} kind={kind} details={details} onHide={hideDetails} />
-          {dragging && (
-            <p class="session-drop" data-testid="app-session-drop" data-off={uploads ? undefined : 'true'} aria-hidden="true">
-              {!uploads
-                ? t('files.drop.off', { target: tab.name })
-                : uploadFolder.trim() === ''
-                  ? t('files.drop', { target: tab.name })
-                  : t('files.drop.folder', { target: tab.name, folder: uploadFolder.trim() })}
+          {dragging && own && (
+            <p class="session-drop" data-testid="app-session-drop" data-off={dropsTo === null ? 'true' : undefined} aria-hidden="true">
+              {dropsTo === null
+                ? t(!open || hub?.allows('upload') === true ? 'files.drop.not-now' : 'files.drop.off', { target: tab.name })
+                : dropsTo !== 'folder'
+                  ? t(dropsTo === 'clipboard' ? 'files.drop.clipboard' : 'files.drop.other', { target: tab.name })
+                  : files!.folder === ''
+                    ? t('files.drop.home', { target: tab.name })
+                    : t('files.drop.folder', { target: tab.name, folder: files!.folder })}
             </p>
           )}
-          <Transfers transfers={transfers} onCancel={cancelTransfer} onDismiss={dismissTransfer} />
+          {hub !== null && <FilesCards hub={hub} acts={acts} shown={visible && !filesOpen} />}
         </div>
       </div>
       <Toasts
@@ -1431,25 +1494,6 @@ function Session({
       />
       {kind === 'terminal' && (
         <Skipped id={id} shown={visible ? skipped : null} onClose={() => setSkipped(null)} returnFocus={() => element.current} />
-      )}
-      {kind === 'terminal' && (
-        <FilesDialog
-          id={id}
-          ask={visible && filesAsk !== null && movesFiles && allows(files, filesAsk) ? filesAsk : null}
-          target={tab.name}
-          folder={uploadFolder}
-          onFolder={setUploadFolder}
-          onClose={() => setFilesAsk(null)}
-          onUpload={(file, folder) => {
-            setFilesAsk(null);
-            startUpload(file, folder);
-          }}
-          onDownload={(path) => {
-            setFilesAsk(null);
-            startDownload(path);
-          }}
-          returnFocus={() => element.current}
-        />
       )}
       {askable && ownDesktop !== null && (
         <AskDialog

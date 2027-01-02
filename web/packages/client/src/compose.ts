@@ -248,6 +248,13 @@ export class Composer {
     image.then(finish, () => finish(null));
   }
 
+  /** A paste that the page takes care of itself (files): the chord's key isn't sent. */
+  pasteTaken(): void {
+    if (this.#pasteKey === null) return;
+    this.#timers.clearTimeout(this.#pasteKey.timer);
+    this.#pasteKey = null;
+  }
+
   /** Sends a paste's formats that are there (an image only if it is a PNG, as the wire takes
    * none other) and within their limits; one over its limit is left out and named. */
   #send(pasted: ClipboardFormats): void {

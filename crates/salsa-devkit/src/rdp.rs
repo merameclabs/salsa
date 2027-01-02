@@ -483,7 +483,7 @@ impl RdpEnv {
 
 /// A fresh self-signed P-256 certificate where the shadow server reads its own
 /// (`DIR/freerdp/shadow/shadow.{crt,key}`); the SHA-256 of its DER, in lowercase hex.
-fn write_certificate(dir: &Path) -> Result<String> {
+pub(crate) fn write_certificate(dir: &Path) -> Result<String> {
     let shadow = dir.join("freerdp/shadow");
     std::fs::create_dir_all(&shadow)?;
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;

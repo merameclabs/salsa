@@ -13,6 +13,9 @@
   end to fit 64 KiB (within -max_len), and each haven/*.bin as one record in ZGFX's uncompressed
   framing, after the records of windows-clearcodec.sgfx it needs.
 
+- rdpdr: a host's requests built from MS-RDPEFS: a listing, reads of what the page offers, a copy
+  out with its length first, a save through a renamed temporary file, and each other request once.
+
 The campaign (`just fuzz`, `just fuzz-cmin`) then replaces corpus/TARGET with a minimized corpus
 that grew from these.
 """
@@ -28,7 +31,7 @@ import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "crates" / "salsa-fuzz" / "corpus"
-MAX_LEN = {"swp": 131_072, "vt": 65_536, "rfb": 262_144, "gfx": 524_288}
+MAX_LEN = {"swp": 131_072, "vt": 65_536, "rfb": 262_144, "gfx": 524_288, "rdpdr": 65_536}
 # A recording's seed: its records up to 64 KiB (the opening: the confirm, the reset, the surfaces
 # and the first frames), well within -max_len. A whole recording takes about 300 ms a run in the
 # fuzz build, and the gate's 30 s smoke run needs 2,000; the campaign's mutations reach the rest.
@@ -226,6 +229,121 @@ def gfx():
         write("gfx", "haven-" + path.stem, prefix + struct.pack("<I", len(record)) + record)
 
 
+# --- rdpdr --------------------------------------------------------------------------------------
+
+
+def rdpdr():
+    """Requests of a host for the one drive (device 1), as MS-RDPEFS 2.2.1.4 and 2.2.3.3 lay them
+    out; `salsa_fuzz::rdpdr` says how records are framed."""
+    out, count = bytearray(), 0
+
+    def page(what, used=0):
+        out.extend(struct.pack("<HBB", 0, what, used))
+
+    def request(file, major, minor=0, body=b""):
+        nonlocal count
+        count += 1
+        message = b"rDRI" + struct.pack("<5I", 1, file, count, major, minor) + body
+        out.extend(struct.pack("<H", len(message)) + message)
+
+    def text(s):
+        return (s + "\0").encode("utf-16-le")
+
+    def create(path, access, how, options=0):
+        name = text(path)
+        request(0, 0, body=struct.pack("<IQ5I", access, 0, 0x80, 7, how, options, len(name)) + name)
+
+    def close(file):
+        request(file, 2, body=bytes(32))
+
+    def read(file, offset, length):
+        request(file, 3, body=struct.pack("<IQ20x", length, offset))
+
+    def put(file, offset, data):
+        request(file, 4, body=struct.pack("<IQ20x", len(data), offset) + data)
+
+    def set_info(file, kind, buffer):
+        request(file, 6, body=struct.pack("<II24x", kind, len(buffer)) + buffer)
+
+    def seed(name):
+        nonlocal count
+        write("rdpdr", name, bytes(out))
+        out.clear()
+        count = 0
+
+    read_access, write_access, folder = 0x8000_0000, 0x4000_0000, 1
+    page(0, 1)
+    create("\\", read_access, 1, folder)
+    for kind in (1, 2, 3, 12):
+        pattern = text("\\*")
+        request(1, 12, 1, struct.pack("<IBI23x", kind, 1, len(pattern)) + pattern)
+        for _ in range(3):
+            request(1, 12, 1, struct.pack("<IBI23x", kind, 0, 0))
+    request(1, 12, 2, struct.pack("<BI27x", 1, 0x17))
+    page(0, 2)
+    close(1)
+    seed("listing")
+
+    page(0, 1)
+    create("\\d\\big", read_access, 1)
+    for i in range(4):
+        read(1, i * 65536, 65536)
+    page(2, 7)
+    read(1, (1 << 33) - 10, 4096)
+    page(2, 0)
+    read(1, 0, 10)
+    page(1, 1)
+    close(1)
+    seed("read-offered")
+
+    create("\\copy.bin", write_access, 2)
+    set_info(1, 20, struct.pack("<q", 3000))
+    set_info(1, 19, struct.pack("<q", 3000))
+    for offset in (2000, 0, 1000):
+        put(1, offset, bytes([offset // 1000]) * 1000)
+    set_info(1, 4, struct.pack("<4qI", 0, 0, 133_000_000_000_000_000, 0, 0x20))
+    close(1)
+    page(3, 1)
+    for what in (4, 5, 5, 6):
+        page(what, 0)
+    seed("copy-out")
+
+    create("\\doc", write_access, 2)
+    put(1, 0, b"one")
+    close(1)
+    create("\\new.tmp", write_access, 2)
+    put(2, 0, b"two")
+    close(2)
+    create("\\new.tmp", 0x0001_0000, 1)
+    name = text("\\doc")
+    set_info(3, 10, struct.pack("<BBI", 1, 0, len(name)) + name)
+    close(3)
+    page(3, 2)
+    page(7, 1)
+    create("\\doc", read_access, 1, 0x1000)
+    close(4)
+    seed("save-and-rename")
+
+    create("\\f", read_access, 2, folder)
+    create("\\f\\a", write_access, 5)
+    for kind in (4, 5, 34, 35, 99):
+        request(2, 5, body=struct.pack("<I28x", kind))
+    for kind in (1, 3, 4, 5, 7, 99):
+        request(2, 10, body=struct.pack("<I28x", kind))
+    request(2, 17, body=struct.pack("<3I20x2Q", 3, 0, 1, 1, 0))
+    request(2, 9)
+    request(2, 14, body=struct.pack("<3I20x", 0, 0, 0x9003C))
+    request(2, 11, body=struct.pack("<II24x", 1, 0))
+    request(2, 20, body=struct.pack("<II24x", 1, 0))
+    request(2, 99)
+    set_info(1, 13, b"\1")
+    set_info(2, 13, b"\1")
+    close(2)
+    set_info(1, 13, b"\1")
+    close(1)
+    seed("every-request")
+
+
 def main():
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--vnc", help="HOST:PORT of a VNC server with no password, to tap")
@@ -237,6 +355,7 @@ def main():
     if args.vnc:
         write("rfb", "x11vnc-opening", tap(args.vnc))
     gfx()
+    rdpdr()
     for target in MAX_LEN:
         print(target, len(list((CORPUS / target).iterdir())), file=sys.stderr)
 

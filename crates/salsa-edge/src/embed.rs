@@ -334,7 +334,7 @@ pub(crate) fn watchable(state: &AppState, p: &Principal, handle: &str) -> Option
 
 /// Whether `[embed]` is there and names the principal: `dev` in `--dev`, else a service
 /// principal by name.
-async fn enabled(state: &AppState, p: &Principal) -> Result<bool, ApiError> {
+pub(crate) async fn enabled(state: &AppState, p: &Principal) -> Result<bool, ApiError> {
     let Some(embed) = state.config.targets.embed.as_ref() else {
         return Ok(false);
     };

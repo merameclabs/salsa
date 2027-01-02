@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { type Operation, HEADLESS, apiMethods, contractOperations, moduleCalls, walkApp, walkCalls } from './app-operations.ts';
+import { type Operation, HEADLESS, apiMethods, contractOperations, engineCalls, moduleCalls, walkApp, walkCalls, withEngine } from './app-operations.ts';
 
 const API = `export class Api {
   readonly #transport: Transport;
@@ -98,6 +98,27 @@ test("the app's api is found under any name it is imported as, passed on, or pic
   assert.deepEqual(moduleCalls('api.ts', "import { type Api } from '@salsa/api';\nexport const api: Omit<Api, ApiLeftOut> = createApi();"), []);
 });
 
+test("a session's URL handed to the transfer engine stands for the engine's requests, each of them the contract's and by the file grant", () => {
+  const ENGINE = 'file-transfers.ts';
+  const contract = new Map<string, Operation>([
+    ['files_list', { method: 'GET', path: '/live-sessions/{id}/files', security: [['session'], ['files']] }],
+    ['part_send', { method: 'POST', path: '/live-sessions/{id}/transfers/{t}/files/{f}', security: [['session'], ['files']] }],
+    ['link_make', { method: 'POST', path: '/live-sessions/{id}/link', security: [['session']] }],
+  ]);
+  const base = calls('export const own = (id) => ({ url: `/api/v1/live-sessions/${id}`, authorization: null });');
+  const made = (source: string, table = {}) => walkCalls(withEngine(base, engineCalls(ENGINE, `class M { #json; #put; a() {\n${source}\n} }`)), METHODS, contract, table);
+  const ok = made("this.#json('GET', '/files');\nthis.#put(`/transfers/${t}/files/${f}?offset=${o}`, part);");
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual([...ok.operations.keys()], ['files_list', 'part_send']);
+  assert.deepEqual(made("this.#json('PUT', '/files');").problems, [`${ENGINE}:2: PUT /api/v1/live-sessions/{}/files is no operation of api/openapi.json`]);
+  assert.match(made("this.#json('POST', '/link');").problems.join(), /^file-transfers\.ts:2: the app calls link_make, which an embedder's backend can't/);
+  assert.deepEqual(made("this.#json('POST', '/link');", { link_make: { person: 'hers' } }).problems, []);
+  assert.deepEqual(made("this.#json('GET', '/files');", { files_list: { person: 'p' } }).problems, ['HEADLESS names files_list, which takes the file grant now: take it off']);
+  assert.throws(() => made('this.#json(method, path);'), /file-transfers\.ts:2: #json of no written method and path/);
+  // The same URL anywhere else is a GET, as any other.
+  assert.equal(walkCalls(calls('const src = `/api/v1/live-sessions/${id}`;'), METHODS, contract, {}).problems.length, 1);
+});
+
 test('the contract gives each operation its method, path and security', () => {
   const doc = {
     security: [{ dpop: [] }],
@@ -114,8 +135,8 @@ test("the app: every call it makes is an operation of the contract, and an embed
   assert.deepEqual(problems, []);
   // The walk found the app's calls: a run's, a lease's (the agent panel's Pause), a launch's (in
   // tickets.ts, by Pick<Api, …>, which the server redeems in the same request: the app makes no
-  // `ticket_redeem`) and a held screen's (a URL).
-  for (const op of ['run_create', 'run_decide', 'agent_session_lease', 'launch_create', 'approval_screen', 'target_list']) {
+  // `ticket_redeem`), a held screen's (a URL) and the transfer engine's requests.
+  for (const op of ['run_create', 'run_decide', 'agent_session_lease', 'launch_create', 'approval_screen', 'target_list', 'session_files', 'session_transfer_part']) {
     assert.ok(operations.has(op), `the walk found no call of ${op}`);
   }
   assert.ok(operations.size > 80, `only ${operations.size} operations`);

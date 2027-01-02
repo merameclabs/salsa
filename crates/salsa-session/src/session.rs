@@ -101,6 +101,9 @@ pub struct Session {
     pub opened: bool,
     to_adapter: mpsc::Sender<ToAdapter>,
     events: mpsc::Receiver<Event>,
+    /// The files' own way through the adapter's IPC ([`FileEnds`]), until the hub takes it.
+    files: Option<FileEnds>,
+    files_tx: mpsc::UnboundedSender<FromAdapter>,
     stop: Option<oneshot::Sender<Stop>>,
     /// Cancelled when the session is stopped or killed: the issuer stops, and the display
     /// processes' monitors wait for their exits.
@@ -123,6 +126,32 @@ pub struct Session {
     /// A played session's display, which [`Self::request_display`] hands over.
     #[cfg(any(test, feature = "test-support"))]
     pub played_display: Option<DisplayLink>,
+}
+
+/// A session's files' ends of the adapter's IPC, apart from everything else's: nothing of a file is
+/// in a queue that input, pictures or their acknowledgements go through.
+pub struct FileEnds {
+    /// What the files send. It is written only while nothing waits in the session's own queue, so
+    /// a key waits behind one piece of a file at most.
+    pub to: mpsc::Sender<ToAdapter>,
+    /// What the adapter says about files ([`about_files`]), in order. Its senders bound it: each
+    /// transfer has at most [`salsa_ipc::FILE_WINDOW`] pieces on their way.
+    pub from: mpsc::UnboundedReceiver<FromAdapter>,
+}
+
+/// Whether `message` is about files: it goes to [`FileEnds::from`], not to the events.
+pub fn about_files(message: &FromAdapter) -> bool {
+    matches!(
+        message,
+        FromAdapter::File { .. }
+            | FromAdapter::FilesReady { .. }
+            | FromAdapter::FileWanted { .. }
+            | FromAdapter::FileUnwanted { .. }
+            | FromAdapter::FilesCopied { .. }
+            | FromAdapter::FilesGone { .. }
+            | FromAdapter::FileNotice { .. }
+            | FromAdapter::OfferLeft { .. }
+    )
 }
 
 /// How long a display request waits for a stopped display's processes to be reaped: the
@@ -366,6 +395,8 @@ impl Session {
         let ipc = Arc::new(ipc);
         let (to_adapter, queue) = mpsc::channel(QUEUE);
         let (events_tx, events) = mpsc::channel(QUEUE);
+        let (to_files, files_queue) = mpsc::channel(QUEUE);
+        let (files_tx, files_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = oneshot::channel();
         let (certs_tx, certs_rx) = mpsc::channel(CERT_QUEUE);
         let closed = CancellationToken::new();
@@ -376,7 +407,10 @@ impl Session {
         );
         let hello = open.is_some();
         let written = CancellationToken::new();
-        tokio::spawn(write_ipc(ipc.clone(), open, queue, written.clone()).instrument(span.clone()));
+        tokio::spawn(
+            write_ipc(ipc.clone(), open, (queue, files_queue), written.clone())
+                .instrument(span.clone()),
+        );
         tokio::spawn(
             issue(
                 Issuer::new(plan, &id),
@@ -405,7 +439,8 @@ impl Session {
             None => None,
         };
         let reader = tokio::spawn(
-            read_ipc(ipc, hello, events_tx.clone(), certs_tx).instrument(span.clone()),
+            read_ipc(ipc, hello, events_tx.clone(), files_tx.clone(), certs_tx)
+                .instrument(span.clone()),
         );
         // A recorded session's end is waited for by the edge's shutdown (its tracker): the row
         // written as it closes is its node's last word on it.
@@ -430,6 +465,11 @@ impl Session {
             opened: false,
             to_adapter,
             events,
+            files: Some(FileEnds {
+                to: to_files,
+                from: files_rx,
+            }),
+            files_tx,
             stop: Some(stop_tx),
             closed,
             display,
@@ -522,6 +562,16 @@ impl Session {
         self.events.recv().await.unwrap_or(Event::Exited(None))
     }
 
+    /// The files' ends, once: the first who asks has them.
+    pub fn take_files(&mut self) -> Option<FileEnds> {
+        self.files.take()
+    }
+
+    /// Passes on a message about files that came as an event (a played session's).
+    pub fn file_message(&self, message: FromAdapter) {
+        let _ = self.files_tx.send(message);
+    }
+
     /// Queues a message for the adapter. It waits only while the queue is full.
     pub async fn send(&self, message: ToAdapter) {
         // A closed queue means the adapter is gone; its exit is reported as an event.
@@ -572,10 +622,16 @@ impl Session {
     ) -> (Self, mpsc::Receiver<ToAdapter>, mpsc::Sender<Event>) {
         let (to_adapter, adapter) = mpsc::channel(QUEUE);
         let (events_tx, events) = mpsc::channel(QUEUE);
+        let (files_tx, files_rx) = mpsc::unbounded_channel();
         let (stop, _) = oneshot::channel();
         let session = Self {
             id: session_id(),
             opened: false,
+            files: Some(FileEnds {
+                to: to_adapter.clone(),
+                from: files_rx,
+            }),
+            files_tx,
             to_adapter,
             events,
             stop: Some(stop),
@@ -605,11 +661,12 @@ impl Drop for Session {
 }
 
 /// Sends our `IpcHello`, then `Open`, then whatever the connection queues; for an adopted adapter
-/// (`open` is `None`), only what the connection queues.
+/// (`open` is `None`), only what the connection queues. Between two messages, the files' queue is
+/// looked at only when the session's own is empty.
 async fn write_ipc(
     ipc: Arc<IpcSocket>,
     open: Option<ToAdapter>,
-    mut queue: mpsc::Receiver<ToAdapter>,
+    (mut queue, mut files): (mpsc::Receiver<ToAdapter>, mpsc::Receiver<ToAdapter>),
     written: CancellationToken,
 ) {
     // However it ends, nothing more is written.
@@ -626,7 +683,11 @@ async fn write_ipc(
     let mut next = open;
     while let Some(message) = match next.take() {
         Some(m) => Some(m),
-        None => queue.recv().await,
+        None => tokio::select! {
+            biased;
+            own = queue.recv() => own,
+            Some(file) = files.recv() => Some(file),
+        },
     } {
         if let Err(e) = ipc.send(&message).await {
             tracing::debug!("IPC send failed: {e}");
@@ -679,6 +740,7 @@ async fn read_ipc(
     ipc: Arc<IpcSocket>,
     hello: bool,
     events: mpsc::Sender<Event>,
+    files: mpsc::UnboundedSender<FromAdapter>,
     certs: mpsc::Sender<String>,
 ) {
     if hello && let Err(e) = ipc.recv_hello(salsa_ipc::IPC_VERSION).await {
@@ -693,6 +755,11 @@ async fn read_ipc(
                 if certs.try_send(public_key).is_err() {
                     tracing::warn!("dropped a certificate request: too many are waiting");
                 }
+                continue;
+            }
+            Ok(Some(message)) if about_files(&message) => {
+                // No one takes them from a session that moves no files.
+                let _ = files.send(message);
                 continue;
             }
             Ok(Some(message)) => Event::Message(message),
@@ -850,5 +917,42 @@ mod tests {
         assert!(read_line(&mut r, &mut line).await.unwrap());
         assert_eq!(line, b"last");
         assert!(!read_line(&mut r, &mut line).await.unwrap());
+    }
+
+    /// Keys go ahead of the pieces of a file that wait for the adapter, however many.
+    #[tokio::test]
+    async fn input_waits_behind_no_file() {
+        let (ours, theirs) = IpcSocket::pair().unwrap();
+        let theirs = IpcSocket::from_owned(theirs).unwrap();
+        let (queue, own) = mpsc::channel(8);
+        let (files, files_queue) = mpsc::channel(64);
+        for id in 0..64 {
+            let step = salsa_ipc::FileStep::Write(vec![7; salsa_ipc::FILE_PIECE]);
+            let piece = ToAdapter::File {
+                id,
+                transfer: 1,
+                step,
+            };
+            files.send(piece).await.unwrap();
+        }
+        let written = CancellationToken::new();
+        tokio::spawn(write_ipc(Arc::new(ours), None, (own, files_queue), written));
+        // The adapter is slow: the socket is full.
+        while files.capacity() == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let ahead = 64 - (files.max_capacity() - files.capacity());
+        queue.send(ToAdapter::Focus(true)).await.unwrap();
+        let mut pieces = 0;
+        loop {
+            match theirs.recv::<ToAdapter>().await.unwrap().unwrap() {
+                ToAdapter::File { .. } => pieces += 1,
+                ToAdapter::Focus(true) => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        // Those in the socket when the key came, no more.
+        assert!(pieces <= ahead && ahead < 8, "{pieces} pieces, {ahead}");
     }
 }

@@ -40,3 +40,13 @@ test("a desktop's letter under Shift is its capital, and nothing else changes", 
   assert.deepEqual(last('Shift+Tab'), [0xff09, 0x0f]);
   assert.deepEqual(last('Ctrl+Shift'), [0xffe1, 0x2a]);
 });
+
+test("a desktop's character that needs Shift has it, and one with no US key has no scancode", () => {
+  const keys = (chord: string) => desktopKeys(parseChord(chord));
+  assert.deepEqual(keys(':'), [[0xffe1, 0x2a], [0x3a, 0]]);
+  assert.deepEqual(keys('A'), [[0xffe1, 0x2a], [0x41, 0x1e]]);
+  assert.deepEqual(keys('/'), [[0x2f, 0x35]]);
+  assert.deepEqual(keys('é'), [[0xe9, 0]]);
+  // Under a modifier a chord is what it says.
+  assert.deepEqual(keys('Ctrl+C'), [[0xffe3, 0x1d], [0x43, 0x2e]]);
+});

@@ -10,6 +10,7 @@ pub mod cursor;
 pub mod display;
 mod error;
 pub mod feedback;
+pub mod files;
 pub mod frame;
 pub mod input;
 pub mod message;

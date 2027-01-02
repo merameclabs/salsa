@@ -200,9 +200,11 @@ pub struct Target {
     /// and its port is 0; the client relays the computer's own sshd. A row of `client_shells`
     /// marks it. [`Target::client_computer`] tells the two apart.
     pub client: bool,
-    /// An ssh target's file transfers for people: which directions the
-    /// session menu's Upload and Download may take. Another kind's holds the default, unused.
+    /// Which directions a person's sessions may move files in, whatever way they go.
     pub files: Files,
+    /// An rdp or vnc target's files connection: the ssh target of the inventory whose SFTP moves
+    /// its files. `None` for none, and for an ssh target, which has its own.
+    pub files_via: Option<String>,
     /// An rdp target's class: whether a person's passthrough session runs its
     /// adapter alone. Another kind's holds the default, unused.
     pub rdp_class: RdpClass,
@@ -279,9 +281,12 @@ impl RdpAudio {
     }
 }
 
-/// Which file transfers a person may make in an ssh target's terminal session:
-/// Guacamole's `sftp-disable-upload` and `sftp-disable-download`, as one
-/// setting. Kept in the store's `target_files`, whose row a target has only when it isn't `Both`.
+/// Which file transfers a person may make in a target's sessions: Guacamole's
+/// `sftp-disable-upload` and `sftp-disable-download`, as one setting. Kept in the store's
+/// `target_files`. An ssh target has a row there only when it isn't `Both`. A desktop target
+/// always has one, but for those written before they had the setting: no row follows the
+/// clipboard's directions ([`Files::following`]), as an admin who closed a target's clipboard
+/// didn't mean to open its files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Files {
     #[default]
@@ -312,6 +317,26 @@ impl Files {
             Self::Download => "download",
             Self::Off => "off",
         }
+    }
+
+    /// A desktop target's when nothing says otherwise: the directions its clipboard has.
+    pub fn following(clipboard: &ClipboardPolicy) -> Self {
+        match (clipboard.to_remote, clipboard.from_remote) {
+            (true, true) => Self::Both,
+            (true, false) => Self::Upload,
+            (false, true) => Self::Download,
+            (false, false) => Self::Off,
+        }
+    }
+
+    /// The mode given as the field `label`, or its refusal.
+    pub fn check(label: &str, mode: &str) -> Result<Self, String> {
+        Self::from_mode(mode).ok_or_else(|| {
+            format!(
+                "{label} must be one of {}; got {mode:?}",
+                Self::MODES.join(", ")
+            )
+        })
     }
 
     /// Whether a person may upload a file to the target.
@@ -677,8 +702,10 @@ pub struct TargetInput {
     pub clipboard_formats: Option<String>,
     /// `--clipboard-max-image-bytes`: 1 to 8,388,608.
     pub clipboard_max_image_bytes: Option<i64>,
-    /// `--files`: an ssh target's file transfers for people, one of [`Files::MODES`].
+    /// `--files`: a target's file transfers for people, one of [`Files::MODES`].
     pub files: Option<String>,
+    /// `--files-via`: the ssh target whose SFTP moves a vnc or rdp target's files.
+    pub files_via: Option<String>,
     /// `--class`: an rdp target's class, one of [`RdpClass::NAMES`].
     pub class: Option<String>,
     /// `--audio`: an rdp target's sound, one of [`RdpAudio::NAMES`].
@@ -714,6 +741,7 @@ pub mod flag {
     pub const CLIPBOARD_FORMATS: &str = "--clipboard-formats";
     pub const CLIPBOARD_MAX_IMAGE_BYTES: &str = "--clipboard-max-image-bytes";
     pub const FILES: &str = "--files";
+    pub const FILES_VIA: &str = "--files-via";
     pub const CLASS: &str = "--class";
     pub const AUDIO: &str = "--audio";
     pub const SESSION_HOST: &str = "--session-host";
@@ -793,6 +821,8 @@ pub struct Labels {
     pub clipboard_formats: &'static str,
     pub clipboard_max_image_bytes: &'static str,
     pub files: &'static str,
+    /// The ssh target whose SFTP moves a desktop's files.
+    pub files_via: &'static str,
     /// An rdp target's class.
     pub class: &'static str,
     /// An rdp target's sound.
@@ -831,6 +861,7 @@ impl Labels {
         clipboard_formats: flag::CLIPBOARD_FORMATS,
         clipboard_max_image_bytes: flag::CLIPBOARD_MAX_IMAGE_BYTES,
         files: flag::FILES,
+        files_via: flag::FILES_VIA,
         class: flag::CLASS,
         audio: flag::AUDIO,
         session_host: flag::SESSION_HOST,
@@ -863,6 +894,7 @@ impl Labels {
         clipboard_formats: "/clipboard/formats",
         clipboard_max_image_bytes: "/clipboard/max_image_bytes",
         files: "/files",
+        files_via: "/files_via",
         class: "/class",
         audio: "/audio",
         session_host: "/session_hosts",
@@ -872,7 +904,7 @@ impl Labels {
     };
 
     /// Every label, for finding the field a message begins with.
-    pub fn all(&self) -> [&'static str; 27] {
+    pub fn all(&self) -> [&'static str; 28] {
         [
             self.host,
             self.port,
@@ -896,6 +928,7 @@ impl Labels {
             self.clipboard_formats,
             self.clipboard_max_image_bytes,
             self.files,
+            self.files_via,
             self.class,
             self.audio,
             self.session_host,
@@ -988,6 +1021,37 @@ fn clipboard_of(
     Ok(policy)
 }
 
+/// The files of the desktop target `name` from its two fields, named as `l` names them: the
+/// directions, its `clipboard`'s where none are given, and the ssh target whose SFTP moves them,
+/// which the store checks is one.
+fn desktop_files(
+    l: &Labels,
+    name: &str,
+    clipboard: &ClipboardPolicy,
+    mode: Option<&str>,
+    via: Option<String>,
+) -> Result<(Files, Option<String>), String> {
+    let files = match mode {
+        None => Files::following(clipboard),
+        Some(mode) => Files::check(l.files, mode)?,
+    };
+    if let Some(via) = &via {
+        check_files_via(l.files_via, name, via)?;
+    }
+    Ok((files, via))
+}
+
+/// The form of the field `label`, the ssh target `via` whose SFTP moves the files of `name`.
+pub fn check_files_via(label: &str, name: &str, via: &str) -> Result<(), String> {
+    validate::check_name(via).map_err(|e| format!("{label}: {e}"))?;
+    if via == name {
+        return Err(format!(
+            "{label} names this target: it names the ssh target whose SFTP moves its files"
+        ));
+    }
+    Ok(())
+}
+
 impl TargetInput {
     /// An ssh target named `name` with nothing else given: no address, user or trust (a key's
     /// enrolment fills in what its targets need).
@@ -1018,6 +1082,7 @@ impl TargetInput {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),
@@ -1086,6 +1151,9 @@ impl TargetInput {
         }
         if self.clipboard_max_image_bytes.is_some() {
             return Err(flag::desktop_only(flag::CLIPBOARD_MAX_IMAGE_BYTES).into());
+        }
+        if self.files_via.is_some() {
+            return Err(flag::desktop_only(l.files_via).into());
         }
         if self.class.is_some() {
             return Err(flag::rdp_login_only(l.class).into());
@@ -1158,13 +1226,7 @@ impl TargetInput {
         let files = match &self.files {
             None if console => Files::Off,
             None => Files::Both,
-            Some(mode) => Files::from_mode(mode).ok_or_else(|| {
-                format!(
-                    "{} must be one of {}; got {mode:?}",
-                    l.files,
-                    Files::MODES.join(", ")
-                )
-            })?,
+            Some(mode) => Files::check(l.files, mode)?,
         };
         Ok(Entry {
             target: Target {
@@ -1190,6 +1252,7 @@ impl TargetInput {
                 sandbox: None,
                 client: self.client_of.is_some(),
                 files,
+                files_via: None,
                 rdp_class: RdpClass::Full,
                 rdp_session_hosts: Vec::new(),
                 rdp_audio: RdpAudio::On,
@@ -1311,7 +1374,6 @@ impl TargetInput {
             (self.sudo_path.is_some(), flag::SUDO_PATH),
             (self.osc52.is_some(), flag::OSC52),
             (self.osc8_schemes.is_some(), flag::OSC8_SCHEME),
-            (self.files.is_some(), flag::FILES),
             (self.client_of.is_some(), flag::CLIENT_OF),
         ]
         .into_iter()
@@ -1390,12 +1452,21 @@ impl TargetInput {
         roles.sort();
         roles.dedup();
         let tags = validate::check_tags(l.tag, &self.tags)?;
+        let (files, files_via) = desktop_files(
+            l,
+            &self.name,
+            &clipboard,
+            self.files.as_deref(),
+            self.files_via,
+        )?;
         let mut target = Target::vnc(self.name, host, port, self.password_ref, tags)
             .with_vnc_user(self.user)
             .with_vnc_cert(trust)
             .with_clipboard(clipboard)
             .with_websocket(websocket);
         target.client = self.client;
+        target.files = files;
+        target.files_via = files_via;
         Ok(Entry {
             target,
             roles,
@@ -1486,8 +1557,17 @@ impl TargetInput {
             .map(|spec| SessionHost::parse(l.session_host, spec, port))
             .collect::<Result<Vec<_>, _>>()?;
         let session_hosts = crate::rdp_session_hosts::check_all(l.session_host, session_hosts)?;
+        let (files, files_via) = desktop_files(
+            l,
+            &self.name,
+            &clipboard,
+            self.files.as_deref(),
+            self.files_via,
+        )?;
         Ok(Entry {
             target: Target {
+                files,
+                files_via,
                 rdp_class: class,
                 rdp_session_hosts: session_hosts,
                 rdp_audio: audio,
@@ -1550,6 +1630,7 @@ impl Target {
             sandbox: None,
             client: false,
             files: Files::Both,
+            files_via: None,
             rdp_class: RdpClass::Full,
             rdp_session_hosts: Vec::new(),
             rdp_audio: RdpAudio::On,
@@ -1601,6 +1682,7 @@ impl Target {
             sandbox: None,
             client: false,
             files: Files::Both,
+            files_via: None,
             rdp_class: RdpClass::Full,
             rdp_session_hosts: Vec::new(),
             rdp_audio: RdpAudio::On,
@@ -1893,10 +1975,12 @@ const TARGET_COLUMNS: &str = "t.name, t.kind, t.host, t.port, t.user, t.host_key
     (SELECT c.formats FROM target_clipboard c WHERE c.target = t.name), \
     (SELECT c.max_image_bytes FROM target_clipboard c WHERE c.target = t.name), \
     (SELECT h.hosts FROM target_rdp_session_hosts h WHERE h.target = t.name), \
-    EXISTS (SELECT 1 FROM target_rdp_audio_off a WHERE a.target = t.name)";
+    EXISTS (SELECT 1 FROM target_rdp_audio_off a WHERE a.target = t.name), \
+    (SELECT v.via FROM target_files_via v JOIN targets s ON s.name = v.via \
+      WHERE v.target = t.name AND s.kind = 'ssh')";
 
 /// The number of [`TARGET_COLUMNS`].
-const TARGET_COLUMN_COUNT: usize = 34;
+const TARGET_COLUMN_COUNT: usize = 35;
 
 /// A target from a row of [`TARGET_COLUMNS`].
 fn target_of(row: &crate::db::Row<'_>) -> crate::db::Result<Target> {
@@ -2016,9 +2100,13 @@ fn target_of(row: &crate::db::Row<'_>) -> crate::db::Result<Target> {
         sandbox,
         client: row.get(27)?,
         files: match row.get::<_, Option<String>>(28)? {
-            None => Files::Both,
+            None if kind == TargetKind::Ssh => Files::Both,
+            None => Files::following(&clipboard),
             Some(mode) => Files::from_mode(&mode).ok_or_else(|| bad(28, "files mode"))?,
         },
+        files_via: row
+            .get::<_, Option<String>>(34)?
+            .filter(|_| kind != TargetKind::Ssh),
         rdp_class: match row.get::<_, Option<String>>(29)? {
             None => RdpClass::Full,
             Some(class) => RdpClass::from_name(&class).ok_or_else(|| bad(29, "rdp class"))?,
@@ -2059,6 +2147,7 @@ fn target_added(
         }),
         sandbox: t.sandbox.as_ref().map(|s| (s.owner.clone(), s.expires_at)),
         group: group.map(str::to_owned),
+        files_via: t.files_via.clone(),
     }
 }
 
@@ -2088,6 +2177,88 @@ impl std::fmt::Display for NoComputer {
 
 impl std::error::Error for NoComputer {}
 
+/// A refusal about a files connection: what one names must be an ssh target, and stays one while
+/// it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilesViaRefusal {
+    /// The target named isn't there, or isn't one that could move files.
+    NotSsh(String),
+    /// The target `name` moves the files of the desktops `of`.
+    Used { name: String, of: Vec<String> },
+}
+
+impl std::fmt::Display for FilesViaRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSsh(name) => write!(
+                f,
+                "{name} isn't an ssh target of the inventory with an SSH login: files go over the \
+                 SFTP of one"
+            ),
+            Self::Used { name, of } => {
+                write!(
+                    f,
+                    "{name} moves the files of {}",
+                    of[..of.len().min(5)].join(", ")
+                )?;
+                if of.len() > 5 {
+                    write!(f, " and {} more", of.len() - 5)?;
+                }
+                f.write_str(": give them another files connection, or none, first")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FilesViaRefusal {}
+
+/// The refusal if the target `name` moves another's files: it may neither go nor become
+/// something else than an ssh target.
+fn check_no_files_via(tx: &crate::db::Transaction<'_>, name: &str) -> Result<()> {
+    let of: Vec<String> = tx
+        .prepare(
+            "SELECT target FROM target_files_via WHERE via = ?1 AND target != ?1 ORDER BY target",
+        )?
+        .query_map(params![name], |r| r.get(0))?
+        .collect::<crate::db::Result<_>>()?;
+    if of.is_empty() {
+        return Ok(());
+    }
+    let name = name.to_owned();
+    Err(FilesViaRefusal::Used { name, of }.into())
+}
+
+/// Writes the files connection of `target`, whose row is there.
+fn set_files_via(tx: &crate::db::Transaction<'_>, target: &Target) -> Result<()> {
+    if target.kind != TargetKind::Ssh || target.proxmox_console().is_some() {
+        check_no_files_via(tx, &target.name)?;
+    }
+    tx.execute(
+        "DELETE FROM target_files_via WHERE target = ?1",
+        params![target.name],
+    )?;
+    let Some(via) = &target.files_via else {
+        return Ok(());
+    };
+    let found = tx
+        .query_row(
+            &format!("SELECT {TARGET_COLUMNS} FROM targets t WHERE t.name = ?1"),
+            params![via],
+            target_of,
+        )
+        .optional()?;
+    if !found.is_some_and(|t| {
+        t.kind == TargetKind::Ssh && t.sandbox.is_none() && t.proxmox_console().is_none()
+    }) {
+        return Err(FilesViaRefusal::NotSsh(via.clone()).into());
+    }
+    tx.execute(
+        "INSERT INTO target_files_via (target, via) VALUES (?1, ?2)",
+        params![target.name, via],
+    )?;
+    Ok(())
+}
+
 /// Why an admin's write or delete was refused.
 #[derive(Debug)]
 pub enum AdminRefusal {
@@ -2101,6 +2272,8 @@ pub enum AdminRefusal {
     Stale,
     /// An ssh target through a Salsa client names no client target.
     NoComputer(NoComputer),
+    /// The files connection it names, or the ones that name it.
+    FilesVia(FilesViaRefusal),
     /// A rename of a Salsa client's target: its computer's client and the ssh
     /// targets reached through it know it by its name.
     Computer,
@@ -2109,6 +2282,17 @@ pub enum AdminRefusal {
 
 fn store_error(e: crate::db::Error) -> AdminRefusal {
     AdminRefusal::Store(e.into())
+}
+
+/// The refusal a write's checks inside the transaction gave, or its failure.
+fn write_error(e: anyhow::Error) -> AdminRefusal {
+    match e.downcast::<NoComputer>() {
+        Ok(no) => AdminRefusal::NoComputer(no),
+        Err(e) => match e.downcast::<FilesViaRefusal>() {
+            Ok(refusal) => AdminRefusal::FilesVia(refusal),
+            Err(e) => AdminRefusal::Store(e),
+        },
+    }
 }
 
 /// [`Store::rename_target`]'s writes, once its checks pass.
@@ -2312,8 +2496,21 @@ fn entries_sql(
     Ok(entries)
 }
 
-/// Writes `target` (replacing a row of the same name) and sets its roles.
+/// Writes `target` (replacing a row of the same name), its roles and its files connection.
 pub(crate) fn upsert(
+    tx: &crate::db::Transaction<'_>,
+    target: &Target,
+    roles: &[String],
+    group: Option<&str>,
+    source: Source,
+    now: i64,
+) -> Result<()> {
+    upsert_row(tx, target, roles, group, source, now)?;
+    set_files_via(tx, target)
+}
+
+/// [`upsert`] but for the files connection, which names another target.
+fn upsert_row(
     tx: &crate::db::Transaction<'_>,
     target: &Target,
     roles: &[String],
@@ -2434,12 +2631,12 @@ pub(crate) fn upsert(
             params![target.name],
         )?;
     }
-    // An ssh target's file transfers: a row only when not both.
+    // Its file transfers: an ssh target's row only when not both, a desktop's always.
     tx.execute(
         "DELETE FROM target_files WHERE target = ?1",
         params![target.name],
     )?;
-    if target.files != Files::Both {
+    if target.kind != TargetKind::Ssh || target.files != Files::Both {
         tx.execute(
             "INSERT INTO target_files (target, mode) VALUES (?1, ?2)",
             params![target.name, target.files.mode()],
@@ -2787,6 +2984,7 @@ impl Store {
         if !exists {
             return Ok(None);
         }
+        check_no_files_via(&tx, name)?;
         let secrets = unbind()?;
         let node = self.node.clone().unwrap_or_default();
         crate::salsa_client::client_removed(&tx, name, &node, crate::store::now())?;
@@ -2853,10 +3051,7 @@ impl Store {
             Source::Api,
             now,
         )
-        .map_err(|e| match e.downcast::<NoComputer>() {
-            Ok(no) => AdminRefusal::NoComputer(no),
-            Err(e) => AdminRefusal::Store(e),
-        })?;
+        .map_err(write_error)?;
         let event = target_added(&entry.target, &entry.roles, group.as_deref(), exists);
         crate::audit::append(&tx, actor, name, &event, now).map_err(AdminRefusal::Store)?;
         let written = entries_where(&tx, "t.name = ?1", Some(name))
@@ -2890,6 +3085,7 @@ impl Store {
         if !admit(&tx, name, precondition)? {
             return Err(AdminRefusal::NotFound);
         }
+        check_no_files_via(&tx, name).map_err(write_error)?;
         let secrets = unbind().map_err(AdminRefusal::Store)?;
         let node = self.node.clone().unwrap_or_default();
         crate::salsa_client::client_removed(&tx, name, &node, now).map_err(AdminRefusal::Store)?;
@@ -3221,7 +3417,7 @@ impl Store {
             .conn
             .transaction_with_behavior(crate::db::TransactionBehavior::Immediate)?;
         for target in targets {
-            upsert(&tx, target, &[], None, Source::Config, now)?;
+            upsert_row(&tx, target, &[], None, Source::Config, now)?;
         }
         let stale: Vec<String> = tx
             .prepare("SELECT name FROM targets WHERE source = 'config'")?
@@ -3233,6 +3429,11 @@ impl Store {
         for name in stale {
             crate::salsa_client::client_removed(&tx, &name, "", now)?;
             tx.execute("DELETE FROM targets WHERE name = ?1", params![name])?;
+        }
+        // One may name a target further down the file.
+        for target in targets {
+            set_files_via(&tx, target)
+                .with_context(|| format!("target {:?}'s files_via", target.name))?;
         }
         tx.commit()?;
         Ok(())
@@ -3329,6 +3530,7 @@ pub(crate) mod tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),
@@ -5056,6 +5258,146 @@ pub(crate) mod tests {
         let mut t = input(name).check().unwrap().target;
         t.ssh.host = host.into();
         t
+    }
+
+    /// A desktop's files: as given, or its clipboard's directions, also for one written before it
+    /// had the setting (no row).
+    #[test]
+    fn a_desktops_files_follow_its_clipboard_until_they_are_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for (clipboard, want) in [
+            (None, Files::Both),
+            (Some("both"), Files::Both),
+            (Some("to-remote"), Files::Upload),
+            (Some("from-remote"), Files::Download),
+            (Some("off"), Files::Off),
+        ] {
+            for mut input in [vnc_input("v"), rdp_input("r")] {
+                input.clipboard = clipboard.map(str::to_owned);
+                let entry = input.clone().check().unwrap();
+                assert_eq!(entry.target.files, want, "{clipboard:?}");
+                store.add_target(&entry, true, 1).unwrap();
+                let name = entry.target.name.as_str();
+                // As an older node leaves it.
+                store
+                    .conn
+                    .execute("DELETE FROM target_files WHERE target = ?1", params![name])
+                    .unwrap();
+                assert_eq!(store.target(name).unwrap().unwrap().files, want);
+                // Said, it holds whatever the clipboard does.
+                for mode in Files::MODES {
+                    input.files = Some(mode.to_owned());
+                    let entry = input.clone().check().unwrap();
+                    store.add_target(&entry, true, 1).unwrap();
+                    assert_eq!(store.target(name).unwrap().unwrap(), entry.target);
+                }
+            }
+        }
+    }
+
+    /// A files connection names an ssh target there is, follows its rename, and keeps it from
+    /// being removed or made something else; an older node's removal takes the connection along.
+    #[test]
+    fn a_files_connection_names_an_ssh_target_and_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut desk = vnc_input("desk");
+        desk.files_via = Some("host".into());
+        let desk = desk.check().unwrap();
+        let refusal = |e: AddError| match e {
+            AddError::Store(e) => e.downcast::<FilesViaRefusal>().unwrap(),
+            AddError::Exists(name) => panic!("{name} exists"),
+        };
+        let not_ssh = FilesViaRefusal::NotSsh("host".into());
+        let none = store.add_target(&desk, false, 1).unwrap_err();
+        assert_eq!(refusal(none), not_ssh);
+        store
+            .add_target(&vnc_input("host").check().unwrap(), false, 1)
+            .unwrap();
+        let desktop = store.add_target(&desk, false, 1).unwrap_err();
+        assert_eq!(refusal(desktop), not_ssh);
+        assert!(
+            store.target("desk").unwrap().is_none(),
+            "nothing is written"
+        );
+
+        let host = input("host").check().unwrap();
+        store.add_target(&host, true, 1).unwrap();
+        store.add_target(&desk, false, 1).unwrap();
+        assert_eq!(store.target("desk").unwrap().unwrap(), desk.target);
+        let mut other = rdp_input("win");
+        other.files_via = Some("host".into());
+        store.add_target(&other.check().unwrap(), false, 1).unwrap();
+
+        // Edited, it stays; removed or made a desktop, it doesn't.
+        store.add_target(&host, true, 2).unwrap();
+        let used = FilesViaRefusal::Used {
+            name: "host".into(),
+            of: vec!["desk".into(), "win".into()],
+        };
+        let vnc = vnc_input("host").check().unwrap();
+        let replaced = store.add_target(&vnc, true, 2).unwrap_err();
+        assert_eq!(refusal(replaced), used);
+        let removed = store.remove_target("host").unwrap_err();
+        assert_eq!(removed.downcast::<FilesViaRefusal>().unwrap(), used);
+        let deleted = store.delete_target_if("host", &Precondition::Exists, "alice", 2, || {
+            panic!("its secrets are unbound")
+        });
+        assert!(
+            matches!(&deleted, Err(AdminRefusal::FilesVia(r)) if *r == used),
+            "{deleted:?}"
+        );
+
+        store
+            .rename_target("host", "box", "alice", 3, || Ok(Vec::new()), |_, _| None)
+            .unwrap();
+        let via = |store: &Store| store.target("desk").unwrap().unwrap().files_via;
+        assert_eq!(via(&store).as_deref(), Some("box"));
+
+        // What an older node does, which knows of none of it.
+        store
+            .conn
+            .execute(
+                "UPDATE targets SET kind = 'vnc', host_key_sha256 = '' WHERE name = 'box'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(via(&store), None, "a desktop moves no one's files");
+        store
+            .conn
+            .execute("DELETE FROM targets WHERE name = 'box'", [])
+            .unwrap();
+        assert_eq!(via(&store), None);
+        store.remove_target("desk").unwrap();
+    }
+
+    /// The config's targets name each other in any order, and one it drops goes with the
+    /// connections that named it.
+    #[test]
+    fn a_provisioned_files_connection_may_come_before_its_ssh_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut desk = vnc_input("desk");
+        desk.files_via = Some("host".into());
+        let mut desk = desk.check().unwrap().target;
+        let host = input("host").check().unwrap().target;
+        store.provision(&[desk.clone(), host.clone()], 1).unwrap();
+        assert_eq!(store.target("desk").unwrap().unwrap(), desk);
+        let alone = store.provision(&[desk.clone()], 2).unwrap_err();
+        assert!(
+            format!("{alone:#}")
+                .starts_with("target \"desk\"'s files_via: host isn't an ssh target"),
+            "{alone:#}"
+        );
+        assert!(
+            store.target("host").unwrap().is_some(),
+            "nothing is written"
+        );
+        desk.files_via = None;
+        store.provision(&[desk.clone()], 3).unwrap();
+        assert!(store.target("host").unwrap().is_none());
+        assert_eq!(store.target("desk").unwrap().unwrap(), desk);
     }
 
     #[test]

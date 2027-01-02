@@ -38,6 +38,7 @@ fn dev_config(dir: &std::path::Path) -> crate::EdgeConfig {
         clipboard_formats: None,
         clipboard_max_image_bytes: None,
         files: None,
+        files_via: None,
         class: None,
         audio: None,
         session_hosts: Vec::new(),

@@ -28,7 +28,7 @@ fn precondition(message: impl Into<String>) -> JobError {
     error(JobErrorCode::PreconditionFailed, message)
 }
 
-/// The API error for an SFTP failure on `path`.
+/// The API error for an SFTP failure on `path`, which the message names.
 pub fn sftp_error(e: sftp::Error, path: &str) -> JobError {
     match e {
         sftp::Error::Status {
@@ -44,7 +44,7 @@ pub fn sftp_error(e: sftp::Error, path: &str) -> JobError {
         ),
         sftp::Error::Status { code, message } => error(
             JobErrorCode::Internal,
-            format!("{path}: the SFTP server failed (status {code}): {message}"),
+            format!("{path}: {}", failed(code, &message)),
         ),
         sftp::Error::Closed(m) => error(
             JobErrorCode::TargetUnavailable,
@@ -57,8 +57,36 @@ pub fn sftp_error(e: sftp::Error, path: &str) -> JobError {
     }
 }
 
+/// [`sftp_error`] for the folder `path` a person opened: what shows the message shows the folder
+/// too, so a failure comes without its path.
+pub(crate) fn folder_error(e: sftp::Error, path: &str) -> JobError {
+    match e {
+        sftp::Error::Status { code, message }
+            if !matches!(code, sftp::FX_NO_SUCH_FILE | sftp::FX_PERMISSION_DENIED) =>
+        {
+            error(JobErrorCode::Internal, failed(code, &message))
+        }
+        e => sftp_error(e, path),
+    }
+}
+
+/// What a status with no meaning of its own says: the server's words alone where a plain failure
+/// has some. The log keeps the status.
+fn failed(code: u32, message: &str) -> String {
+    tracing::info!(code, ?message, "the target's SFTP server failed");
+    let stock = message
+        .trim_end_matches('.')
+        .eq_ignore_ascii_case("failure");
+    match code {
+        sftp::FX_FAILURE if message.is_empty() || stock => "the SFTP server failed".into(),
+        sftp::FX_FAILURE => message.to_owned(),
+        _ if message.is_empty() => format!("the SFTP server failed (status {code})"),
+        _ => format!("the SFTP server failed (status {code}): {message}"),
+    }
+}
+
 /// What a path that isn't a regular file is, for messages.
-fn kind_of(attrs: &Attrs) -> &'static str {
+pub(crate) fn kind_of(attrs: &Attrs) -> &'static str {
     match attrs.file_type() {
         Some(sftp::S_IFDIR) => "a directory",
         Some(0o010_000) => "a FIFO",
@@ -244,16 +272,40 @@ pub(crate) fn split(path: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-/// The temporary file for `name` in `dir`: `.<name>.salsa-<12 lowercase hex>`.
-pub(crate) fn temp_path(dir: &[u8], name: &[u8]) -> Vec<u8> {
+/// The path of `name` in `dir`.
+pub(crate) fn join(dir: &[u8], name: &[u8]) -> Vec<u8> {
     let mut p = dir.to_vec();
     if !p.ends_with(b"/") {
         p.push(b'/');
     }
-    p.push(b'.');
     p.extend_from_slice(name);
-    p.extend_from_slice(salsa_ipc::random_id::<6>(".salsa-").as_bytes());
     p
+}
+
+/// What a temporary file's name has before its 12 hex digits.
+const TEMP_MARK: &str = ".salsa-";
+
+/// The temporary file for `name` in `dir`: `.<name>.salsa-<12 lowercase hex>`, a long name cut
+/// (between two characters) so that the whole fits in a file name's 255 bytes.
+pub(crate) fn temp_path(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut p = join(dir, b".");
+    let mut keep = name.len().min(200);
+    while keep < name.len() && keep > 0 && name[keep] & 0xC0 == 0x80 {
+        keep -= 1;
+    }
+    p.extend_from_slice(&name[..keep]);
+    p.extend_from_slice(salsa_ipc::random_id::<6>(TEMP_MARK).as_bytes());
+    p
+}
+
+/// Whether `name` is one [`temp_path`] makes: an upload on its way.
+pub(crate) fn is_temp(name: &[u8]) -> bool {
+    let Some((head, id)) = name.split_last_chunk::<12>() else {
+        return false;
+    };
+    name.starts_with(b".")
+        && head.ends_with(TEMP_MARK.as_bytes())
+        && id.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Creates `temp` exclusively (mode 0600), writes `data`, flushes it when the server can, and
@@ -443,6 +495,34 @@ mod tests {
     const B64: FsEncoding = FsEncoding::Base64;
 
     #[test]
+    fn a_failure_s_own_words_are_shown_alone() {
+        let locked = "this computer's screen is locked: unlock it first, then move files";
+        let plain = "the SFTP server failed";
+        for (code, said, want) in [
+            (sftp::FX_FAILURE, locked, locked),
+            (sftp::FX_FAILURE, "", plain),
+            (sftp::FX_FAILURE, "Failure", plain),
+            (sftp::FX_FAILURE, "failure.", plain),
+            (8, "", "the SFTP server failed (status 8)"),
+            (8, "No", "the SFTP server failed (status 8): No"),
+        ] {
+            let e = || sftp::Error::Status {
+                code,
+                message: said.into(),
+            };
+            // A transfer's text stands alone; an open folder's is beside the folder.
+            assert_eq!(sftp_error(e(), "/a/b").message, format!("/a/b: {want}"));
+            assert_eq!(folder_error(e(), "/a/b").message, want);
+            assert_eq!(folder_error(e(), "/a/b").code, JobErrorCode::Internal);
+        }
+        let gone = sftp::Error::Status {
+            code: sftp::FX_NO_SUCH_FILE,
+            message: String::new(),
+        };
+        assert_eq!(folder_error(gone, "/a/b").code, JobErrorCode::NotFound);
+    }
+
+    #[test]
     fn fs_text_window() {
         // The table of windows: `hello\nwörld\n`, 13 bytes, ö is c3 b6 at offsets 7 and 8.
         let f = "hello\nwörld\n".as_bytes();
@@ -585,5 +665,14 @@ mod tests {
         let t = String::from_utf8(t).unwrap();
         assert!(t.starts_with("/tmp/.x.conf.salsa-"), "{t}");
         assert_eq!(t.len(), "/tmp/.x.conf.salsa-".len() + 12);
+        assert!(is_temp(&t.as_bytes()["/tmp/".len()..]));
+        for name in ["x.conf", ".x.conf.salsa-12", ".x.conf.salsa-0123456789ag"] {
+            assert!(!is_temp(name.as_bytes()), "{name}");
+        }
+        // A name as long as a file system takes still has a temporary one, cut between characters.
+        let long = "ü".repeat(127);
+        let t = temp_path(b"/tmp", long.as_bytes());
+        assert!(t.len() - "/tmp/".len() <= 255);
+        assert!(std::str::from_utf8(&t).is_ok());
     }
 }

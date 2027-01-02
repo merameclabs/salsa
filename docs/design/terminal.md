@@ -130,8 +130,8 @@ node no longer has that one.
   - what the person typed only with `[recording] input` on (off by default). Typed text that
     isn't echoed within a second, as at a password prompt, is stored as its length alone;
   - `salsa recording export` writes asciicast v2.
-- **Files:** SFTP, from the session's menu (Upload, Download) or by dropping a file on the
-  terminal.
+- **Files:** SFTP, from the session's Files panel, its menu (Upload, Download) or by dropping
+  files and folders on the terminal.
 - **Agents** read a full-screen program's screen with `shell_write{view:"screen"}`
   ([`agent-surface.md`](agent-surface.md)), from an emulator of the same library.
 

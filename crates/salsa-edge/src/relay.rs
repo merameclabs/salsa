@@ -133,7 +133,10 @@ pub(crate) fn admit<B>(
         )
     };
     if link.node.get().is_none() {
-        tracing::warn!(path = %request.uri().path(), "a relayed request on a connection no node's hello marked, refused");
+        tracing::warn!(
+            path = logged(request.uri()),
+            "a relayed request on a connection no node's hello marked, refused"
+        );
         return Err(refuse(
             "not_a_node",
             "a relayed request comes on a connection a node of this instance proved itself on, \
@@ -637,6 +640,14 @@ async fn send(
     Ok(Response::from_parts(parts, Body::new(body)))
 }
 
+/// A request's path for the log. A file link's has its code, which is its secret.
+fn logged(uri: &Uri) -> &str {
+    match uri.path() {
+        path if path.starts_with("/f/") => "/f/",
+        path => path,
+    }
+}
+
 /// Why a request wasn't carried to a node.
 #[derive(Debug)]
 pub(crate) enum NotCarried {
@@ -669,7 +680,7 @@ pub(crate) async fn carry(
     let mut carrier = match connect(state, node).await {
         Ok(carrier) => carrier,
         Err(e) => {
-            tracing::warn!(node, error = %e, path = %uri.path(), "a request not carried");
+            tracing::warn!(node, error = %e, path = logged(uri), "a request not carried");
             return Err(if gone(state, node).await {
                 NotCarried::Gone
             } else {
@@ -1015,6 +1026,7 @@ pub(crate) async fn carry_api(
         Op::LiveSessionThumbnail(raw)
         | Op::SessionFileDownload(raw)
         | Op::SessionFileUpload(raw)
+        | Op::Files(crate::files::api::FilesOp { session: raw, .. })
         | Op::LiveSessionShare(raw)
         | Op::LiveSessionAskGet(raw)
         | Op::LiveSessionAsk(raw)

@@ -63,6 +63,10 @@ import {
   DesktopSession,
   type DesktopZoom,
   type ErrorDetail,
+  type FileMove,
+  FileMoves,
+  type FilesAccess,
+  type FilesCopied,
   type FileSource,
   type GapDetail,
   type KeyboardLayoutSetting,
@@ -118,6 +122,13 @@ export {
   agentWatch,
 } from './agent.ts';
 
+/** `salsa-files`: the page's transfers in this session, oldest first, and what was copied on the
+ * target (or saved on its Salsa drive) for the person to download. */
+export interface FilesDetail {
+  readonly list: readonly FileMove[];
+  readonly copied: readonly FilesCopied[];
+}
+
 /** The events the elements dispatch, each a `CustomEvent` that bubbles and is composed. */
 export interface SalsaElementEventMap<Size> {
   'salsa-status': CustomEvent<StatusDetail>;
@@ -136,6 +147,8 @@ export interface SalsaElementEventMap<Size> {
   'salsa-prompt': CustomEvent<PromptDetail>;
   /** A policy or session notice. */
   'salsa-notice': CustomEvent<NoticeDetail>;
+  /** The session's files changed: a transfer of `fileMoves`, or what the target has to download. */
+  'salsa-files': CustomEvent<FilesDetail>;
   /** Who is attached, at each change. */
   'salsa-watchers': CustomEvent<WatchersDetail>;
   /**
@@ -368,6 +381,13 @@ abstract class SalsaElement extends HTMLElement {
     // focus that lands on it (the host's focus(), through delegatesFocus, or Tab) goes on to the
     // session, which gives the keyboard to its own field.
     this.#box.addEventListener('focus', () => this.#session?.focus());
+    for (const type of ['dragover', 'drop'] as const) {
+      this.addEventListener(type, (e) => {
+        if (!this.fileDrop || !e.dataTransfer?.types.includes('Files')) return;
+        e.preventDefault();
+        if (type === 'drop') this.fileMoves?.drop(e.dataTransfer).catch(console.warn);
+      });
+    }
   }
 
   /** @internal A new session in `box`, with the element's settings (an empty `assets` is the
@@ -415,6 +435,43 @@ abstract class SalsaElement extends HTMLElement {
   set escapeChord(value: string) {
     parseEscapeChord(value);
     this.setAttribute('escape-chord', value);
+  }
+
+  #moves: FileMoves | null = null;
+
+  /**
+   * How the page reaches its sessions' files: `@salsa/client`'s `fileGrantAccess`, with a file grant
+   * the host's backend asks for (`embed_files`). Null (the default) moves none through `fileMoves`.
+   */
+  fileAccess: FilesAccess | null = null;
+
+  /**
+   * The open session's files (`FileMoves`): uploads and downloads of any size, by every way its
+   * target has, and the target's folders. Null without an open session or a `fileAccess`. It is the
+   * session's: another is made for the next. `salsa-files` says each change of its `list` and of
+   * its `copied`.
+   */
+  get fileMoves(): FileMoves | null {
+    const { session, status } = this.status;
+    if (this.fileAccess === null || session === null || (status !== 'open' && status !== 'reconnecting')) return null;
+    if (this.#moves?.session === session) return this.#moves;
+    this.#moves?.close();
+    const moves = new FileMoves(session, this.fileAccess);
+    const tell = () => this.dispatchEvent(new CustomEvent('salsa-files', { detail: { list: moves.list, copied: moves.copied }, bubbles: true, composed: true }));
+    moves.addEventListener('change', tell);
+    moves.addEventListener('copied', tell);
+    this.#session?.useFiles(moves);
+    return (this.#moves = moves);
+  }
+
+  /** Whether files dropped on the element are uploaded (`fileMoves.drop`): the boolean attribute
+   * `file-drop`. */
+  get fileDrop(): boolean {
+    return this.hasAttribute('file-drop');
+  }
+
+  set fileDrop(on: boolean) {
+    this.toggleAttribute('file-drop', Boolean(on));
   }
 
   /** Who is attached to the session, or null. */
@@ -529,6 +586,8 @@ abstract class SalsaElement extends HTMLElement {
         if (!this.dispatchEvent(again)) e.preventDefault();
       });
     }
+    // Its files from when it is open: what the server says of them before then is none.
+    session.addEventListener('status', () => void this.fileMoves);
     this.#session = session;
     this.configure(session, null);
     begin(session);
@@ -560,6 +619,8 @@ abstract class SalsaElement extends HTMLElement {
     const session = this.#session;
     this.#session = null;
     session?.dispose();
+    this.#moves?.close();
+    this.#moves = null;
   }
 }
 
@@ -602,14 +663,17 @@ export class SalsaTerminalElement extends SalsaElement {
   /** @internal Removing the element ends its session, and cancels its file transfers. */
   override disconnectedCallback(): void {
     colorScheme().removeEventListener('change', this.#refresh);
-    this.#transfers.cancelAll();
+    this.#transfers?.cancelAll();
     super.disconnectedCallback();
   }
 
   #files: FileSource | null = null;
-  readonly #transfers = new Transfers((detail) => {
-    this.dispatchEvent(new CustomEvent('salsa-transfer', { detail, bubbles: true, composed: true }));
-  });
+  // (Salsa's own app moves files with `fileMoves` alone: its build has none of this.)
+  readonly #transfers = (typeof __SALSA_ELEMENTS_HOST__ === 'undefined' || __SALSA_ELEMENTS_HOST__
+    ? new Transfers((detail) => {
+        this.dispatchEvent(new CustomEvent('salsa-transfer', { detail, bubbles: true, composed: true }));
+      })
+    : null) as Transfers;
 
   /**
    * The host's file source (embed-terminal-files): what moves the files `upload()` and
@@ -631,8 +695,9 @@ export class SalsaTerminalElement extends SalsaElement {
    * Uploads `file` to `path` on the session's target (a path that isn't absolute is in the
    * account's home folder; a file there is replaced), through `files`. `salsa-transfer` says it
    * at each change, as the returned transfer's `ended` does at its end. At most 4 go at once, the
-   * rest wait; one over 1 GiB fails at once, unsent. A `TypeError` without `files`, a `file` or a
-   * `path`; an `InvalidStateError` without an open session.
+   * rest wait. The file goes as one request, which a broken connection ends: `fileMoves` sends
+   * parts and goes on by itself. A `TypeError` without `files`, a `file` or a `path`; an
+   * `InvalidStateError` without an open session.
    */
   upload(file: Blob, path: string): FileTransfer {
     if (!(file instanceof Blob)) throw new TypeError('<salsa-terminal>.upload() needs a file, a Blob');
@@ -642,7 +707,8 @@ export class SalsaTerminalElement extends SalsaElement {
 
   /**
    * Downloads `path` on the session's target through `files`: once done, its `salsa-transfer`
-   * (and `ended`) has the file's bytes as `file`, for the host to save. As `upload()`, otherwise.
+   * (and `ended`) has the file's bytes as `file`, for the host to save: it is held in the page's
+   * memory, which `fileMoves.download()` never does. As `upload()`, otherwise.
    */
   download(path: string): FileTransfer {
     const [source, session] = this.#movable('download', path);

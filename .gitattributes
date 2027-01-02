@@ -5,3 +5,7 @@
 # --install`, run once in a clone), and a clone without it merges the clients as text.
 sdk/python/src/salsa_sdk/api.py merge=salsa-sdk
 web/packages/api/src/api.ts merge=salsa-sdk
+
+# The fuzz targets' inputs: bytes, never text, also where git would take some for it.
+crates/salsa-fuzz/corpus/** binary
+crates/salsa-fuzz/regressions/** binary

@@ -28,7 +28,7 @@ use axum::http::header::{ETAG, IF_MATCH, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use salsa_control::Principal;
-use salsa_control::inventory::{AdminEntry, AdminRefusal, TargetKind};
+use salsa_control::inventory::{AdminEntry, AdminRefusal, FilesViaRefusal, TargetKind};
 use salsa_control::people::{AdminKind, AdminRoles, Reserved};
 use salsa_control::salsa_client::ClientState;
 use salsa_control::settings;
@@ -992,6 +992,11 @@ fn refused(name: &str, refusal: AdminRefusal) -> ApiError {
             "/address/computer",
             format!("/address/computer: {no}"),
         )]),
+        AdminRefusal::FilesVia(FilesViaRefusal::NotSsh(via)) => ApiError::fields(vec![body_error(
+            "/files_via",
+            format!("/files_via: {}", FilesViaRefusal::NotSsh(via)),
+        )]),
+        AdminRefusal::FilesVia(used) => ApiError::new(Code::Forbidden, used.to_string()),
         AdminRefusal::Computer => ApiError::new(
             Code::Forbidden,
             format!(
@@ -1017,7 +1022,15 @@ async fn target_put(
         "must match ^[a-z0-9][a-z0-9-]{0,62}$ and not start sbx-, which agents' sandbox targets take",
     )?;
     no_query(uri, "admin_target_put")?;
-    let doc = json_body(headers, body).await?;
+    let mut doc = json_body(headers, body).await?;
+    // Read before the write's own transaction, whose `If-Match` holds for what was read.
+    if settings::leaves_files_out(&doc) {
+        let lookup = name.clone();
+        let held = state.db.run(move |s| s.admin_target(&lookup)).await;
+        if let Some(held) = held.map_err(ApiError::store_failed)? {
+            settings::keep_files(&mut doc, &held.entry);
+        }
+    }
     let entry = settings::check(&doc, &name)
         .map_err(|p| ApiError::fields(vec![body_error(&p.pointer, p.message)]))?;
     let precondition = precondition(headers, true)?;

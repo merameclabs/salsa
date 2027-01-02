@@ -44,6 +44,9 @@ WANT = {"recording_cast": ("get", "/recordings/{id}/cast", "application/x-asciic
         "approval_screen": ("get", "/me/approvals/{id}/screen", "image/png, image/jpeg"),
         # A file of a person's own terminal session.
         "session_file_download": ("get", "/live-sessions/{id}/file", "application/octet-stream"),
+        # A transfer's file, or several as an archive.
+        "session_transfer_data": ("get", "/live-sessions/{id}/transfers/{transfer}/data",
+                                  "application/octet-stream, application/zip"),
         # A desktop recording's video.
         "recording_video": ("get", "/recordings/{id}/video", "video/mp4"),
         # A desktop recording's display checkpoint.
@@ -54,6 +57,7 @@ WANT = {"recording_cast": ("get", "/recordings/{id}/cast", "application/x-asciic
 TS_NAMES = {"recording_cast": "recordingCast", "recording_records": "recordingRecords",
             "audit_export": "auditExport", "live_session_thumbnail": "liveSessionThumbnail",
             "approval_screen": "approvalScreen", "session_file_download": "sessionFileDownload",
+            "session_transfer_data": "sessionTransferData",
             "recording_video": "recordingVideo", "recording_checkpoint": "recordingCheckpoint",
             "recording_trajectory": "recordingTrajectory", "recording_image": "recordingImage"}
 
@@ -90,7 +94,12 @@ def contract() -> None:
                     continue
                 content = resolve(doc, resp).get("content") or {}
                 others = [media for media in content if media != "application/json"]
-                if others:
+                if status == "206":
+                    # A range of what the 200 answers, never anything else.
+                    whole = resolve(doc, op["responses"].get("200", {})).get("content") or {}
+                    if not set(content) <= set(whole):
+                        bad(f"{op['operationId']} 206's content is {sorted(content)}, not of 200's {sorted(whole)}")
+                elif others:
                     binary[op["operationId"]] = (method, path, ", ".join(others), content)
     if set(binary) != set(WANT):
         bad(f"the operations with a binary answer are {sorted(binary)}, not {sorted(WANT)}")

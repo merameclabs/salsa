@@ -245,6 +245,17 @@ pub fn routes(dev: bool) -> Vec<Route> {
         route(Get, "/licences/{file}", Public, Unchecked, |_| {
             get(crate::notices::file)
         }),
+        // A file link: a computer that is nobody Salsa knows comes with the code a person gave it,
+        // which the handler checks, and bounds the tries of (`files::link`).
+        route(Any, "/f/{code}", Public, Unchecked, |_| {
+            any(crate::files::link::http::serve)
+        }),
+        route(Any, "/f/{code}/", Public, Unchecked, |_| {
+            any(crate::files::link::http::serve)
+        }),
+        route(Any, "/f/{code}/{*rest}", Public, Unchecked, |_| {
+            any(crate::files::link::http::serve)
+        }),
         // Another node's hello: its signature, by that node's key in the
         // store, is its credential, which the handler checks; no cookie stands in for it.
         route(Post, "/cluster/hello", Public, Unchecked, |_| {
@@ -1486,7 +1497,16 @@ pub(crate) mod tests {
     mod live_api_tests {
         include!("live_api_tests.rs");
     }
-    // A person's file transfers, with the helpers here and `app_api`'s.
+    // A person's file transfers, with the helpers here and `app_api`'s: one file a request, and
+    // the transfers of any size.
+    mod files_transfers_tests {
+        include!("files_transfers_tests.rs");
+
+        // The link way, on the same rig.
+        mod files_link_tests {
+            include!("files_link_tests.rs");
+        }
+    }
     mod files_api_tests {
         include!("files_api_tests.rs");
     }
@@ -3246,6 +3266,10 @@ pub(crate) mod tests {
                 "GET /download/{file}",
                 // Salsa's licence and its third-party notices.
                 "GET /licences/{file}",
+                // A file address: its code is checked by the handler (`files::link`).
+                "ANY /f/{code}",
+                "ANY /f/{code}/",
+                "ANY /f/{code}/{*rest}",
                 // Another node's hello: its signature is checked.
                 "POST /cluster/hello",
                 // Who is attached, asked over a node's link.
@@ -4117,6 +4141,7 @@ pub(crate) mod tests {
                     clipboard_formats: None,
                     clipboard_max_image_bytes: None,
                     files: None,
+                    files_via: None,
                     class: None,
                     audio: None,
                     session_hosts: Vec::new(),

@@ -2718,6 +2718,8 @@ pub(crate) fn job_error(code: JobErrorCode, message: String) -> ApiError {
         JobErrorCode::Internal => Code::Internal,
         JobErrorCode::PermissionDenied => Code::PermissionDenied,
         JobErrorCode::RecordingBehind => Code::RecordingBehind,
+        JobErrorCode::Exists => Code::Exists,
+        JobErrorCode::Unsupported => Code::PreconditionFailed,
     };
     ApiError::new(code, message)
 }

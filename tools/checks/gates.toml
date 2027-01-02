@@ -122,6 +122,11 @@ areas = ["cluster", "harness", "policy"]
 [lines."sandbox.cluster.direct"]
 areas = ["cluster", "transport", "identity"]
 
+# Two salsa serve on one store, a terminal's files of 256 MiB through the relay, and node 1's edge
+# killed while they go.
+[lines."sandbox.cluster.files"]
+areas = ["cluster", "terminal"]
+
 # Three salsa serve on one store, an agent's calls through each. About 13 s: a sandbox target's
 # shortest TTL is 10 s, and its expiry once is waited for. It stays before a merge: it is the one
 # check of an agent's calls carried between nodes.
@@ -724,6 +729,10 @@ lines = [
   "sandbox.cluster.agents.postgres",
   "sandbox.cluster.runs.postgres",
   "sandbox.cluster.clients.postgres",
+  # 4.5 GB through the Salsa client, each way; desktop.client.files moves 64 MB before a merge.
+  "desktop.client.files.large",
+  # The same over a desktop's SSH target; desktop.files.via moves 64 MB before a merge.
+  "desktop.files.via.large",
   "sandbox.cluster.drain.postgres",
   "sandbox.cluster.events.postgres",
   "sandbox.cluster.placement.postgres",

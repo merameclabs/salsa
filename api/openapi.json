@@ -3,7 +3,7 @@
   "info": {
     "title": "Salsa API",
     "version": "0.23.0",
-    "description": "Salsa's agent API: open a session on one of the server's configured targets, then run shell jobs on it, read their output, and read and write its files; or, on a vnc or rdp target, see its desktop and use its pointer and keyboard (observe, act). `salsa serve` serves it under `/api/v1` over HTTPS, in both modes: at its public URL in login mode, and on a loopback address with `--dev`, whose certificate is `tls/cert.pem` in salsa serve's state directory (trust exactly that file).\n\n**Authentication.** Every request acts for a principal. In login mode that is a service principal: an agent with a P-256 key of its own, which may use the targets that have one of its roles (and its own sandbox targets). An administrator registers one on the server with `salsa principal keygen KEY_FILE` (which makes the key, mode 0600, and prints its public JWK) and `salsa principal add NAME --jwk JWK_FILE --role ROLE`. The agent's side is an agent file, `{\"url\": \"https://HOST:PORT\", \"principal\": NAME, \"key_file\": KEY_FILE, \"ca_file\": CA_FILE or null}` (relative paths are relative to the file; without a `ca_file`, the web PKI's roots are trusted), which `salsa exec`, `salsa job`, `salsa fs` and `salsa mcp` take from `--agent-file` or `$SALSA_AGENT_FILE`. `salsa serve --dev` has one principal, `dev`, which may use every target: at every start it makes a new key and writes it, with its agent file `dev-agent.json`, as `dev-agent-key.pem` in its state directory (`$XDG_STATE_HOME/salsa`, else `~/.local/state/salsa`, unless the server was started with `--state-dir`), both mode 0600, where the CLIs find them.\n- **A token:** `POST /oauth/token` (at the server's root, not under `/api/v1`) with a form body (`application/x-www-form-urlencoded`): `grant_type=client_credentials`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and `client_assertion`, a JWT signed by the principal's key with ES256 (`private_key_jwt`, RFC 7523) whose claims are `iss` and `sub` the principal's name, `aud` the token endpoint's URL (`https://HOST:PORT/oauth/token`), `exp` at most 300 s ahead, `iat`, and a `jti` never used before. The request also carries a `DPoP` header (RFC 9449): a proof, a JWT whose header is `{\"typ\": \"dpop+jwt\", \"alg\": \"ES256\", \"jwk\": THE_PUBLIC_KEY}` and whose claims are `htm` `POST`, `htu` the token endpoint's URL, `iat` (now, in seconds) and a new `jti`, signed by the key the token will be bound to. The answer is `{\"access_token\": TOKEN, \"token_type\": \"DPoP\", \"expires_in\": 600}`: a token valid for 10 minutes, bound to the proof's key. A refusal is OAuth's `{\"error\", \"error_description\"}`: `invalid_client` (401) for the assertion, `invalid_dpop_proof` (400) for the proof, or `invalid_request` or `unsupported_grant_type` (400).\n- **Every request** carries `Authorization: DPoP TOKEN` and a fresh `DPoP` proof by the same key, with `htm` the request's method, `htu` its URL (`https://`, its `Host`, its path, without the query), `iat` now (within 60 s of the server's clock), a `jti` never used before, and `ath`, the base64url (unpadded) SHA-256 of the token. A proof works once, so a retried request needs a new one, and a token is useless without its key.\n\nA request whose `Origin` header names another origin is refused first, with 403 `forbidden`. Then a missing or refused token or proof is 401 `unauthenticated`, with a `WWW-Authenticate` header: `DPoP algs=\"ES256\"` when the request has no DPoP token at all; `DPoP error=\"invalid_token\", algs=\"ES256\"` when the token is malformed, expired, from another server or its principal was removed (get a new one); and `DPoP error=\"invalid_dpop_proof\", algs=\"ES256\"` when the proof is missing, wrong or used before.\n\n**Requests.** Bodies are JSON objects, sent with `Content-Type: application/json`. An unknown field is `invalid_request`, and `null` in an optional field means the same as leaving the field out. A body over 256 KiB (262,144 bytes) is refused with HTTP 413, except fs_write's, which may be up to 5 MiB (5,242,880 bytes). The server validates the whole request before it does anything. JSON Schema's `maxLength` counts characters, so limits in bytes (of UTF-8) are stated in the descriptions; for ASCII text the two are the same.\n\n**Responses.** Every field of a response body is always present, and `null` stands for \"none\". Every error response of the agent operations, that is every status but 200, 201 and 204 (an unknown path's 404 included), has exactly the body `{\"error\": {\"code\": \"\u2026\", \"message\": \"\u2026\", \"retryable\": false}}`. `message` is for people and is never empty. `retryable` is true only for `target_unavailable`, `recording_behind`, `rate_limited`, `control_revoked`, `paused`, `observer_required`, `busy` and `store_away`. The operations under the conventions (below) answer the same codes as problem details instead, and add six of their own: `precondition_required`, `stale`, `exists`, `recording_invalid`, `history_unavailable` and `step_up_required`. The codes and their statuses:\n- `unauthenticated` (401): the access token or its DPoP proof is missing or refused (see Authentication).\n- `forbidden` (403): a foreign `Origin`. Under the conventions also a browser's request without the `Sec-Fetch-Site` it needs (see Browsers), and (see Administration) a caller who isn't an admin of the server, on the `/admin/` operations, or a write or delete of a target from --dev's config file; (see People) an admin turning off their own account or taking away their own admin role; (see Passkeys) a passkey operation's caller who isn't a person who signed in, an addition over 600 s after the sign-in, or a local account's last passkey; and (see Recordings) a recording the caller may not read, an unknown id included.\n- `permission_denied` (403): the target's account may not read or write the path (fs_read, fs_write).\n- `target_denied` (403): the server's destination policy doesn't allow connecting to the target's address (a link-local, metadata or unspecified address, or Salsa's own listener). For an agent's sandbox target it also allows only what the server's `[sandboxes]` lists: a server without it allows none, an address it doesn't list is refused (`unlisted`), and so is a listed name's private address (`private`); and a sandbox target past its TTL is refused.\n- `policy_denied` (403): Salsa's agent policy (`salsa policy`) refused the action, or holds it for a person's confirmation, which only the MCP tools can ask for (and no one gives a service principal's). Opening a session, running a command, writing to a job, reading or writing a file, observing a desktop and acting on it are each decided. Don't retry it: tell the user.\n- `agent_killed` (403): a person stopped this agent (from Salsa's page, or with `salsa agent kill`): every request is refused, first, until a person lifts the kill; a request in flight when the kill landed ends with it too. Don't retry it: stop, and tell the user.\n- `control_revoked` (403, retryable): a person took control of the session from Salsa's page (Take over), so the agent's calls on it are refused until the person hands it back: wait_event waits for that.\n- `paused` (403, retryable): a person paused the agent on the session (or its own request for a person holds it): its acting calls are refused, and its reads go on, until it is handed back or the request ends: wait_event waits for that. request_human asks a person to take over.\n- `observer_required` (403, retryable): Salsa's agent policy lets the call go only while a person watches the session in a visible tab (a permit annotated `@require_observer`), and no one does: nothing ran. Ask a person to watch the session in Salsa (a desktop, or one of a shell session's terminal jobs, from their Inbox) and to keep that tab in view, then send the call again.\n- `invalid_request` (400, or 413 for a body over its limit): malformed JSON, an unknown field, a value of the wrong type or out of range.\n- `not_found` (404): an unknown target or path, a job the target doesn't have, a file or directory that doesn't exist, or a `sudo_secret_ref` with no vault secret of that name bound to the session's target.\n- `session_expired` (410): no open session has the handle (it was closed, it was suspended for a day, it failed, or it never existed). Open a new one; jobs survive their session.\n- `precondition_failed` (409): the request conflicts with the state of the session or the job, or (target_register) another target has the name, or the principal already has 16 sandbox targets; nothing happened.\n- `out_of_bounds` (400): an `offset` past the end of a job's output, or a point or region outside its space (observe, act).\n- `target_unavailable` (503, retryable): the target can't be reached, it refused an SSH channel, or the connection broke during the request.\n- `recording_behind` (503, retryable): the session's recording is behind, and the server's `[recording] mode` is `fail_closed`: the session's actions (shell_run, shell_write with `chars`, `eof` or `signal`, fs_write, and a desktop's act) are held, refused without doing anything, now or later. Reads (a desktop's observe included), polls and waits carry on. Try again in a few seconds; if the recording stays behind twice as long (`freeze_after_s`, 30 s by default, then 60 s), the session ends and its handle is `session_expired`.\n- `host_key_mismatch` (502): the target's host key isn't the one the server's config pins (nor certified by its host CA), or a WebSocket target's server certificate doesn't verify: it isn't the target's `cert_sha256`, or, without one, it doesn't chain to a public CA or doesn't name the URL's host.\n- `auth_failed` (502): the target refused every method the session could use: its certificate, then its vaulted password (the target's `password_ref`, a vault secret bound to it) if it names one, and never keyboard-interactive, since agent sessions don't answer prompts (the message says so when that is what the target wanted). A `password_ref` with no secret bound to the target is also `auth_failed`, before anything connects. On a WebSocket target it is also its HTTPS front answering the upgrade 401 or 403 (a missing or wrong header value, such as E2B's traffic access token), a header naming a vault secret that isn't bound to the target, or a header value that isn't 1-1,024 printable ASCII bytes.\n- `store_away` (503, retryable): the server can't reach its store, the database it keeps its targets, people and audit log in (its Postgres stopped or can't be reached), or the store was busy for longer than the server waits for it (5 s: a SQLite file whose disk stalled, or that another process held), and the request needed it: nothing happened. Sessions already open go on meanwhile. Try again in a few seconds; the server carries on by itself once the store is back.\n- `internal` (500): anything else, such as a target that lacks a tool jobs need.\n- `busy` (503, retryable): too many launches are in progress (launch_create), or passkey ceremonies (passkey_registration_start); or, where several nodes serve one Salsa, the node that holds the session or the run didn't answer the node the call reached. Try again shortly.\n- `precondition_required` (428; problem details only): an edit without its precondition: `If-Match`, or for a `PUT` that creates, `If-None-Match: *` (see Edits). Nothing changed.\n- `stale` (412; problem details only): an edit's `If-Match` isn't the resource's current tag: it changed since it was read. Read it again; nothing changed.\n- `exists` (412; problem details only): a `PUT` with `If-None-Match: *` names a resource that exists. Nothing changed.\n- `step_up_required` (403; problem details only): an admin's risky change (see Step-up) needs a passkey the person used in the last 600 s, and this sign-in session has none. Nothing changed: step up with a passkey, then send it again.\n- `recording_invalid` (409; problem details only): the recording fails verification (its header, a segment's seal or its place in the chain, or an anchor that holds it): `recording_cast`, `recording_records`, `recording_lines` and `recording_video` send nothing of it. `detail` gives the reason.\n- `history_unavailable` (409; problem details only): `recording_lines` can't read the skipped lines: the recording is an agent's or a desktop's, its session has ended (play its recording instead), or it lost records before the lines.\n- `rate_limited` (429, retryable): the agent is over one of the server's `[limits]`: its calls a minute (every request counts, this document's included), its open sessions (an open that would make a new one), or its running and queued jobs (a shell_run); or the server is at its frame budget's `[budget] desktops`, the desktop sessions it runs at once, for an open of a vnc or rdp target (`limit` `desktops`, `Retry-After: 5`). Nothing ran. The response's `Retry-After` header gives the seconds to wait, and the message ends with them (`retry after S s`).\n\n**Sessions and jobs.** A session is one SSH connection to a target, and belongs to the service principal that opened it and to its run: another principal never sees it, its handle is `session_expired` for anyone else, and its `open_key` names it only for its own principal. Every call of this API is in the unnamed run; an MCP session opened with a `run_id` `RUN/LANE` belongs to run RUN, and is `session_expired` here. A job is a shell command that runs on the target detached from that connection: its output and exit status are kept on the target, in `$HOME/.salsa/jobs/<job>/`, for a day (the server's `[jobs] ttl_s`) after it ends. A job therefore outlives the session that started it and a restart of the server. It belongs to the principal and the run of the session that started it, as the server's store records: only that principal's sessions on the same target, in the same run, reach it by its id, after a restart too. Any other session gets 404 `not_found`, exactly as for a job the target doesn't have. A session that idled out is suspended and resumes at its next call: the first success for it after that (session_open's reuse of its `open_key` too) carries the header `Salsa-Resumed: true`, and no other response has it. A resumed session is a new connection to the target; jobs run detached, so its jobs go on. MCP shares the flag: whichever answers first after a resume says it (MCP's result ends with `\"resumed\": true`).\n\n**Files.** fs_read and fs_write read and write files on the target over SFTP, on the session's own SSH connection, as the target's account. Paths are absolute, and symlinks are followed. fs_read returns a window of a file and the whole file's sha256; fs_write replaces the file, or applies an edit, only while `if_match` still names that sha256, and writes atomically, through a temporary file and a rename.\n\n**Recording.** Every session is recorded by the server: every call made on it (its method, path, `traceparent` header and body) and the reply the agent got (its status, `Content-Type` and body), byte-exact, and the output of every job it runs, masked as results mask it. No other header is recorded. An administrator lists, verifies, exports and plays recordings with `salsa recording`, and the recordings' operations read them (see Recordings).\n\n**Root.** shell_run's `sudo` runs the command through the target's sudo, and `sudo_secret_ref` names a vault secret bound to the target (`salsa secret set NAME --target TARGET`, read when the job starts) that the server answers sudo's password prompt with, without the secret ever appearing in a command line, an environment, a file, a log or a result: every secret bound to the session's target is masked with `*`s in every job's output.\n\n**Conventions.** Every operation from `me` on follows these rules; they are the operations whose error responses are problem details (`me`, `target_list`, `target_get`, `launch_create`, `ticket_redeem`, and Administration's seven: `admin_target_list`, `admin_target_get`, `admin_target_put`, `admin_target_delete`, `admin_secret_list`, `admin_secret_put` and `admin_secret_delete`, a person's `preferences_get` and `preferences_put`, a person's own passkeys, `passkey_list`, `passkey_registration_start`, `passkey_create` and `passkey_delete`, People's five, `admin_user_list`, `admin_user_get`, `admin_user_put`, `admin_user_delete` and `admin_role_list`, Recordings' nine, `recording_list`, `recording_get`, `recording_cast`, `recording_records`, `recording_lines`, `recording_video`, `recording_checkpoint`, `recording_trajectory` and `recording_image`, Live sessions and the audit log's five, `live_session_list`, `live_session_thumbnail`, `admin_live_session_end`, `audit_list` and `audit_export`, and agents' access's eleven, `admin_principal_list`, `admin_principal_get`, `admin_principal_needs`, `admin_principal_put`, `admin_principal_delete`, `admin_policy_get`, `admin_policy_put`, `admin_policy_check`, `admin_kill_list`, `admin_agent_kill` and `admin_agent_lift`, and agents' access for admins' six, `admin_client_list`, `admin_client_put`, `admin_client_delete`, `admin_connector_token_list`, `admin_connector_token_revoke` and `admin_settings_get`, and a person's own agents' access's seven, `app_list`, `app_revoke`, `connector_token_list`, `connector_token_create`, `connector_token_revoke`, `agent_kill` and `agent_lift`, and the consent page's two, `authorization_request_get` and `authorization_request_decide`, and agent runs' fifteen, `admin_provider_list`, `admin_provider_put`, `admin_provider_delete`, `admin_provider_test`, `provider_list`, `run_list`, `run_create`, `run_events`, `run_stop`, `run_confirmation`, `run_decide`, `run_message`, `run_ask_again`, `run_wake` and `run_done`, and the lease of a person's agents' sessions, `agent_session_lease`, and a person's agents' confirmations and live sessions' six, `approval_list`, `approval_get`, `approval_decide`, `approval_screen`, `agent_session_list` and `waiting_get`, and host trust's one, `admin_host_fetch`, and people before their first sign-in's four, `admin_invitation_list`, `admin_invitation_create`, `admin_invitation_withdraw` and `admin_email_grant`, and a client target's enrolment code, `admin_target_client_code`, and the mail server's four, `admin_mail_get`, `admin_mail_put`, `admin_mail_delete` and `admin_mail_test`, and the instance's nodes' three, `admin_node_list`, `admin_node_drain` and `admin_node_undrain`, and what needs an admin, `admin_operations_get`, and home's recent targets, `recent_target_list`, and skills' six, `skill_list`, `skill_get`, `skill_versions`, `skill_put`, `skill_delete` and `skill_draft`, and a person's browsers that notifications reach, `push_subscription_list`, `push_subscription_create` and `push_subscription_delete`, and a person's links in chats, `chat_link_get`, `chat_link_code` and `chat_link_delete`, and a person's own terminal session's files, `session_file_download` and `session_file_upload`, and a person's own live session shared, `live_session_share`, and a person's Ask about their own desktop's screen, `live_session_ask_get` and `live_session_ask`, and the folders of targets' seven, `target_group_list`, `admin_target_group_list`, `admin_target_group_get`, `admin_target_group_put`, `admin_target_group_move`, `admin_target_group_delete` and `admin_target_group_set`, a target's rename, `admin_target_rename`, and enrolment keys' six, `admin_client_key_list`, `admin_client_key_make`, `admin_client_key_revoke`, `admin_client_waiting_list`, `admin_client_admit` and `admin_client_refuse`, the Salsa clients' updates, `admin_client_updates_get`, a target's connection tested, `admin_target_test`, and Salsa's SSH user CA, `admin_ssh_user_ca_get`, and a target's field templates, `admin_field_template_list`, `admin_field_template_put` and `admin_field_template_delete`, and speech to text's three, `admin_speech_get`, `admin_speech_put` and `speech_transcribe`, so far). The agent operations above keep the envelope, and so does an unknown path's 404, which belongs to no operation.\n- **Errors** are RFC 9457 problem details, `Content-Type: application/problem+json`, with the schema `Problem`: `{\"type\": \"about:blank\", \"title\", \"status\", \"detail\", \"code\", \"retryable\", \"errors\"}`, every member always present. `type` is always `about:blank`: switch on `code`, which is one of the codes above. `title` is the status's reason phrase (RFC 9110), `status` the response's, and `detail` is for people and never empty (`rate_limited`'s ends `; retry after S s`, as the `Retry-After` header says). `retryable` is as above. `errors` is a non-empty list of `FieldError` exactly when `code` is `invalid_request`: `{\"in\": \"query\" | \"path\" | \"body\", \"name\", \"detail\"}`, `name` being the parameter's name or a JSON Pointer (RFC 6901) into the body (`/target`; `\"\"` is the whole body, as for a body that isn't a JSON object or is over its limit). Every rule the request breaks is listed.\n- **Lists** answer `{\"items\": [...], \"next_cursor\": STRING | null}`. `limit` (1\u2013200, default 50) bounds `items`. `cursor` is a previous answer's `next_cursor`, opaque and at most 512 bytes; `null` means there is no more. Items come in a stable order the operation states. A cursor belongs to the query it came from: one used with other filters is 400 `invalid_request` naming `cursor`.\n- **Filters** are query parameters named after the field they filter (`kind`); `q` searches text. A parameter the operation doesn't name, or one given twice, is 400 `invalid_request` naming it: so is any query on an operation that takes none (`me`, `target_get`, `launch_create`, `ticket_redeem`, the admin's but its lists, both preferences operations, the passkey operations but `passkey_list`, `recording_get` and `recording_cast`, `live_session_thumbnail`, `live_session_share`, `live_session_ask_get`, `live_session_ask` and `admin_live_session_end`).\n- **Edits.** A resource's `GET` answers a strong `ETag`, which its representation's `etag` member repeats (a list's items too, so a client edits from a list without reading each item). An edit (`PUT`, `PATCH` or `DELETE`) needs `If-Match` with it, or for a `PUT` that creates, `If-None-Match: *`: without either it is 428 `precondition_required`, with a stale tag 412 `stale`, and a create whose name is taken 412 `exists`. `If-Match: *` matches any existing resource; a weak tag or a list of tags never matches.\n\n**Browsers.** A browser calls these operations with its sign-in session, the security scheme `session`; an operation takes it only when its own `security` names it. What a person does in the web application does (some of it, such as the passkey operations and a person's confirmations, takes it alone); the operations an agent works a session with (`session_open`, `shell_run`, `observe`, `act` and the like), `target_register`, `target_remove`, `ticket_redeem` and the embed backend's never do. In login mode the session is the cookie `__Host-salsa_session`, which a page gets by signing in through the sign-in routes, at the server's root (not under `/api/v1`), each of which answers a browser and sets or reads its cookie: `GET /auth/methods` says which sign-ins the server has, `{\"oidc\": BOOLEAN, \"first_run\": BOOLEAN}` (an identity provider, and first run open); `GET /auth/oidc/start` with `return_to`, a path under `/app/` to come back to, redirects to the identity provider, whose callback sets the cookie and redirects to that path (without an identity provider, both send the browser to `/app/sign-in?login_error=login_unavailable`, and a user an admin turned off comes back with `login_error=login_disabled`); `POST /auth/passkey/start` answers a discoverable passkey sign-in's options and its ceremony, and `POST /auth/passkey/finish` with the assertion's `toJSON()` sets the cookie (204; 401 when it doesn't verify, 403 for a user turned off); `POST /auth/setup/start` and `POST /auth/setup/finish` complete first run (see People) with the code `salsa serve` printed, an email, a name and a passkey, and sign the new admin in; `POST /auth/invite/start` and `POST /auth/invite/finish` use an invitation's link (see People) with its code and a new passkey, and sign the invited person in; `POST /auth/logout` signs out. Such a request needs `Sec-Fetch-Site: same-origin` (or, for a `GET`, `none`: a typed URL), else 403 `forbidden`, a missing header included; then a cookie that names no live session is 401 `unauthenticated`. With `--dev` there is no sign-in: a same-origin request with no credentials is the dev user. A request with an `Authorization` header is authenticated by it alone, as DPoP, and never by the cookie: on an operation that doesn't take `dpop` it is 401. Kills and `[limits]` apply to DPoP principals only: a person's calls aren't an agent's, and aren't recorded as one's. `ticket_redeem` takes no credentials at all: its launch code is the credential (in login mode it still needs `Sec-Fetch-Site: same-origin`). A page launches with `launch_create`, then redeems the code with `ticket_redeem` and its own key, and connects to the ticket's `url`, as `@salsa/client` does.\n\n**Administration**. The operations under `/admin/` manage the server: the inventory's targets (`admin_target_list`, `admin_target_get`, `admin_target_put`, `admin_target_delete`), each one `TargetSettings` document, and the vault's secrets (`admin_secret_list`, `admin_secret_put`, `admin_secret_delete`). They take `dpop` or `session`, and only an admin may call them: --dev's browser and dev principal, and in login mode a user or service principal with one of the roles the config's `[admin] roles` names (`[\"admin\"]` without the table; `salsa user grant EMAIL admin`), from its next request; a hosted MCP client or a connector token never is. Anyone else is 403 `forbidden` before anything else is read. Targets come from three sources: `api` (written here) and `cli` (`salsa target add`) are edited alike through either; `config` (--dev's config file) is listed and read, but a write or delete is 403, as the file would overwrite it; agents' sandbox targets are never listed or read (404). A secret's value is never read back: lists and answers give its name, targets and time, and every write carries a value, so no request binds an existing value to another target. The keys process writes the vault at the edge's request. What a host presents for its trust is fetched for a pin with `admin_host_fetch` (`/admin/host-fetch`): an ssh target's host key or an rdp target's certificate, reached through the dialer under the destination policy, as a session reaches a target, and audited (`target.fetched`). Nothing is stored or trusted by it: the admin checks what it answers and puts it in the target's `host_trust` or `cert_sha256`. A saved target's connection is tried with `admin_target_test` (`/admin/targets/{name}/test`) as a session opens it, through the dialer with the target's credentials, and audited (`target.tested`): it answers which steps passed (the host reached, its key or certificate trusted, its credentials taken) and why one failed. A target's field templates (`admin_field_template_list`, `admin_field_template_put`, `admin_field_template_delete`, under `/admin/targets/{name}/templates`) are the fields an agent's `type_secret` may type into without a person, where the policy allows it: each is made from an approval of a `type_secret` on the target that a person confirmed, and an act's field matches it while the template's field holds it and the screen shows the tiles that approval bound; the decision's `context.template` names the one that matched. A client target (a vnc target whose address is `ClientAddress`) is a computer whose Salsa client dials out to the server, so it needs no inbound port: `admin_target_client_code` makes the one-time code that enrols it, and an `AdminTarget`'s `client` says whether a computer enrolled and its client is connected.\n\n**Step-up**. In login mode a person's risky change as an admin needs a passkey they used in the last 600 s: `admin_policy_put`, `admin_secret_put`, `admin_secret_delete`, `admin_field_template_put`, `admin_field_template_delete`, `admin_user_put`, `admin_user_delete`, `admin_email_grant`, `admin_invitation_create`, `admin_principal_put` and `admin_principal_delete`. Without one it is 403 `step_up_required`, after the admin check and before anything else is read. A passkey sign-in counts for 600 s; an identity provider's sign-in doesn't. A step-up is `POST /auth/step-up/start` (with the session cookie: the options for `navigator.credentials.get`, with the person's own passkeys allowed, and a ceremony; 403 for a person with no passkey, who adds one first) and `POST /auth/step-up/finish` with `{\"ceremony\", \"credential\"}` (the credential's `toJSON()`): 204, and this sign-in session counts as stepped up for 600 s. Service principals and --dev's are never asked; kills and ending a live session never step up, and of the reads only seeing someone else's screen does (their recording, their live session, its thumbnail). `[admin] step_up = false` turns it off.\n\n**Passkeys**. A person who signs in adds and removes their own passkeys: `passkey_registration_start` answers the options for `navigator.credentials.create` and a ceremony (single use, 300 s), `passkey_create` finishes it with the credential's `toJSON()`, `passkey_list` lists them, and `passkey_delete` removes one by its tag. They take the session scheme alone, since WebAuthn needs a person at a browser: a DPoP caller is 401, and --dev's browser, which isn't a person who signs in, is 403. A passkey is added within 600 s of signing in (else 403: sign in again). Another person's passkey is 404, as one that doesn't exist. A local account (first run's) keeps at least one passkey, its only way to sign in: its last is 403. A passkey added is audited as `passkey.added`, and one removed as `passkey.removed`.\n\n**People**. An admin lists the people who have signed in (`admin_user_list`, `q` searching emails and names), reads one (`admin_user_get`), and sets their roles and whether they are turned off (`admin_user_put`, one `UserSettings` document by its tag); `admin_role_list` lists each role with the emails, service principals and targets that hold it. Roles are granted to an email, as `salsa user grant` grants them: a user's roles are their verified email's grants, so an identity provider's user and a local account with the same verified email hold the same roles, and a user without a verified email holds none. A `PUT` never makes or removes a user. Turning a user off ends their sign-in sessions and, before the answer, every session they and their agents have open (SWP's `Closed` with reason `revoked`); until they are turned on, they can't sign in, hold no roles (so no target and no admin rights), and their hosted MCP clients' and connector tokens' calls are refused (401 at `/mcp`). Turning them on undoes only the refusal: their grants were never removed. The self rule: a user can't turn off their own account or take away their own last admin role, also through another user with the same verified email (403); another admin, a service principal or the CLI can. Every change is audited as its caller (`role.granted`, `role.revoked`, `user.disabled`, `user.enabled`, `user.removed`). **Removing a user** (`admin_user_delete`, by their tag) deletes the account: their email's roles are revoked, their passkeys, sign-in sessions, connected apps and connector tokens go with it, and what they and their agents have open ends as when they are turned off; the audit log and their recordings stay. **The kinds of admin** (`Role.kind`, `Me.admin`, `Me.sysadmin` and `Me.auditor`): a role of `[admin] roles` makes an admin, who has every operation; a role of `[admin] sysadmin_roles` a sysadmin, who has the admin's operations and none of what an auditor reads, and watches no one else's session; and `[recording] auditor_role` an auditor, a user who reads every recording, the audit log and the live sessions and changes nothing. Only an admin gives or takes away a role of one of these kinds, by any operation that does (`admin_user_put`, `admin_user_delete`, `admin_email_grant`, `admin_invitation_create`, `admin_principal_put`, `admin_principal_delete`), or turns off or on a user who holds one: a sysadmin's is 403 `forbidden`. **First run:** a login-mode server that has never been set up, and where no grant and no service principal holds a role of `[admin] roles` (`[\"admin\"]` without the table), prints one link on stderr when it starts, `PUBLIC_URL/app/setup#code=CODE`, the code in the fragment (20 symbols, made at each start; the store keeps its SHA-256 alone, so that any node of a cluster takes it, and on a cluster one node prints the link). With it, `POST /auth/setup/start` and `POST /auth/setup/finish` make the first admin: a local account (issuer `local`) with the email and name given, taken as verified, its passkey, and the grant of the first admin role to the email, in one transaction (`setup.completed`, audited as the new account). It never opens again once completed, and a grant of an admin role (`salsa user grant`) closes it before then. **People before their first sign-in**: an admin invites a person to a local account by email (`admin_invitation_create`), with a link shown once, `PUBLIC_URL/app/invite#code=CODE`, valid seven days; with it, `POST /auth/invite/start` (the code) and `POST /auth/invite/finish` (a new passkey) make the account, grant the invitation's roles to its email and sign the person in, once. `admin_invitation_list` lists the invitations not yet used, and `admin_invitation_withdraw` withdraws one. `admin_email_grant` grants roles to an email before anyone signs in with it.\n\n**Recordings**. Every session is recorded by the server: a person's terminal (`terminal`), an agent's shell session (`agent`, its calls, replies and jobs) and a person's or an agent's desktop (`desktop`). `recording_list` lists them, `recording_get` reads one with its verification, and `recording_cast`, `recording_records`, `recording_lines` and `recording_video` read its content. An embedder's page reads a recording from Salsa itself with a playback grant its backend asks for (`embed_playback`; the security scheme `playback`), with CORS for the origins `[embed] origins` lists. **Who reads which:** --dev's browser and dev principal, an admin (see Administration) and a user holding the role `[recording] auditor_role` (`auditor` without the table) read every recording; any other user reads their own and their hosted MCP clients', connector tokens' and agent runs'; any other service principal its own and its agent runs' (an embedder's backend plays what its agents did); any other principal its own. `me`'s `auditor` says whether the caller reads every one. An auditor who isn't an admin changes nothing. To a caller who doesn't read every recording, another's recording, an unknown id and a malformed one are 403 `forbidden` alike, so ids can't be probed; to one who does, an unknown or malformed id is 404. **The list** filters by `q` (the target, the principal's id or `who`, ASCII case-insensitive), `principal` (a user's id also finds their agents'), `target`, `kind`, `since` and `until` (instants: `started_at` at or after `since`, before `until`), combined with AND; it lists only what the caller reads (a filter naming another's principal finds nothing), newest first by `started_at` then `id`, paged by the cursor, and verifies nothing. **Verification:** `recording_get` verifies the whole recording and checks it against every anchor that holds it, as `salsa recording verify` does, and answers the result: a recording that fails reads with `ok` false and the reason, and plays nothing (its content is 409 `recording_invalid`). Content is verified, whole and against its anchors, before a byte is sent. **Binary answers:** `recording_cast` answers `application/x-asciicast` (asciicast v2, a terminal's or an agent's) and `recording_records` `application/vnd.salsa.records` (Salsa's records format, any kind; see the operation), and `recording_video` `video/mp4` (a desktop's video, by ranges; see the operation); `@salsa/api` answers them as the `Response`, unread. `recording_lines` reads a live terminal session's skipped lines (its gaps). **Audit:** each 200 of `recording_cast`, `recording_records` and `recording_lines`, and each request of `recording_video` from its first byte, is audited as `recording.played` with its format; the list, a recording's verification and a refusal aren't.\n\n**Live sessions and the audit log**. `live_session_list` lists every session running now, a person's and an agent's, with whose it is (`who`), where (`target`), since when (`started_at`) and who is attached (`participants`); a client follows sessions as they start and end by reading it again. `live_session_thumbnail` answers one's thumbnail, a desktop's newest still (`image/jpeg`) or a terminal's screen as text (`text/plain`), with its age in the header `Salsa-Age-Ms`; reading a desktop's asks it for stills, at most two a second, for the next five seconds, so a client that reads it every second sees a changing desktop at most about a second old. An admin ends one with `admin_live_session_end`: its people see `Closed` with the reason `ended_by_admin`. An admin watches another person's session by launching with `{\"join\": ID}` (`launch_create`): they attach as a viewer, which the session's participant list names to everyone in it, and the join is audited as `session.watched`. `audit_list` reads the audit log newest first, filtered by `action` (one, or a family: `session.`), `actor` (an id, or a user's email), `subject`, `since` and `until`; `audit_export` answers what the same filters find as JSON Lines (`application/jsonl`, `@salsa/api` answers it as the `Response`, unread), oldest first, and is audited as `audit.exported`. **Who reads them:** --dev's browser and dev principal, an admin, and a user holding `[recording] auditor_role` (`me`'s `auditor` is true for each); an auditor who isn't an admin reads them and changes nothing. Anyone else is 403 `forbidden`.\n\n**Preferences**. `preferences_get` and `preferences_put` read and replace the caller's own preferences at `/me/preferences`, one `Preferences` document: the keyboard's escape chord (`escape_chord`), the keyboard layout a desktop session uses (`keyboard_layout`), whether Cmd acts as Ctrl on an Apple platform (`cmd_as_ctrl`), whether new desktops start muted (`muted`) and new terminals in screen-reader mode (`screen_reader`), and whether the web application's home shows the targets the person opened last (`recent_targets`), which news of their agent runs notifies them (`notify`), whether Ctrl+K opens the web application's command palette (`palette_key`), and whether a click or a key on an agent's desktop the person watches takes it over (`input_takes_over`). They are the principal's by its id alone: --dev's browser and dev principal share `dev`'s, a user has their own, and so does a service principal; a hosted MCP client or a connector token has none (403 `forbidden`). They always exist: until the first write they are the schema's defaults, with `updated_at` null, so neither operation answers 404 or 201, and a `PUT` takes `If-Match` (`*` or the tag you read), never `If-None-Match: *` alone (412 `exists`). Salsa's web application applies a saved `escape_chord` and `cmd_as_ctrl` to its open sessions at once, and the other members to the sessions it opens afterwards. The theme isn't among them: it is the browser's own choice, kept on the device. A write isn't audited, since preferences change no one's access.\n\n**Recent targets.** `recent_target_list`, at `/me/recent-targets`, answers the targets the signed-in person (or --dev's browser) opened last, newest first: read from the audit log's `session.opened` entries whose actor is the caller and whose kind is `terminal` or `desktop` (a person's own sessions, not an agent's), each target once, at its newest open, and only the targets the caller may use now (as `target_list` lists them). So they follow the person to another browser and a new sign-in. It takes the session scheme alone, and a session's open appears once its audit entry is written.\n\n**Agents' access.** An admin manages the service principals (`admin_principal_list`, `admin_principal_get`, `admin_principal_put` and `admin_principal_delete`, at `/admin/principals`): each is a name, a public key and roles, its settings one `PrincipalSettings` document by tag, as a target's are. Salsa's web application makes a principal's key in the browser and offers its agent file and key to save. The per-action policy in force (`admin_policy_get`), a check of one (`admin_policy_check`) and its next version (`admin_policy_put`, by tag) are at `/admin/policy`. The kill switch: `admin_kill_list` reads the kills in force, and `admin_agent_kill` and `admin_agent_lift` kill any agent and lift any kill, at `/admin/agents/{id}/kill` and `/lift`. Each change is audited as its caller.\n\n**Agents' access for admins.** An admin also manages the hosted MCP clients (`admin_client_list`, `admin_client_put` and `admin_client_delete`, at `/admin/clients`): each, registered or CIMD, with every person's grant to it and that grant's agent, which `admin_agent_kill` takes; a pre-registration, as `salsa client add`, and a removal with its grants, as `salsa client remove`. Every person's connector tokens are at `/admin/connector-tokens` (`admin_connector_token_list`, and `admin_connector_token_revoke`, by tag). The server's settings, read-only (`admin_settings_get`, at `/admin/settings`): the budgets (`[limits]`, `[budget]`) and the rest of the configuration the server started with, never a secret. Each change is audited as its caller.\n\n**A person's own agents' access.** A person who signs in manages what acts for them: the hosted MCP clients they consented to (`app_list`, and `app_revoke`, which ends the app's tokens and its open sessions), their connector tokens (`connector_token_list`; `connector_token_create`, whose answer is the one time the token is shown; and `connector_token_revoke`), each revoke by the item's tag (`If-Match`), as an edit is, and their own agents' kill switch (`agent_kill` and `agent_lift`, at `/me/agents/{id}/kill` and `/lift`, by the agent id each app and token carries). They take the session scheme alone: what acts for a person is the person's to manage, so a DPoP caller is 401, and --dev's browser, which has no apps or tokens, is 403 (its `dev` agent may still be killed and lifted). Another person's app, token or agent is 404, as one that doesn't exist. A kill an admin made (`admin_agent_kill`, `salsa agent kill`) is lifted by an admin only. Each change is audited as its caller.\n\n**Skills.** A person teaches Salsa a repeatable task once, in writing: a skill (`skill_list`, `skill_get`, `skill_put` and `skill_delete`, at `/skills`) is a name, a description, instructions in Markdown, the targets it may use (each one its writer may use, when it is added) and the names of its inputs. Its owner and an admin change it, by tag, and each change counts its version up; an admin shares it with roles. A person sees their own, those shared with a role of theirs, and, as an admin, every one; any other is 404, as one that doesn't exist. `run_create` starts a run from one (`skill`, `inputs`): the model is told its instructions with the inputs filled in. Or a person teaches one by demonstrating it: `skill_draft` (at `/skill-drafts`) has the provider's model write a draft from what they did on a desktop, its steps and screens, for them to edit and save. Each change is audited as its caller.\n\n**Microsoft Teams.** A server with a Teams bot (`[teams]`: an Azure Bot whose messaging endpoint is `/teams/messages` at the server's root, not under `/api/v1`, which takes the Bot Framework's requests and their tokens alone) tells a person there what their runs need, as their browsers' notifications do, and lets them confirm a held action from its card; and a run's `message_person` sends a message to a Salsa user there (or to an address `[teams] other_recipients` allows, in the tenant's directory), held for its person by the policy (`person.message`). A person links their Teams account from Preferences (`chat_link_get`, `chat_link_code` and `chat_link_delete`, at `/me/chats/teams`, the session scheme alone): `chat_link_code` gives a code they send to the bot from Teams, `link CODE`, which links the Teams account that sends it. A link and an unlink are audited as the person (`chat.linked`, `chat.unlinked`).\n\n**Slack and Discord.** The same, in Slack (`[slack]`: a Slack app whose Events API and interactivity both point at `/slack/events` at the server's root, which takes requests that Slack's signing secret signed alone) and in Discord (`[discord]`: an application whose interactions endpoint is `/discord/interactions`, which takes interactions its Ed25519 key signed alone). A person links an account of either, or of Teams, from Preferences (`chat_link_get`, `chat_link_code` and `chat_link_delete`, at `/me/chats/{chat}`, the session scheme alone): the code goes to the bot in a direct message, `link CODE` on Slack, the `/link` command on Discord. A person's news goes to each chat they linked, and a run's `message_person` to a Salsa user goes to the chat they linked last."
+    "description": "Salsa's agent API: open a session on one of the server's configured targets, then run shell jobs on it, read their output, and read and write its files; or, on a vnc or rdp target, see its desktop and use its pointer and keyboard (observe, act). `salsa serve` serves it under `/api/v1` over HTTPS, in both modes: at its public URL in login mode, and on a loopback address with `--dev`, whose certificate is `tls/cert.pem` in salsa serve's state directory (trust exactly that file).\n\n**Authentication.** Every request acts for a principal. In login mode that is a service principal: an agent with a P-256 key of its own, which may use the targets that have one of its roles (and its own sandbox targets). An administrator registers one on the server with `salsa principal keygen KEY_FILE` (which makes the key, mode 0600, and prints its public JWK) and `salsa principal add NAME --jwk JWK_FILE --role ROLE`. The agent's side is an agent file, `{\"url\": \"https://HOST:PORT\", \"principal\": NAME, \"key_file\": KEY_FILE, \"ca_file\": CA_FILE or null}` (relative paths are relative to the file; without a `ca_file`, the web PKI's roots are trusted), which `salsa exec`, `salsa job`, `salsa fs` and `salsa mcp` take from `--agent-file` or `$SALSA_AGENT_FILE`. `salsa serve --dev` has one principal, `dev`, which may use every target: at every start it makes a new key and writes it, with its agent file `dev-agent.json`, as `dev-agent-key.pem` in its state directory (`$XDG_STATE_HOME/salsa`, else `~/.local/state/salsa`, unless the server was started with `--state-dir`), both mode 0600, where the CLIs find them.\n- **A token:** `POST /oauth/token` (at the server's root, not under `/api/v1`) with a form body (`application/x-www-form-urlencoded`): `grant_type=client_credentials`, `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and `client_assertion`, a JWT signed by the principal's key with ES256 (`private_key_jwt`, RFC 7523) whose claims are `iss` and `sub` the principal's name, `aud` the token endpoint's URL (`https://HOST:PORT/oauth/token`), `exp` at most 300 s ahead, `iat`, and a `jti` never used before. The request also carries a `DPoP` header (RFC 9449): a proof, a JWT whose header is `{\"typ\": \"dpop+jwt\", \"alg\": \"ES256\", \"jwk\": THE_PUBLIC_KEY}` and whose claims are `htm` `POST`, `htu` the token endpoint's URL, `iat` (now, in seconds) and a new `jti`, signed by the key the token will be bound to. The answer is `{\"access_token\": TOKEN, \"token_type\": \"DPoP\", \"expires_in\": 600}`: a token valid for 10 minutes, bound to the proof's key. A refusal is OAuth's `{\"error\", \"error_description\"}`: `invalid_client` (401) for the assertion, `invalid_dpop_proof` (400) for the proof, or `invalid_request` or `unsupported_grant_type` (400).\n- **Every request** carries `Authorization: DPoP TOKEN` and a fresh `DPoP` proof by the same key, with `htm` the request's method, `htu` its URL (`https://`, its `Host`, its path, without the query), `iat` now (within 60 s of the server's clock), a `jti` never used before, and `ath`, the base64url (unpadded) SHA-256 of the token. A proof works once, so a retried request needs a new one, and a token is useless without its key.\n\nA request whose `Origin` header names another origin is refused first, with 403 `forbidden`. Then a missing or refused token or proof is 401 `unauthenticated`, with a `WWW-Authenticate` header: `DPoP algs=\"ES256\"` when the request has no DPoP token at all; `DPoP error=\"invalid_token\", algs=\"ES256\"` when the token is malformed, expired, from another server or its principal was removed (get a new one); and `DPoP error=\"invalid_dpop_proof\", algs=\"ES256\"` when the proof is missing, wrong or used before.\n\n**Requests.** Bodies are JSON objects, sent with `Content-Type: application/json`. An unknown field is `invalid_request`, and `null` in an optional field means the same as leaving the field out. A body over 256 KiB (262,144 bytes) is refused with HTTP 413, except fs_write's, which may be up to 5 MiB (5,242,880 bytes). The server validates the whole request before it does anything. JSON Schema's `maxLength` counts characters, so limits in bytes (of UTF-8) are stated in the descriptions; for ASCII text the two are the same.\n\n**Responses.** Every field of a response body is always present, and `null` stands for \"none\". Every error response of the agent operations, that is every status but 200, 201 and 204 (an unknown path's 404 included), has exactly the body `{\"error\": {\"code\": \"\u2026\", \"message\": \"\u2026\", \"retryable\": false}}`. `message` is for people and is never empty. `retryable` is true only for `target_unavailable`, `recording_behind`, `rate_limited`, `control_revoked`, `paused`, `observer_required`, `busy` and `store_away`. The operations under the conventions (below) answer the same codes as problem details instead, and add six of their own: `precondition_required`, `stale`, `exists`, `recording_invalid`, `history_unavailable` and `step_up_required`. The codes and their statuses:\n- `unauthenticated` (401): the access token or its DPoP proof is missing or refused (see Authentication).\n- `forbidden` (403): a foreign `Origin`. Under the conventions also a browser's request without the `Sec-Fetch-Site` it needs (see Browsers), and (see Administration) a caller who isn't an admin of the server, on the `/admin/` operations, or a write or delete of a target from --dev's config file; (see People) an admin turning off their own account or taking away their own admin role; (see Passkeys) a passkey operation's caller who isn't a person who signed in, an addition over 600 s after the sign-in, or a local account's last passkey; and (see Recordings) a recording the caller may not read, an unknown id included.\n- `permission_denied` (403): the target's account may not read or write the path (fs_read, fs_write).\n- `target_denied` (403): the server's destination policy doesn't allow connecting to the target's address (a link-local, metadata or unspecified address, or Salsa's own listener). For an agent's sandbox target it also allows only what the server's `[sandboxes]` lists: a server without it allows none, an address it doesn't list is refused (`unlisted`), and so is a listed name's private address (`private`); and a sandbox target past its TTL is refused.\n- `policy_denied` (403): Salsa's agent policy (`salsa policy`) refused the action, or holds it for a person's confirmation, which only the MCP tools can ask for (and no one gives a service principal's). Opening a session, running a command, writing to a job, reading or writing a file, observing a desktop and acting on it are each decided. Don't retry it: tell the user.\n- `agent_killed` (403): a person stopped this agent (from Salsa's page, or with `salsa agent kill`): every request is refused, first, until a person lifts the kill; a request in flight when the kill landed ends with it too. Don't retry it: stop, and tell the user.\n- `control_revoked` (403, retryable): a person took control of the session from Salsa's page (Take over), so the agent's calls on it are refused until the person hands it back: wait_event waits for that.\n- `paused` (403, retryable): a person paused the agent on the session (or its own request for a person holds it): its acting calls are refused, and its reads go on, until it is handed back or the request ends: wait_event waits for that. request_human asks a person to take over.\n- `observer_required` (403, retryable): Salsa's agent policy lets the call go only while a person watches the session in a visible tab (a permit annotated `@require_observer`), and no one does: nothing ran. Ask a person to watch the session in Salsa (a desktop, or one of a shell session's terminal jobs, from their Inbox) and to keep that tab in view, then send the call again.\n- `invalid_request` (400, or 413 for a body over its limit): malformed JSON, an unknown field, a value of the wrong type or out of range.\n- `not_found` (404): an unknown target or path, a job the target doesn't have, a file or directory that doesn't exist, or a `sudo_secret_ref` with no vault secret of that name bound to the session's target.\n- `session_expired` (410): no open session has the handle (it was closed, it was suspended for a day, it failed, or it never existed). Open a new one; jobs survive their session.\n- `precondition_failed` (409): the request conflicts with the state of the session or the job, or (target_register) another target has the name, or the principal already has 16 sandbox targets; nothing happened.\n- `out_of_bounds` (400): an `offset` past the end of a job's output, or a point or region outside its space (observe, act).\n- `target_unavailable` (503, retryable): the target can't be reached, it refused an SSH channel, or the connection broke during the request.\n- `recording_behind` (503, retryable): the session's recording is behind, and the server's `[recording] mode` is `fail_closed`: the session's actions (shell_run, shell_write with `chars`, `eof` or `signal`, fs_write, and a desktop's act) are held, refused without doing anything, now or later. Reads (a desktop's observe included), polls and waits carry on. Try again in a few seconds; if the recording stays behind twice as long (`freeze_after_s`, 30 s by default, then 60 s), the session ends and its handle is `session_expired`.\n- `host_key_mismatch` (502): the target's host key isn't the one the server's config pins (nor certified by its host CA), or a WebSocket target's server certificate doesn't verify: it isn't the target's `cert_sha256`, or, without one, it doesn't chain to a public CA or doesn't name the URL's host.\n- `auth_failed` (502): the target refused every method the session could use: its certificate, then its vaulted password (the target's `password_ref`, a vault secret bound to it) if it names one, and never keyboard-interactive, since agent sessions don't answer prompts (the message says so when that is what the target wanted). A `password_ref` with no secret bound to the target is also `auth_failed`, before anything connects. On a WebSocket target it is also its HTTPS front answering the upgrade 401 or 403 (a missing or wrong header value, such as E2B's traffic access token), a header naming a vault secret that isn't bound to the target, or a header value that isn't 1-1,024 printable ASCII bytes.\n- `store_away` (503, retryable): the server can't reach its store, the database it keeps its targets, people and audit log in (its Postgres stopped or can't be reached), or the store was busy for longer than the server waits for it (5 s: a SQLite file whose disk stalled, or that another process held), and the request needed it: nothing happened. Sessions already open go on meanwhile. Try again in a few seconds; the server carries on by itself once the store is back.\n- `internal` (500): anything else, such as a target that lacks a tool jobs need.\n- `busy` (503, retryable): too many launches are in progress (launch_create), or passkey ceremonies (passkey_registration_start); or, where several nodes serve one Salsa, the node that holds the session or the run didn't answer the node the call reached. Try again shortly.\n- `precondition_required` (428; problem details only): an edit without its precondition: `If-Match`, or for a `PUT` that creates, `If-None-Match: *` (see Edits). Nothing changed.\n- `stale` (412; problem details only): an edit's `If-Match` isn't the resource's current tag: it changed since it was read. Read it again; nothing changed.\n- `exists` (412; problem details only): a `PUT` with `If-None-Match: *` names a resource that exists. Nothing changed.\n- `step_up_required` (403; problem details only): an admin's risky change (see Step-up) needs a passkey the person used in the last 600 s, and this sign-in session has none. Nothing changed: step up with a passkey, then send it again.\n- `recording_invalid` (409; problem details only): the recording fails verification (its header, a segment's seal or its place in the chain, or an anchor that holds it): `recording_cast`, `recording_records`, `recording_lines` and `recording_video` send nothing of it. `detail` gives the reason.\n- `history_unavailable` (409; problem details only): `recording_lines` can't read the skipped lines: the recording is an agent's or a desktop's, its session has ended (play its recording instead), or it lost records before the lines.\n- `rate_limited` (429, retryable): the agent is over one of the server's `[limits]`: its calls a minute (every request counts, this document's included), its open sessions (an open that would make a new one), or its running and queued jobs (a shell_run); or the server is at its frame budget's `[budget] desktops`, the desktop sessions it runs at once, for an open of a vnc or rdp target (`limit` `desktops`, `Retry-After: 5`). Nothing ran. The response's `Retry-After` header gives the seconds to wait, and the message ends with them (`retry after S s`).\n\n**Sessions and jobs.** A session is one SSH connection to a target, and belongs to the service principal that opened it and to its run: another principal never sees it, its handle is `session_expired` for anyone else, and its `open_key` names it only for its own principal. Every call of this API is in the unnamed run; an MCP session opened with a `run_id` `RUN/LANE` belongs to run RUN, and is `session_expired` here. A job is a shell command that runs on the target detached from that connection: its output and exit status are kept on the target, in `$HOME/.salsa/jobs/<job>/`, for a day (the server's `[jobs] ttl_s`) after it ends. A job therefore outlives the session that started it and a restart of the server. It belongs to the principal and the run of the session that started it, as the server's store records: only that principal's sessions on the same target, in the same run, reach it by its id, after a restart too. Any other session gets 404 `not_found`, exactly as for a job the target doesn't have. A session that idled out is suspended and resumes at its next call: the first success for it after that (session_open's reuse of its `open_key` too) carries the header `Salsa-Resumed: true`, and no other response has it. A resumed session is a new connection to the target; jobs run detached, so its jobs go on. MCP shares the flag: whichever answers first after a resume says it (MCP's result ends with `\"resumed\": true`).\n\n**Files.** fs_read and fs_write read and write files on the target over SFTP, on the session's own SSH connection, as the target's account. Paths are absolute, and symlinks are followed. fs_read returns a window of a file and the whole file's sha256; fs_write replaces the file, or applies an edit, only while `if_match` still names that sha256, and writes atomically, through a temporary file and a rename.\n\n**Recording.** Every session is recorded by the server: every call made on it (its method, path, `traceparent` header and body) and the reply the agent got (its status, `Content-Type` and body), byte-exact, and the output of every job it runs, masked as results mask it. No other header is recorded. An administrator lists, verifies, exports and plays recordings with `salsa recording`, and the recordings' operations read them (see Recordings).\n\n**Root.** shell_run's `sudo` runs the command through the target's sudo, and `sudo_secret_ref` names a vault secret bound to the target (`salsa secret set NAME --target TARGET`, read when the job starts) that the server answers sudo's password prompt with, without the secret ever appearing in a command line, an environment, a file, a log or a result: every secret bound to the session's target is masked with `*`s in every job's output.\n\n**Conventions.** Every operation from `me` on follows these rules; they are the operations whose error responses are problem details (`me`, `target_list`, `target_get`, `launch_create`, `ticket_redeem`, and Administration's seven: `admin_target_list`, `admin_target_get`, `admin_target_put`, `admin_target_delete`, `admin_secret_list`, `admin_secret_put` and `admin_secret_delete`, a person's `preferences_get` and `preferences_put`, a person's own passkeys, `passkey_list`, `passkey_registration_start`, `passkey_create` and `passkey_delete`, People's five, `admin_user_list`, `admin_user_get`, `admin_user_put`, `admin_user_delete` and `admin_role_list`, Recordings' nine, `recording_list`, `recording_get`, `recording_cast`, `recording_records`, `recording_lines`, `recording_video`, `recording_checkpoint`, `recording_trajectory` and `recording_image`, Live sessions and the audit log's five, `live_session_list`, `live_session_thumbnail`, `admin_live_session_end`, `audit_list` and `audit_export`, and agents' access's eleven, `admin_principal_list`, `admin_principal_get`, `admin_principal_needs`, `admin_principal_put`, `admin_principal_delete`, `admin_policy_get`, `admin_policy_put`, `admin_policy_check`, `admin_kill_list`, `admin_agent_kill` and `admin_agent_lift`, and agents' access for admins' six, `admin_client_list`, `admin_client_put`, `admin_client_delete`, `admin_connector_token_list`, `admin_connector_token_revoke` and `admin_settings_get`, and a person's own agents' access's seven, `app_list`, `app_revoke`, `connector_token_list`, `connector_token_create`, `connector_token_revoke`, `agent_kill` and `agent_lift`, and the consent page's two, `authorization_request_get` and `authorization_request_decide`, and agent runs' fifteen, `admin_provider_list`, `admin_provider_put`, `admin_provider_delete`, `admin_provider_test`, `provider_list`, `run_list`, `run_create`, `run_events`, `run_stop`, `run_confirmation`, `run_decide`, `run_message`, `run_ask_again`, `run_wake` and `run_done`, and the lease of a person's agents' sessions, `agent_session_lease`, and a person's agents' confirmations and live sessions' six, `approval_list`, `approval_get`, `approval_decide`, `approval_screen`, `agent_session_list` and `waiting_get`, and host trust's one, `admin_host_fetch`, and people before their first sign-in's four, `admin_invitation_list`, `admin_invitation_create`, `admin_invitation_withdraw` and `admin_email_grant`, and a client target's enrolment code, `admin_target_client_code`, and the mail server's four, `admin_mail_get`, `admin_mail_put`, `admin_mail_delete` and `admin_mail_test`, and the instance's nodes' three, `admin_node_list`, `admin_node_drain` and `admin_node_undrain`, and what needs an admin, `admin_operations_get`, and home's recent targets, `recent_target_list`, and skills' six, `skill_list`, `skill_get`, `skill_versions`, `skill_put`, `skill_delete` and `skill_draft`, and a person's browsers that notifications reach, `push_subscription_list`, `push_subscription_create` and `push_subscription_delete`, and a person's links in chats, `chat_link_get`, `chat_link_code` and `chat_link_delete`, and a person's own terminal session's files, `session_file_download` and `session_file_upload`, and what a person's own session moves in files of any size, `session_files`, `session_files_dismiss`, `session_folder`, `session_folder_create`, `session_transfers`, `session_transfer_create`, `session_transfer`, `session_transfer_part`, `session_transfer_cancel`, `session_transfer_data`, `session_link_create` and `session_link_close`, and a person's own live session shared, `live_session_share`, and a person's Ask about their own desktop's screen, `live_session_ask_get` and `live_session_ask`, and the folders of targets' seven, `target_group_list`, `admin_target_group_list`, `admin_target_group_get`, `admin_target_group_put`, `admin_target_group_move`, `admin_target_group_delete` and `admin_target_group_set`, a target's rename, `admin_target_rename`, and enrolment keys' six, `admin_client_key_list`, `admin_client_key_make`, `admin_client_key_revoke`, `admin_client_waiting_list`, `admin_client_admit` and `admin_client_refuse`, the Salsa clients' updates, `admin_client_updates_get`, a target's connection tested, `admin_target_test`, and Salsa's SSH user CA, `admin_ssh_user_ca_get`, and a target's field templates, `admin_field_template_list`, `admin_field_template_put` and `admin_field_template_delete`, and speech to text's three, `admin_speech_get`, `admin_speech_put` and `speech_transcribe`, so far). The agent operations above keep the envelope, and so does an unknown path's 404, which belongs to no operation.\n- **Errors** are RFC 9457 problem details, `Content-Type: application/problem+json`, with the schema `Problem`: `{\"type\": \"about:blank\", \"title\", \"status\", \"detail\", \"code\", \"retryable\", \"errors\"}`, every member always present. `type` is always `about:blank`: switch on `code`, which is one of the codes above. `title` is the status's reason phrase (RFC 9110), `status` the response's, and `detail` is for people and never empty (`rate_limited`'s ends `; retry after S s`, as the `Retry-After` header says). `retryable` is as above. `errors` is a non-empty list of `FieldError` exactly when `code` is `invalid_request`: `{\"in\": \"query\" | \"path\" | \"body\", \"name\", \"detail\"}`, `name` being the parameter's name or a JSON Pointer (RFC 6901) into the body (`/target`; `\"\"` is the whole body, as for a body that isn't a JSON object or is over its limit). Every rule the request breaks is listed.\n- **Lists** answer `{\"items\": [...], \"next_cursor\": STRING | null}`. `limit` (1\u2013200, default 50) bounds `items`. `cursor` is a previous answer's `next_cursor`, opaque and at most 512 bytes; `null` means there is no more. Items come in a stable order the operation states. A cursor belongs to the query it came from: one used with other filters is 400 `invalid_request` naming `cursor`.\n- **Filters** are query parameters named after the field they filter (`kind`); `q` searches text. A parameter the operation doesn't name, or one given twice, is 400 `invalid_request` naming it: so is any query on an operation that takes none (`me`, `target_get`, `launch_create`, `ticket_redeem`, the admin's but its lists, both preferences operations, the passkey operations but `passkey_list`, `recording_get` and `recording_cast`, `live_session_thumbnail`, `live_session_share`, `live_session_ask_get`, `live_session_ask` and `admin_live_session_end`).\n- **Edits.** A resource's `GET` answers a strong `ETag`, which its representation's `etag` member repeats (a list's items too, so a client edits from a list without reading each item). An edit (`PUT`, `PATCH` or `DELETE`) needs `If-Match` with it, or for a `PUT` that creates, `If-None-Match: *`: without either it is 428 `precondition_required`, with a stale tag 412 `stale`, and a create whose name is taken 412 `exists`. `If-Match: *` matches any existing resource; a weak tag or a list of tags never matches.\n\n**Browsers.** A browser calls these operations with its sign-in session, the security scheme `session`; an operation takes it only when its own `security` names it. What a person does in the web application does (some of it, such as the passkey operations and a person's confirmations, takes it alone); the operations an agent works a session with (`session_open`, `shell_run`, `observe`, `act` and the like), `target_register`, `target_remove`, `ticket_redeem` and the embed backend's never do. In login mode the session is the cookie `__Host-salsa_session`, which a page gets by signing in through the sign-in routes, at the server's root (not under `/api/v1`), each of which answers a browser and sets or reads its cookie: `GET /auth/methods` says which sign-ins the server has, `{\"oidc\": BOOLEAN, \"first_run\": BOOLEAN}` (an identity provider, and first run open); `GET /auth/oidc/start` with `return_to`, a path under `/app/` to come back to, redirects to the identity provider, whose callback sets the cookie and redirects to that path (without an identity provider, both send the browser to `/app/sign-in?login_error=login_unavailable`, and a user an admin turned off comes back with `login_error=login_disabled`); `POST /auth/passkey/start` answers a discoverable passkey sign-in's options and its ceremony, and `POST /auth/passkey/finish` with the assertion's `toJSON()` sets the cookie (204; 401 when it doesn't verify, 403 for a user turned off); `POST /auth/setup/start` and `POST /auth/setup/finish` complete first run (see People) with the code `salsa serve` printed, an email, a name and a passkey, and sign the new admin in; `POST /auth/invite/start` and `POST /auth/invite/finish` use an invitation's link (see People) with its code and a new passkey, and sign the invited person in; `POST /auth/logout` signs out. Such a request needs `Sec-Fetch-Site: same-origin` (or, for a `GET`, `none`: a typed URL), else 403 `forbidden`, a missing header included; then a cookie that names no live session is 401 `unauthenticated`. With `--dev` there is no sign-in: a same-origin request with no credentials is the dev user. A request with an `Authorization` header is authenticated by it alone, as DPoP, and never by the cookie: on an operation that doesn't take `dpop` it is 401. Kills and `[limits]` apply to DPoP principals only: a person's calls aren't an agent's, and aren't recorded as one's. `ticket_redeem` takes no credentials at all: its launch code is the credential (in login mode it still needs `Sec-Fetch-Site: same-origin`). A page launches with `launch_create`, then redeems the code with `ticket_redeem` and its own key, and connects to the ticket's `url`, as `@salsa/client` does.\n\n**Administration**. The operations under `/admin/` manage the server: the inventory's targets (`admin_target_list`, `admin_target_get`, `admin_target_put`, `admin_target_delete`), each one `TargetSettings` document, and the vault's secrets (`admin_secret_list`, `admin_secret_put`, `admin_secret_delete`). They take `dpop` or `session`, and only an admin may call them: --dev's browser and dev principal, and in login mode a user or service principal with one of the roles the config's `[admin] roles` names (`[\"admin\"]` without the table; `salsa user grant EMAIL admin`), from its next request; a hosted MCP client or a connector token never is. Anyone else is 403 `forbidden` before anything else is read. Targets come from three sources: `api` (written here) and `cli` (`salsa target add`) are edited alike through either; `config` (--dev's config file) is listed and read, but a write or delete is 403, as the file would overwrite it; agents' sandbox targets are never listed or read (404). A secret's value is never read back: lists and answers give its name, targets and time, and every write carries a value, so no request binds an existing value to another target. The keys process writes the vault at the edge's request. What a host presents for its trust is fetched for a pin with `admin_host_fetch` (`/admin/host-fetch`): an ssh target's host key or an rdp target's certificate, reached through the dialer under the destination policy, as a session reaches a target, and audited (`target.fetched`). Nothing is stored or trusted by it: the admin checks what it answers and puts it in the target's `host_trust` or `cert_sha256`. A saved target's connection is tried with `admin_target_test` (`/admin/targets/{name}/test`) as a session opens it, through the dialer with the target's credentials, and audited (`target.tested`): it answers which steps passed (the host reached, its key or certificate trusted, its credentials taken) and why one failed. A target's field templates (`admin_field_template_list`, `admin_field_template_put`, `admin_field_template_delete`, under `/admin/targets/{name}/templates`) are the fields an agent's `type_secret` may type into without a person, where the policy allows it: each is made from an approval of a `type_secret` on the target that a person confirmed, and an act's field matches it while the template's field holds it and the screen shows the tiles that approval bound; the decision's `context.template` names the one that matched. A client target (a vnc target whose address is `ClientAddress`) is a computer whose Salsa client dials out to the server, so it needs no inbound port: `admin_target_client_code` makes the one-time code that enrols it, and an `AdminTarget`'s `client` says whether a computer enrolled and its client is connected.\n\n**Step-up**. In login mode a person's risky change as an admin needs a passkey they used in the last 600 s: `admin_policy_put`, `admin_secret_put`, `admin_secret_delete`, `admin_field_template_put`, `admin_field_template_delete`, `admin_user_put`, `admin_user_delete`, `admin_email_grant`, `admin_invitation_create`, `admin_principal_put` and `admin_principal_delete`. Without one it is 403 `step_up_required`, after the admin check and before anything else is read. A passkey sign-in counts for 600 s; an identity provider's sign-in doesn't. A step-up is `POST /auth/step-up/start` (with the session cookie: the options for `navigator.credentials.get`, with the person's own passkeys allowed, and a ceremony; 403 for a person with no passkey, who adds one first) and `POST /auth/step-up/finish` with `{\"ceremony\", \"credential\"}` (the credential's `toJSON()`): 204, and this sign-in session counts as stepped up for 600 s. Service principals and --dev's are never asked; kills and ending a live session never step up, and of the reads only seeing someone else's screen does (their recording, their live session, its thumbnail). `[admin] step_up = false` turns it off.\n\n**Passkeys**. A person who signs in adds and removes their own passkeys: `passkey_registration_start` answers the options for `navigator.credentials.create` and a ceremony (single use, 300 s), `passkey_create` finishes it with the credential's `toJSON()`, `passkey_list` lists them, and `passkey_delete` removes one by its tag. They take the session scheme alone, since WebAuthn needs a person at a browser: a DPoP caller is 401, and --dev's browser, which isn't a person who signs in, is 403. A passkey is added within 600 s of signing in (else 403: sign in again). Another person's passkey is 404, as one that doesn't exist. A local account (first run's) keeps at least one passkey, its only way to sign in: its last is 403. A passkey added is audited as `passkey.added`, and one removed as `passkey.removed`.\n\n**People**. An admin lists the people who have signed in (`admin_user_list`, `q` searching emails and names), reads one (`admin_user_get`), and sets their roles and whether they are turned off (`admin_user_put`, one `UserSettings` document by its tag); `admin_role_list` lists each role with the emails, service principals and targets that hold it. Roles are granted to an email, as `salsa user grant` grants them: a user's roles are their verified email's grants, so an identity provider's user and a local account with the same verified email hold the same roles, and a user without a verified email holds none. A `PUT` never makes or removes a user. Turning a user off ends their sign-in sessions and, before the answer, every session they and their agents have open (SWP's `Closed` with reason `revoked`); until they are turned on, they can't sign in, hold no roles (so no target and no admin rights), and their hosted MCP clients' and connector tokens' calls are refused (401 at `/mcp`). Turning them on undoes only the refusal: their grants were never removed. The self rule: a user can't turn off their own account or take away their own last admin role, also through another user with the same verified email (403); another admin, a service principal or the CLI can. Every change is audited as its caller (`role.granted`, `role.revoked`, `user.disabled`, `user.enabled`, `user.removed`). **Removing a user** (`admin_user_delete`, by their tag) deletes the account: their email's roles are revoked, their passkeys, sign-in sessions, connected apps and connector tokens go with it, and what they and their agents have open ends as when they are turned off; the audit log and their recordings stay. **The kinds of admin** (`Role.kind`, `Me.admin`, `Me.sysadmin` and `Me.auditor`): a role of `[admin] roles` makes an admin, who has every operation; a role of `[admin] sysadmin_roles` a sysadmin, who has the admin's operations and none of what an auditor reads, and watches no one else's session; and `[recording] auditor_role` an auditor, a user who reads every recording, the audit log and the live sessions and changes nothing. Only an admin gives or takes away a role of one of these kinds, by any operation that does (`admin_user_put`, `admin_user_delete`, `admin_email_grant`, `admin_invitation_create`, `admin_principal_put`, `admin_principal_delete`), or turns off or on a user who holds one: a sysadmin's is 403 `forbidden`. **First run:** a login-mode server that has never been set up, and where no grant and no service principal holds a role of `[admin] roles` (`[\"admin\"]` without the table), prints one link on stderr when it starts, `PUBLIC_URL/app/setup#code=CODE`, the code in the fragment (20 symbols, made at each start; the store keeps its SHA-256 alone, so that any node of a cluster takes it, and on a cluster one node prints the link). With it, `POST /auth/setup/start` and `POST /auth/setup/finish` make the first admin: a local account (issuer `local`) with the email and name given, taken as verified, its passkey, and the grant of the first admin role to the email, in one transaction (`setup.completed`, audited as the new account). It never opens again once completed, and a grant of an admin role (`salsa user grant`) closes it before then. **People before their first sign-in**: an admin invites a person to a local account by email (`admin_invitation_create`), with a link shown once, `PUBLIC_URL/app/invite#code=CODE`, valid seven days; with it, `POST /auth/invite/start` (the code) and `POST /auth/invite/finish` (a new passkey) make the account, grant the invitation's roles to its email and sign the person in, once. `admin_invitation_list` lists the invitations not yet used, and `admin_invitation_withdraw` withdraws one. `admin_email_grant` grants roles to an email before anyone signs in with it.\n\n**Recordings**. Every session is recorded by the server: a person's terminal (`terminal`), an agent's shell session (`agent`, its calls, replies and jobs) and a person's or an agent's desktop (`desktop`). `recording_list` lists them, `recording_get` reads one with its verification, and `recording_cast`, `recording_records`, `recording_lines` and `recording_video` read its content. An embedder's page reads a recording from Salsa itself with a playback grant its backend asks for (`embed_playback`; the security scheme `playback`), with CORS for the origins `[embed] origins` lists. **Who reads which:** --dev's browser and dev principal, an admin (see Administration) and a user holding the role `[recording] auditor_role` (`auditor` without the table) read every recording; any other user reads their own and their hosted MCP clients', connector tokens' and agent runs'; any other service principal its own and its agent runs' (an embedder's backend plays what its agents did); any other principal its own. `me`'s `auditor` says whether the caller reads every one. An auditor who isn't an admin changes nothing. To a caller who doesn't read every recording, another's recording, an unknown id and a malformed one are 403 `forbidden` alike, so ids can't be probed; to one who does, an unknown or malformed id is 404. **The list** filters by `q` (the target, the principal's id or `who`, ASCII case-insensitive), `principal` (a user's id also finds their agents'), `target`, `kind`, `since` and `until` (instants: `started_at` at or after `since`, before `until`), combined with AND; it lists only what the caller reads (a filter naming another's principal finds nothing), newest first by `started_at` then `id`, paged by the cursor, and verifies nothing. **Verification:** `recording_get` verifies the whole recording and checks it against every anchor that holds it, as `salsa recording verify` does, and answers the result: a recording that fails reads with `ok` false and the reason, and plays nothing (its content is 409 `recording_invalid`). Content is verified, whole and against its anchors, before a byte is sent. **Binary answers:** `recording_cast` answers `application/x-asciicast` (asciicast v2, a terminal's or an agent's) and `recording_records` `application/vnd.salsa.records` (Salsa's records format, any kind; see the operation), and `recording_video` `video/mp4` (a desktop's video, by ranges; see the operation); `@salsa/api` answers them as the `Response`, unread. `recording_lines` reads a live terminal session's skipped lines (its gaps). **Audit:** each 200 of `recording_cast`, `recording_records` and `recording_lines`, and each request of `recording_video` from its first byte, is audited as `recording.played` with its format; the list, a recording's verification and a refusal aren't.\n\n**Live sessions and the audit log**. `live_session_list` lists every session running now, a person's and an agent's, with whose it is (`who`), where (`target`), since when (`started_at`) and who is attached (`participants`); a client follows sessions as they start and end by reading it again. `live_session_thumbnail` answers one's thumbnail, a desktop's newest still (`image/jpeg`) or a terminal's screen as text (`text/plain`), with its age in the header `Salsa-Age-Ms`; reading a desktop's asks it for stills, at most two a second, for the next five seconds, so a client that reads it every second sees a changing desktop at most about a second old. An admin ends one with `admin_live_session_end`: its people see `Closed` with the reason `ended_by_admin`. An admin watches another person's session by launching with `{\"join\": ID}` (`launch_create`): they attach as a viewer, which the session's participant list names to everyone in it, and the join is audited as `session.watched`. `audit_list` reads the audit log newest first, filtered by `action` (one, or a family: `session.`), `actor` (an id, or a user's email), `subject`, `since` and `until`; `audit_export` answers what the same filters find as JSON Lines (`application/jsonl`, `@salsa/api` answers it as the `Response`, unread), oldest first, and is audited as `audit.exported`. **Who reads them:** --dev's browser and dev principal, an admin, and a user holding `[recording] auditor_role` (`me`'s `auditor` is true for each); an auditor who isn't an admin reads them and changes nothing. Anyone else is 403 `forbidden`.\n\n**Preferences**. `preferences_get` and `preferences_put` read and replace the caller's own preferences at `/me/preferences`, one `Preferences` document: the keyboard's escape chord (`escape_chord`), the keyboard layout a desktop session uses (`keyboard_layout`), whether Cmd acts as Ctrl on an Apple platform (`cmd_as_ctrl`), whether new desktops start muted (`muted`) and new terminals in screen-reader mode (`screen_reader`), and whether the web application's home shows the targets the person opened last (`recent_targets`), which news of their agent runs notifies them (`notify`), whether Ctrl+K opens the web application's command palette (`palette_key`), and whether a click or a key on an agent's desktop the person watches takes it over (`input_takes_over`). They are the principal's by its id alone: --dev's browser and dev principal share `dev`'s, a user has their own, and so does a service principal; a hosted MCP client or a connector token has none (403 `forbidden`). They always exist: until the first write they are the schema's defaults, with `updated_at` null, so neither operation answers 404 or 201, and a `PUT` takes `If-Match` (`*` or the tag you read), never `If-None-Match: *` alone (412 `exists`). Salsa's web application applies a saved `escape_chord` and `cmd_as_ctrl` to its open sessions at once, and the other members to the sessions it opens afterwards. The theme isn't among them: it is the browser's own choice, kept on the device. A write isn't audited, since preferences change no one's access.\n\n**Recent targets.** `recent_target_list`, at `/me/recent-targets`, answers the targets the signed-in person (or --dev's browser) opened last, newest first: read from the audit log's `session.opened` entries whose actor is the caller and whose kind is `terminal` or `desktop` (a person's own sessions, not an agent's), each target once, at its newest open, and only the targets the caller may use now (as `target_list` lists them). So they follow the person to another browser and a new sign-in. It takes the session scheme alone, and a session's open appears once its audit entry is written.\n\n**Agents' access.** An admin manages the service principals (`admin_principal_list`, `admin_principal_get`, `admin_principal_put` and `admin_principal_delete`, at `/admin/principals`): each is a name, a public key and roles, its settings one `PrincipalSettings` document by tag, as a target's are. Salsa's web application makes a principal's key in the browser and offers its agent file and key to save. The per-action policy in force (`admin_policy_get`), a check of one (`admin_policy_check`) and its next version (`admin_policy_put`, by tag) are at `/admin/policy`. The kill switch: `admin_kill_list` reads the kills in force, and `admin_agent_kill` and `admin_agent_lift` kill any agent and lift any kill, at `/admin/agents/{id}/kill` and `/lift`. Each change is audited as its caller.\n\n**Agents' access for admins.** An admin also manages the hosted MCP clients (`admin_client_list`, `admin_client_put` and `admin_client_delete`, at `/admin/clients`): each, registered or CIMD, with every person's grant to it and that grant's agent, which `admin_agent_kill` takes; a pre-registration, as `salsa client add`, and a removal with its grants, as `salsa client remove`. Every person's connector tokens are at `/admin/connector-tokens` (`admin_connector_token_list`, and `admin_connector_token_revoke`, by tag). The server's settings, read-only (`admin_settings_get`, at `/admin/settings`): the budgets (`[limits]`, `[budget]`) and the rest of the configuration the server started with, never a secret. Each change is audited as its caller.\n\n**A person's own agents' access.** A person who signs in manages what acts for them: the hosted MCP clients they consented to (`app_list`, and `app_revoke`, which ends the app's tokens and its open sessions), their connector tokens (`connector_token_list`; `connector_token_create`, whose answer is the one time the token is shown; and `connector_token_revoke`), each revoke by the item's tag (`If-Match`), as an edit is, and their own agents' kill switch (`agent_kill` and `agent_lift`, at `/me/agents/{id}/kill` and `/lift`, by the agent id each app and token carries). They take the session scheme alone: what acts for a person is the person's to manage, so a DPoP caller is 401, and --dev's browser, which has no apps or tokens, is 403 (its `dev` agent may still be killed and lifted). Another person's app, token or agent is 404, as one that doesn't exist. A kill an admin made (`admin_agent_kill`, `salsa agent kill`) is lifted by an admin only. Each change is audited as its caller.\n\n**Skills.** A person teaches Salsa a repeatable task once, in writing: a skill (`skill_list`, `skill_get`, `skill_put` and `skill_delete`, at `/skills`) is a name, a description, instructions in Markdown, the targets it may use (each one its writer may use, when it is added) and the names of its inputs. Its owner and an admin change it, by tag, and each change counts its version up; an admin shares it with roles. A person sees their own, those shared with a role of theirs, and, as an admin, every one; any other is 404, as one that doesn't exist. `run_create` starts a run from one (`skill`, `inputs`): the model is told its instructions with the inputs filled in. Or a person teaches one by demonstrating it: `skill_draft` (at `/skill-drafts`) has the provider's model write a draft from what they did on a desktop, its steps and screens, for them to edit and save. Each change is audited as its caller.\n\n**Microsoft Teams.** A server with a Teams bot (`[teams]`: an Azure Bot whose messaging endpoint is `/teams/messages` at the server's root, not under `/api/v1`, which takes the Bot Framework's requests and their tokens alone) tells a person there what their runs need, as their browsers' notifications do, and lets them confirm a held action from its card; and a run's `message_person` sends a message to a Salsa user there (or to an address `[teams] other_recipients` allows, in the tenant's directory), held for its person by the policy (`person.message`). A person links their Teams account from Preferences (`chat_link_get`, `chat_link_code` and `chat_link_delete`, at `/me/chats/teams`, the session scheme alone): `chat_link_code` gives a code they send to the bot from Teams, `link CODE`, which links the Teams account that sends it. A link and an unlink are audited as the person (`chat.linked`, `chat.unlinked`).\n\n**Slack and Discord.** The same, in Slack (`[slack]`: a Slack app whose Events API and interactivity both point at `/slack/events` at the server's root, which takes requests that Slack's signing secret signed alone) and in Discord (`[discord]`: an application whose interactions endpoint is `/discord/interactions`, which takes interactions its Ed25519 key signed alone). A person links an account of either, or of Teams, from Preferences (`chat_link_get`, `chat_link_code` and `chat_link_delete`, at `/me/chats/{chat}`, the session scheme alone): the code goes to the bot in a direct message, `link CODE` on Slack, the `/link` command on Discord. A person's news goes to each chat they linked, and a run's `message_person` to a Salsa user goes to the chat they linked last."
   },
   "servers": [
     {
@@ -1154,8 +1154,8 @@
     "/embed/files": {
       "post": {
         "operationId": "embed_files",
-        "summary": "Grant a host's page the moving of one embed terminal's files",
-        "description": "An embedder's backend asks for a file grant for an embed terminal session its page shows in `<salsa-terminal>`, so that the page uploads and downloads that session's files with Salsa itself (`session_file_upload`, `session_file_download`) and not through the backend. It calls as a service principal that the server's `[embed] principals` names (`dev` in `--dev`), for an open terminal session it opened with an embed ticket for `user`. The grant is a bearer secret for that one session, valid for 300 s and any number of transfers in them, sent as `Authorization: Files GRANT` (the security scheme `files`); the page asks its backend for another when it expires (`@salsa/client`'s `fileGrantSource` does). A grant is good at any node of the instance and after a restart of the server: the store holds its SHA-256, sealed, until it expires. The page's origin must be one of `[embed] origins` for its browser to send and read the transfers (CORS). Each transfer is checked as a person's own is (the target's `files` setting, the limits) and audited as the principal's `file.transferred`, its detail naming the embed session's `user`. Every request counts against the principal's `[limits]`, as every call of this API does.\n\n**Errors.** 400 `invalid_request`: the body isn't exactly `{\"session\", \"user\"}`, each a string of 1 to 128 bytes. 401 `unauthenticated`: no valid token and proof. 403 `forbidden`: the request's `Origin` names another origin (so a browser can't call this), or `agent_killed`. 404 `not_found`: the server has no `[embed]`, or its `principals` don't name the caller (\"embedding isn't enabled for this principal\"), whatever the body; or no open embed terminal session of the caller's for that user has the id (another principal's, another user's, a person's own, a desktop, an ended one: alike). 413 `invalid_request`: the body is over 1,024 bytes. 429 `rate_limited`: the principal's `[limits]`, or 65,536 grants live at once. 500 `internal`.",
+        "summary": "Grant a host's page the moving of one embed session's files",
+        "description": "An embedder's backend asks for a file grant for an embed session its page shows in `<salsa-terminal>` or `<salsa-desktop>`, so that the page uploads and downloads that session's files with Salsa itself (`session_transfer_create` and the operations beside it; `session_file_upload` and `session_file_download` for a terminal's) and not through the backend. It calls as a service principal that the server's `[embed] principals` names (`dev` in `--dev`), for an open session it opened with an embed ticket for `user`. The grant is a bearer secret for that one session, valid for 300 s and any number of transfers in them, sent as `Authorization: Files GRANT` (the security scheme `files`); the page asks its backend for another when it expires (`@salsa/client`'s `fileGrantSource` does). A grant is good at any node of the instance and after a restart of the server: the store holds its SHA-256, sealed, until it expires. The page's origin must be one of `[embed] origins` for its browser to send and read the transfers (CORS). Each transfer is checked as a person's own is (the target's `files` setting, the limits) and audited as the principal's `file.transferred`, its detail naming the embed session's `user`. Every request counts against the principal's `[limits]`, as every call of this API does.\n\n**Errors.** 400 `invalid_request`: the body isn't exactly `{\"session\", \"user\"}`, each a string of 1 to 128 bytes. 401 `unauthenticated`: no valid token and proof. 403 `forbidden`: the request's `Origin` names another origin (so a browser can't call this), or `agent_killed`. 404 `not_found`: the server has no `[embed]`, or its `principals` don't name the caller (\"embedding isn't enabled for this principal\"), whatever the body; or no open embed session of the caller's for that user has the id (another principal's, another user's, a person's own, an ended one: alike). 413 `invalid_request`: the body is over 1,024 bytes. 429 `rate_limited`: the principal's `[limits]`, or 65,536 grants live at once. 500 `internal`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2113,7 +2113,7 @@
       "put": {
         "operationId": "admin_target_put",
         "summary": "Create or replace a target",
-        "description": "Writes the target `name` with these settings: with `If-None-Match: *` a new one (201), with `If-Match` the one whose tag it names (200). A target written here has the source `api`; a write that changes nothing keeps its tag. Sessions open on it keep what they opened with; the next session opens with the new settings. A session whose opener none of its new `roles` lets use it ends within about a second, a person's with SWP's `Closed` `access_revoked`, an agent's with `session.closed` `access_revoked` (its handle then answers `session_expired`, saying why). A client target written with an address (another kind, or a `VncSettings.address` that isn't the Salsa client's) is no longer its client's: its open sessions end with its client's link, as do those of the ssh targets reached through it (`ClientShellAddress`), and the client is told it was removed and stops. Audited as the caller (`target.added`).\n\n**Order of the checks**, each answering the first failure: every request's (a foreign `Origin`, the scheme, kills and `[limits]`); not an admin (403); the path and the query; the body; the precondition; then the state.\n\n**Errors.** 400 `invalid_request`: the path's `name` breaks the name's rule (`errors` names `{\"in\": \"path\", \"name\": \"name\"}`), the request has a query, the body isn't JSON, or it breaks a rule of `TargetSettings` or one the server alone checks (`errors` names the member by JSON Pointer), or its `name` isn't the path's (`/name`). 401 `unauthenticated`. 403 `forbidden`: not an admin, a foreign `Origin` or a browser's `Sec-Fetch-Site` (an edit needs `same-origin`); or `agent_killed`. 413 `invalid_request`: the body is over 65,536 bytes. 428 `precondition_required`. 412 `exists`: `If-None-Match: *`, and a target of that name exists (a config or sandbox target included). 404 `not_found`: `If-Match`, and there is no such target (an agent's sandbox target counts as none). 403 `forbidden`: the target comes from --dev's config file. 412 `stale`: `If-Match` is neither `*` nor the current tag. 429 `rate_limited` (DPoP only). 500 `internal`.",
+        "description": "Writes the target `name` with these settings: with `If-None-Match: *` a new one (201), with `If-Match` the one whose tag it names (200). A target written here has the source `api`; a write that changes nothing keeps its tag. Sessions open on it keep what they opened with; the next session opens with the new settings. A session whose opener none of its new `roles` lets use it ends within about a second, a person's with SWP's `Closed` `access_revoked`, an agent's with `session.closed` `access_revoked` (its handle then answers `session_expired`, saying why). A client target written with an address (another kind, or a `VncSettings.address` that isn't the Salsa client's) is no longer its client's: its open sessions end with its client's link, as do those of the ssh targets reached through it (`ClientShellAddress`), and the client is told it was removed and stops. Audited as the caller (`target.added`).\n\n**Order of the checks**, each answering the first failure: every request's (a foreign `Origin`, the scheme, kills and `[limits]`); not an admin (403); the path and the query; the body; the precondition; then the state.\n\n**Errors.** 400 `invalid_request`: the path's `name` breaks the name's rule (`errors` names `{\"in\": \"path\", \"name\": \"name\"}`), the request has a query, the body isn't JSON, or it breaks a rule of `TargetSettings` or one the server alone checks (`errors` names the member by JSON Pointer), or its `name` isn't the path's (`/name`). 401 `unauthenticated`. 403 `forbidden`: not an admin, a foreign `Origin` or a browser's `Sec-Fetch-Site` (an edit needs `same-origin`); or `agent_killed`. 413 `invalid_request`: the body is over 65,536 bytes. 428 `precondition_required`. 412 `exists`: `If-None-Match: *`, and a target of that name exists (a config or sandbox target included). 404 `not_found`: `If-Match`, and there is no such target (an agent's sandbox target counts as none). 403 `forbidden`: the target comes from --dev's config file, or it is an ssh target that moves a desktop's files (`files_via`), written as something else. 412 `stale`: `If-Match` is neither `*` nor the current tag. 429 `rate_limited` (DPoP only). 500 `internal`.",
         "security": [
           {
             "dpop": []
@@ -2233,7 +2233,7 @@
       "delete": {
         "operationId": "admin_target_delete",
         "summary": "Delete a target",
-        "description": "Deletes the target `name` if `If-Match` holds. Sessions open on it end at once on the node that deletes it, and within about a second on the others, a person's with SWP's `Closed` `target_removed` and an agent's with `session.closed` `target_removed` (its handle then answers `session_expired`, saying why); a client target's end with its client's link at once, and so do those of the ssh targets reached through it. No new one can open. Its vault secrets are unbound with it, so that a new target of its name gets none of them: a secret bound to it alone is deleted, and one bound to other targets too stays bound to those (`admin_secret_list` with `target` lists them first). Audited as the caller (`target.removed`, its detail naming them: `secrets_unbound` and `secrets_removed`).\n\n**Order of the checks**, each answering the first failure: every request's (a foreign `Origin`, the scheme, kills and `[limits]`); not an admin (403); the path and the query; the body; the precondition; then the state.\n\n**Errors.** 400 `invalid_request`: the request has a query. 401 `unauthenticated`. 403 `forbidden`: not an admin, a foreign `Origin` or a browser's `Sec-Fetch-Site`; or `agent_killed`; or the target comes from --dev's config file. 404 `not_found`: no such target (a sandbox target counts as none), or a name no target could have. 428 `precondition_required`: no `If-Match`. 412 `stale`. 429 `rate_limited` (DPoP only). 500 `internal`.",
+        "description": "Deletes the target `name` if `If-Match` holds. Sessions open on it end at once on the node that deletes it, and within about a second on the others, a person's with SWP's `Closed` `target_removed` and an agent's with `session.closed` `target_removed` (its handle then answers `session_expired`, saying why); a client target's end with its client's link at once, and so do those of the ssh targets reached through it. No new one can open. Its vault secrets are unbound with it, so that a new target of its name gets none of them: a secret bound to it alone is deleted, and one bound to other targets too stays bound to those (`admin_secret_list` with `target` lists them first). Audited as the caller (`target.removed`, its detail naming them: `secrets_unbound` and `secrets_removed`).\n\n**Order of the checks**, each answering the first failure: every request's (a foreign `Origin`, the scheme, kills and `[limits]`); not an admin (403); the path and the query; the body; the precondition; then the state.\n\n**Errors.** 400 `invalid_request`: the request has a query. 401 `unauthenticated`. 403 `forbidden`: not an admin, a foreign `Origin` or a browser's `Sec-Fetch-Site`; or `agent_killed`; or the target comes from --dev's config file; or it is an ssh target that moves a desktop's files (`files_via`), which the message names. 404 `not_found`: no such target (a sandbox target counts as none), or a name no target could have. 428 `precondition_required`: no `If-Match`. 412 `stale`. 429 `rate_limited` (DPoP only). 500 `internal`.",
         "security": [
           {
             "dpop": []
@@ -5299,7 +5299,7 @@
             "$ref": "#/components/responses/ProblemUnauthenticated"
           },
           "403": {
-            "description": "`forbidden`: the target's `files` setting turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant. Or `permission_denied`: the session's account may not read or write there.",
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant. Or `permission_denied`: the session's account may not read or write there.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5329,7 +5329,7 @@
             }
           },
           "413": {
-            "description": "`invalid_request`: the file is over 1 GiB (1,073,741,824 bytes), an upload's before any of it is sent.",
+            "description": "`invalid_request`: the file is over the server's `[files] max_bytes`, if it sets one: an upload's before any of it is sent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5425,7 +5425,7 @@
             "$ref": "#/components/responses/ProblemUnauthenticated"
           },
           "403": {
-            "description": "`forbidden`: the target's `files` setting turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant. Or `permission_denied`: the session's account may not read or write there.",
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant. Or `permission_denied`: the session's account may not read or write there.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5455,7 +5455,7 @@
             }
           },
           "413": {
-            "description": "`invalid_request`: the file is over 1 GiB (1,073,741,824 bytes), an upload's before any of it is sent.",
+            "description": "`invalid_request`: the file is over the server's `[files] max_bytes`, if it sets one: an upload's before any of it is sent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5476,6 +5476,1125 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/files": {
+      "get": {
+        "operationId": "session_files",
+        "summary": "What your session can do with files",
+        "description": "The ways files go between your page and this session's target, and what was copied there that you may download. Answered at once: no connection is made for it. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session's ways.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFiles"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/files/{offer}/dismiss": {
+      "post": {
+        "operationId": "session_files_dismiss",
+        "summary": "Decline copied files",
+        "description": "The person doesn't want what was copied there: it leaves `copied`, and a program on the target that waits for the files to be taken (the `drive` way) gets an error at once rather than after minutes. Downloads of it that go on are finished first. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "offer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The copy's `offer`, as `session_files` gives it."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Declined."
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/folder": {
+      "get": {
+        "operationId": "session_folder",
+        "summary": "List a folder on your session's target",
+        "description": "A page of a folder's entries, folders first, then by name, over the session's `folder` way. The first call of a desktop's may take as long as a sign-in: it makes the connection that moves its files. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "description": "The folder: absolute, or in the account's home folder. Left out: where browsing starts."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "description": "The last page's `next`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Folder"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`precondition_failed`: the path isn't a folder, or this session has no `folder` way; or the SSH target the folders are reached over refused Salsa's login.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy` (retryable): too much is going on in this session already. Or `target_unavailable`: the connection that moves the files broke or couldn't be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "session_folder_create",
+        "summary": "Make a folder on your session's target",
+        "description": "Makes the folder, and its parents; a folder that is there already is fine. Needs the target to allow uploads. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The folder is there.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderMade"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`precondition_failed`: something that isn't a folder is there, or this session has no `folder` way; or the SSH target the folders are reached over refused Salsa's login.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`invalid_request`: a file, or the body, is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy` (retryable): too much is going on in this session already. Or `target_unavailable`: the connection that moves the files broke or couldn't be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/transfers": {
+      "get": {
+        "operationId": "session_transfers",
+        "summary": "List your session's transfers",
+        "description": "The session's transfers, newest first: the ones going, and those that ended within the hour. Without their `files`, which `session_transfer` gives. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transfers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "session_transfer_create",
+        "summary": "Start a transfer of files",
+        "description": "Starts an upload or a download of any size. **An upload** names its files and sizes; their bytes follow in parts (`session_transfer_part`). In the `folder` way the first file is opened at once, so a folder that isn't there or may not be written to is this call's answer. In the `clipboard`, `drive` and `link` ways the files are offered to the remote desktop (`link`: on the page of its file address, `session_link_create`), and their bytes are asked for as it reads them: the transfer is `waiting` until then. **A download** names paths (`folder`), or an `offer` of `session_files` (`clipboard`, `drive`, `link`; what a file address sends waits 5 minutes for its download, then fails); its bytes are at the answer's `url`, which a browser may load as any download: one file as it is, with `Range`; several, or a folder, as one ZIP stream. An upload that a restart of the server broke off goes on where the target has it when it is started again with the same path, `size`, `modified_at` and `if_exists`: its first answer's `offset` says where. Every transfer is audited at its end, each file as `file.transferred`, and marked in the session's recording. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The transfer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`precondition_failed`: the session doesn't have this way (`session_files` says why), or the path isn't a file or a folder; or the SSH target the folders are reached over refused Salsa's login.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`exists`: a file of that name is there already, and `if_exists` is `fail`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`invalid_request`: a file, or the body, is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy` (retryable): too much is going on in this session already. Or `target_unavailable`: the connection that moves the files broke or couldn't be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/transfers/{transfer}": {
+      "get": {
+        "operationId": "session_transfer",
+        "summary": "One transfer",
+        "description": "Where the transfer stands, with each of its files. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "transfer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer's id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transfer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/transfers/{transfer}/cancel": {
+      "post": {
+        "operationId": "session_transfer_cancel",
+        "summary": "Cancel a transfer",
+        "description": "Stops the transfer: an upload's unfinished files are removed from the target, its finished ones stay, and so does one the target is giving its name just then, whose state says `done`. Of a transfer that has ended, it forgets it. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "transfer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer's id."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled, or forgotten."
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/transfers/{transfer}/files/{file}": {
+      "post": {
+        "operationId": "session_transfer_part",
+        "summary": "Send a part of a file",
+        "description": "The next part of an upload's file: at most `part_bytes` long, with its `Content-Length`. Send while the answer's `offset` is below its `until`: that is the file's size in the `folder` way, and how far the remote has asked in the others. A part at most 4 parts ahead waits, its body unread, until those before it are in. The last byte finishes the file; a file of 0 bytes takes one empty part in the `folder` way. A part that breaks off loses nothing that was taken: read the transfer, and go on from the file's `offset`. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "transfer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer's id."
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "The file's `index` in the transfer."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Where in the file the part starts."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The part's bytes.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The part is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartTaken"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`precondition_failed`: the part isn't the one wanted (read the transfer for the file's `offset`), or the file or the transfer has ended.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`exists`: a file of that name is there already, and the transfer's `if_exists` is `fail`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`invalid_request`: a file, or the body, is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy` (retryable): too much is going on in this session already. Or `target_unavailable`: the connection that moves the files broke or couldn't be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/transfers/{transfer}/data": {
+      "get": {
+        "operationId": "session_transfer_data",
+        "summary": "A download's bytes",
+        "description": "The bytes of a download, as an attachment. One file answers `Range` (one range) with an `ETag` and `If-Range`, so a browser resumes a broken download; a ZIP stream doesn't. It may be read again while the transfer is listed. A reader that takes nothing for ten minutes is cut off, and a `Range` goes on from there. The credential is the sign-in, the file grant, or for an embedder's page the `key` in the transfer's `url`. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone; or an embedder's page with a file grant from `embed_files` (the scheme `files`, with CORS).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "files": []
+          },
+          {
+            "transfer_key": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          },
+          {
+            "name": "transfer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The transfer's id."
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "The transfer's own secret, from its `url`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes, whole.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment`, with the file's name.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The file's tag, for `If-Range`; none for a ZIP stream.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "The file, or a ZIP of several."
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "The file, or a ZIP of several."
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The range asked for.",
+            "headers": {
+              "Content-Range": {
+                "description": "The range.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "The file's bytes in the range."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the target's `files` setting, or that of the SSH target its folders are reached over, turns this direction off (`detail` says so; the refusal is audited), a foreign `Origin`, a browser's `Sec-Fetch-Site`, a file grant for another session, or a request from an origin `[embed]` lists without a file grant; or the `[dlp]` webhook didn't allow the transfer. Or `permission_denied`: the target's account may not read or write there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`precondition_failed`: the transfer isn't a download, has ended, or the file changed while it was read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "`out_of_bounds`: the range starts past the file's end.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy` (retryable): too much is going on in this session already. Or `target_unavailable`: the connection that moves the files broke or couldn't be made.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/link": {
+      "post": {
+        "operationId": "session_link_create",
+        "summary": "Make a file address",
+        "description": "Makes an address, `https://SALSA/f/CODE`, that someone opens on the session's remote computer, in its browser or with a command as curl, to take the files the person offers (`session_transfer_create`, way `link`) and to send files back (`session_files`' `copied`, way `link`). It needs no sign-in there: whoever opens the address first holds it, and nobody else gets in from then on. It is for a target with no way of its own. The address is told in this answer alone: the server keeps its hash. It waits 15 minutes to be opened, then lives until it wasn't used for 30 minutes, and ends with the session, with `session_link_close`, and with the next address made, and what moves through it ends with it. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone. Not with a file grant, which lends a session's files to one page alone.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileLinkMade"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: the server has `[files] links = false`, the target's `files` setting is off, a foreign `Origin`, a browser's `Sec-Fetch-Site`, or a request from an origin `[embed]` lists.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
+          },
+          "503": {
+            "description": "`busy`: too many addresses are live on the server; try again shortly.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/live-sessions/{id}/link/close": {
+      "post": {
+        "operationId": "session_link_close",
+        "summary": "Close the file address",
+        "description": "Ends the session's file address, if it has one, and what moves through it. Only the person who opened the session, while it is open, with the session scheme alone, also once their page has gone. Not with a file grant, which lends a session's files to one page alone.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The session's id: `s-` and 24 lowercase hex digits."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Closed, or there was none."
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthenticated"
+          },
+          "403": {
+            "description": "`forbidden`: a foreign `Origin`, a browser's `Sec-Fetch-Site`, or a request from an origin `[embed]` lists.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no open session of yours has the id, you may no longer use its target, or what the request names doesn't exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ProblemInternal"
           }
         }
       }
@@ -10944,7 +12063,13 @@
       "files": {
         "type": "http",
         "scheme": "Files",
-        "description": "A file grant from `embed_files`, as `Authorization: Files <grant>`: one embed terminal session's file transfers, for 300 s, as the principal that asked for it, from a page on an origin `[embed] origins` lists (with CORS) or from anywhere else that holds it. Only `session_file_download` and `session_file_upload` take it."
+        "description": "A file grant from `embed_files`, as `Authorization: Files <grant>`: one embed session's file transfers, for 300 s, as the principal that asked for it, from a page on an origin `[embed] origins` lists (with CORS) or from anywhere else that holds it. The operations on a session's files, folders and transfers (`session_file\u2026`, `session_folder\u2026`, `session_transfer\u2026`) take it, and no other."
+      },
+      "transfer_key": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "key",
+        "description": "One download's own secret, in the `url` that `session_transfer_create` answers a file grant's caller with, so that a browser can load it as it loads any download. Only `session_transfer_data` takes it, until a minute after the download is done, or an hour after its last byte when it is broken off."
       },
       "guacamole": {
         "type": "http",
@@ -14680,7 +15805,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "The embed terminal session's id (`s-` and 24 lowercase hex digits): the `session` its element's `status` gives."
+            "description": "The embed session's id (`s-` and 24 lowercase hex digits): the `session` its element's `status` gives."
           },
           "user": {
             "type": "string",
@@ -15095,7 +16220,7 @@
               "download",
               "off"
             ],
-            "description": "The file transfers a person may make in their own terminal session on it (`SshSettings.files`), so that the app offers only what the target allows: `both`, `upload`, `download` or `off`; `off` on a desktop, which moves no files."
+            "description": "Which directions a person may move files in, in their own sessions on it (the target's `files` setting), so that the app offers only what the target allows: `both`, `upload`, `download` or `off`. Which ways a session has, `session_files` says."
           }
         }
       },
@@ -16290,7 +17415,7 @@
               "off"
             ],
             "default": "both",
-            "description": "The file transfers people may make in its terminal sessions, from the session menu (`session_file_upload`, `session_file_download`): `both`, `upload`, `download` or `off`."
+            "description": "Which directions people may move files in, in its terminal sessions (`session_files`): `both`, `upload`, `download` or `off`."
           },
           "roles": {
             "type": "array",
@@ -16402,6 +17527,26 @@
             "$ref": "#/components/schemas/ClipboardSettings",
             "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."
           },
+          "files": {
+            "type": "string",
+            "enum": [
+              "both",
+              "upload",
+              "download",
+              "off"
+            ],
+            "default": "both",
+            "description": "Which directions people may move files in, in its sessions, whatever way they go (its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."
+          },
+          "files_via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "default": null,
+            "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."
+          },
           "roles": {
             "type": "array",
             "uniqueItems": true,
@@ -16472,6 +17617,26 @@
             "$ref": "#/components/schemas/ClipboardSettings",
             "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."
           },
+          "files": {
+            "type": "string",
+            "enum": [
+              "both",
+              "upload",
+              "download",
+              "off"
+            ],
+            "default": "both",
+            "description": "Which directions people may move files in, in its sessions, whatever way they go (the clipboard, the session's drive, or its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."
+          },
+          "files_via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "default": null,
+            "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."
+          },
           "audio": {
             "type": "string",
             "enum": [
@@ -16523,7 +17688,7 @@
         }
       },
       "TargetSettings": {
-        "description": "A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get` answers it, every member always present (a `default` is for forms: the wire has none). Its alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm). Lengths are bytes on the server.",
+        "description": "A target's settings, one document both ways: `admin_target_put` takes it and `admin_target_get` answers it, every member always present (a `default` is for forms: the wire has none), but for a desktop's `files` and `files_via`, which a write may leave out; `TargetSettingsAnswer` is the same with both. Its alternatives are nested discriminated objects: `kind`, then `type` in `address`, `host_trust`, `login.auth` and `login.credentials`. The server checks every rule `salsa target add` has, and names each refusal's member by JSON Pointer; besides the schema it checks the rules it can't say (the URL's and the KDC's forms, the headers' names, a host CA's key, a VNC server's CA's certificates, the KDC proxy's pin, the service principal's name, and the vault user's realm). Lengths are bytes on the server.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/SshSettings"
@@ -16533,6 +17698,271 @@
           },
           {
             "$ref": "#/components/schemas/RdpSettings"
+          }
+        ]
+      },
+      "VncSettingsAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "address",
+          "user",
+          "password_ref",
+          "cert_sha256",
+          "cert_ca",
+          "clipboard",
+          "files",
+          "files_via",
+          "roles",
+          "tags"
+        ],
+        "description": "A VNC desktop's settings, as it is answered: every member is there.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "not": {
+              "pattern": "^sbx-"
+            },
+            "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."
+          },
+          "kind": {
+            "const": "vnc",
+            "description": "`vnc`: a VNC desktop."
+          },
+          "address": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TcpAddress"
+              },
+              {
+                "$ref": "#/components/schemas/WebSocketAddress"
+              },
+              {
+                "$ref": "#/components/schemas/ClientAddress"
+              }
+            ],
+            "description": "Where the target is: a host and port, a WebSocket URL, or the Salsa client on the computer itself."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 63,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "description": "The user the VNC server logs in: the macOS account that Apple Remote Desktop authentication (macOS Screen Sharing) logs in as, its short or full name, or VeNCrypt X509Plain's user: 1\u201363 bytes with no control character, sent with `password_ref`'s password, which it needs. Null for none: the password is then VNC authentication's.",
+            "default": null
+          },
+          "password_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+            "format": "secret-ref",
+            "description": "The vault secret with the VNC password; or null for none. A vault secret's name: 1\u201363 bytes of `a\u2013z`, `0\u20139`, `.`, `_` and `-`, starting with a letter or digit. It isn't checked against the vault: the secret may be written later (`admin_secret_put`), and reaches this target's sessions only when it is bound to it.",
+            "default": null
+          },
+          "cert_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$",
+            "description": "The SHA-256 of the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types (X509None, X509Vnc, X509Plain): 64 hex digits, optionally a `:` between each pair; answered as 64 lowercase hex digits. With one, the target connects over VeNCrypt and only once the certificate matches, never without TLS; a server whose certificate isn't pinned fails `certificate_mismatch`, naming the certificate it presented. Null for none, or for `cert_ca`: a target has at most one of the two. A tcp address's alone: a WebSocket address's pin is its own `cert_sha256`.",
+            "default": null
+          },
+          "cert_ca": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 65536,
+            "format": "pem",
+            "description": "The CA that signed the VNC server's TLS certificate, for VeNCrypt's X.509 sub-types, in place of `cert_sha256`: its certificate in PEM (one or more `-----BEGIN CERTIFICATE-----` blocks, text around them kept as it is, and no block of another kind, a key; at most 65,536 bytes), or `webpki` for the web PKI's roots. The server's certificate must chain to it and carry the address's `host` as a DNS name or an IP address; it isn't pinned, so a certificate the CA renews needs no change here. With one, the target connects over VeNCrypt and only once the certificate verifies, never without TLS; one that doesn't fails `certificate_mismatch`. Answered trimmed. Null for none. A tcp address's alone.",
+            "default": null
+          },
+          "clipboard": {
+            "$ref": "#/components/schemas/ClipboardSettings",
+            "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."
+          },
+          "files": {
+            "type": "string",
+            "enum": [
+              "both",
+              "upload",
+              "download",
+              "off"
+            ],
+            "default": "both",
+            "description": "Which directions people may move files in, in its sessions, whatever way they go (its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."
+          },
+          "files_via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "default": null,
+            "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."
+          },
+          "roles": {
+            "type": "array",
+            "uniqueItems": true,
+            "default": [],
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            },
+            "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "default": [],
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            },
+            "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."
+          }
+        }
+      },
+      "RdpSettingsAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "address",
+          "cert_sha256",
+          "login",
+          "clipboard",
+          "files",
+          "files_via",
+          "audio",
+          "class",
+          "session_hosts",
+          "roles",
+          "tags"
+        ],
+        "description": "An RDP desktop's settings, as it is answered: every member is there.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "not": {
+              "pattern": "^sbx-"
+            },
+            "description": "The target's name: 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit, and not starting `sbx-` (agents' sandbox targets take those). It must equal the path's `name`: a write doesn't rename a target, `admin_target_rename` does. Its identity: the vault's bindings name it."
+          },
+          "kind": {
+            "const": "rdp",
+            "description": "`rdp`: an RDP desktop."
+          },
+          "address": {
+            "$ref": "#/components/schemas/TcpAddress",
+            "description": "Where the target is: a host and port. An rdp target is reached over TCP alone, never a WebSocket URL."
+          },
+          "cert_sha256": {
+            "type": "string",
+            "pattern": "^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$",
+            "description": "The SHA-256 of the RDP server's TLS certificate: 64 hex digits, optionally a `:` between each pair, as FreeRDP prints it; answered as 64 lowercase hex digits. No secret leaves Salsa until the certificate matches."
+          },
+          "login": {
+            "$ref": "#/components/schemas/RdpLogin",
+            "description": "How the target logs in: Kerberos or NTLM, the vault's credentials or those of the person who opens it, and what the host receives (`logon`)."
+          },
+          "clipboard": {
+            "$ref": "#/components/schemas/ClipboardSettings",
+            "description": "The desktop's clipboard: which directions carry it (`mode`), the most UTF-8 bytes of one transfer's text or HTML (`max_bytes`, 1\u20131,048,576), the formats that cross (`formats`), and the most bytes of an image (`max_image_bytes`)."
+          },
+          "files": {
+            "type": "string",
+            "enum": [
+              "both",
+              "upload",
+              "download",
+              "off"
+            ],
+            "default": "both",
+            "description": "Which directions people may move files in, in its sessions, whatever way they go (the clipboard, the session's drive, or its files connection): `both`, `upload`, `download` or `off`. A write without it keeps what the target has; a new target's, and that of one written before desktops had it, is the directions of `clipboard`. Always answered."
+          },
+          "files_via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "default": null,
+            "description": "The target's files connection: the ssh target, as a rule the same computer's, whose SFTP lists its folders and moves its files, logged in as that target's sessions are. Whoever may use this target moves files there, with no right to open that one; it gives them files, never a shell. A direction is open where both this target's `files` and that one's allow it. It must be an ssh target of the inventory with an SSH login, which can't be removed while one names it, and whose rename it follows. Null for none; a write without it keeps what the target has. Always answered."
+          },
+          "audio": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "default": "on",
+            "description": "The desktop's sound: `on`, where a person's session plays the host's sound in their browser, or `off`, where no session takes it (Guacamole's `disable-audio`): Salsa joins no sound channel, so whoever opens the target hears nothing, whatever their own Mute says. Agents' sessions take no sound either way."
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "full",
+              "lean"
+            ],
+            "default": "full",
+            "description": "The target's class: `full`, where every session runs Salsa's display processes, or `lean`, where a person's session opened over passthrough runs its adapter alone, with no server pixel work, and only its opener views it. Agents' sessions are `full` either way. Which GFX profile a session takes, and whether Salsa may force an `Epoch` in it, follow what `salsa rdp probe` stored of the target's host."
+          },
+          "session_hosts": {
+            "type": "array",
+            "maxItems": 64,
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RdpSessionHost"
+            },
+            "description": "When the target is an RDS broker: the hosts its redirect may send a session to, by name, at most 64. Empty: a redirect ends the session."
+          },
+          "roles": {
+            "type": "array",
+            "uniqueItems": true,
+            "default": [],
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            },
+            "description": "The roles whose users and service principals may use the target: a set of role names, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "default": [],
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            },
+            "description": "Tags the agent policy reads: a set of at most 16, each 1\u201363 bytes of `a\u2013z`, `0\u20139` and `-`, starting with a letter or digit. Answered sorted."
+          }
+        }
+      },
+      "TargetSettingsAnswer": {
+        "description": "`TargetSettings` as it is answered: every member is there.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SshSettings"
+          },
+          {
+            "$ref": "#/components/schemas/VncSettingsAnswer"
+          },
+          {
+            "$ref": "#/components/schemas/RdpSettingsAnswer"
           }
         ]
       },
@@ -16551,7 +17981,7 @@
         "description": "A target as an admin sees it: its settings and where they came from.",
         "properties": {
           "settings": {
-            "$ref": "#/components/schemas/TargetSettings",
+            "$ref": "#/components/schemas/TargetSettingsAnswer",
             "description": "The target's settings, normalized, members in the schema's order: the document `admin_target_put` takes, which the `etag` is computed over."
           },
           "source": {
@@ -23873,6 +25303,779 @@
               }
             ],
             "description": "Your Ask going on the session, if one is."
+          }
+        }
+      },
+      "SessionFiles": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ways",
+          "copied",
+          "link",
+          "part_bytes",
+          "max_bytes"
+        ],
+        "description": "What a session can do with files.",
+        "properties": {
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileWay"
+            },
+            "description": "The ways this kind of target has, the best first. `link` is there only when none of the others is ready or connecting, or while an address is live."
+          },
+          "copied": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopiedFiles"
+            },
+            "description": "What was copied on the target, or saved to the session's drive, newest first."
+          },
+          "link": {
+            "description": "The session's file address; null when it has none.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileLink"
+              }
+            ]
+          },
+          "part_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The largest part of an upload."
+          },
+          "max_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The largest file that moves; null for no limit."
+          }
+        }
+      },
+      "FileWay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "way",
+          "upload",
+          "download",
+          "ready",
+          "why_not"
+        ],
+        "description": "A way files go.",
+        "properties": {
+          "way": {
+            "enum": [
+              "folder",
+              "clipboard",
+              "drive",
+              "link"
+            ],
+            "description": "How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard; `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens."
+          },
+          "upload": {
+            "type": "boolean",
+            "description": "Whether files go to the target this way."
+          },
+          "download": {
+            "type": "boolean",
+            "description": "Whether files come from the target this way."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Whether it works now, as far as is known without trying."
+          },
+          "why_not": {
+            "enum": [
+              "off",
+              "no_sftp",
+              "host_refuses",
+              "needs_setup",
+              "connecting",
+              "target_unavailable",
+              "client_old",
+              "client_off",
+              "via_off",
+              "login_refused",
+              null
+            ],
+            "description": "Why it isn't ready; null when it is. `off`: the target's `files` setting, or an admin's. `no_sftp`: its SSH server has no SFTP. `host_refuses`: the remote computer doesn't take part. `needs_setup`: an admin can set it up. `connecting`: not known yet. `target_unavailable`: it couldn't be reached. `client_old`, `client_off`: its Salsa client needs an update, or its owner turned files off. `via_off`: the SSH target the files go over (`files_via`) has them off by its own `files` setting. `login_refused`: that target refused Salsa's login, which an admin must put right; the next request for a folder tries again."
+          }
+        }
+      },
+      "FileLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expires_at",
+          "opened"
+        ],
+        "description": "A session's file address, which `session_link_create` made. The address itself isn't told again.",
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends, if nothing uses it until then."
+          },
+          "opened": {
+            "description": "Who holds it; null while nobody has opened it.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileLinkOpened"
+              }
+            ]
+          }
+        }
+      },
+      "FileLinkOpened": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "address",
+          "by"
+        ],
+        "description": "Who opened a file address first.",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "address": {
+            "type": "string",
+            "description": "The network address it came from: a proxy's, where one is before the server."
+          },
+          "by": {
+            "enum": [
+              "browser",
+              "command"
+            ],
+            "description": "`browser`, or `command`: curl, wget, PowerShell."
+          }
+        }
+      },
+      "FileLinkMade": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "expires_at",
+          "certificate",
+          "certificate_sha256"
+        ],
+        "description": "A file address just made.",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address to open on the remote computer: a secret, short enough to type."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends, if nobody opens it until then."
+          },
+          "certificate": {
+            "enum": [
+              "trusted",
+              "self_signed"
+            ],
+            "description": "`self_signed`: the server's certificate is its own, so the remote computer's browser warns of it, and curl needs `-k`."
+          },
+          "certificate_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A self-signed certificate's SHA-256, to compare with what the remote's browser shows; null otherwise."
+          }
+        }
+      },
+      "CopiedFiles": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offer",
+          "way",
+          "files",
+          "left_out"
+        ],
+        "description": "Files copied on the target, or saved to the session's drive.",
+        "properties": {
+          "offer": {
+            "type": "string",
+            "description": "What a download names."
+          },
+          "way": {
+            "enum": [
+              "folder",
+              "clipboard",
+              "drive",
+              "link"
+            ],
+            "description": "How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard; `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopiedFile"
+            },
+            "description": "The files and folders, by their place in the offer."
+          },
+          "left_out": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many more there are than are listed."
+          }
+        }
+      },
+      "CopiedFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "size",
+          "modified_at"
+        ],
+        "description": "A copied file or folder.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Relative, `/` between its parts."
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder",
+              "other"
+            ],
+            "description": "A symlink's is what it points to; `other` doesn't move."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "In bytes; null when the host doesn't say."
+          },
+          "modified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last changed, when the host says."
+          }
+        }
+      },
+      "Folder": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "parent",
+          "entries",
+          "next",
+          "cut"
+        ],
+        "description": "A page of a folder on the target.",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The folder's absolute path, `/` between its parts."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder it is in; null at the top."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderEntry"
+            },
+            "description": "At most 1,000, folders first, then by name."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next page's `after`; null on the last."
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "Whether it holds more than 100,000 entries, of which the pages list only the first ones read."
+          }
+        }
+      },
+      "FolderEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "size",
+          "modified_at",
+          "usable"
+        ],
+        "description": "An entry of a folder.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder",
+              "other"
+            ],
+            "description": "A symlink's is what it points to; `other` doesn't move."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "In bytes; null when it has none."
+          },
+          "modified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last changed."
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether `name` names it: false for a name that isn't UTF-8, which comes only inside its folder."
+          }
+        }
+      },
+      "FolderCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "description": "A folder to make.",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute, or in the account's home folder.",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      },
+      "FolderMade": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "description": "A folder that is there now.",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Its absolute path."
+          }
+        }
+      },
+      "TransferCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "direction",
+          "way"
+        ],
+        "description": "A transfer to start. An upload has `files`, and a `path` in the `folder` way; a download has `paths`, or an `offer`.",
+        "properties": {
+          "direction": {
+            "enum": [
+              "upload",
+              "download"
+            ],
+            "description": "To the target, or from it."
+          },
+          "way": {
+            "enum": [
+              "folder",
+              "clipboard",
+              "drive",
+              "link"
+            ],
+            "description": "How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard; `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens."
+          },
+          "path": {
+            "type": "string",
+            "description": "An upload's folder on the target (`folder` way): absolute, or in the account's home folder. Left out: where browsing starts.",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10000,
+            "items": {
+              "$ref": "#/components/schemas/UploadFile"
+            },
+            "description": "An upload's files."
+          },
+          "if_exists": {
+            "enum": [
+              "fail",
+              "replace",
+              "keep_both"
+            ],
+            "description": "What a file does whose name is taken (`folder` way; `fail` when left out): it fails with `exists`, replaces the file there, or gets a free name."
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10000,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "description": "A download's files and folders (`folder` way)."
+          },
+          "offer": {
+            "type": "string",
+            "description": "A download's offer, from `session_files` (`clipboard` and `drive` ways).",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "UploadFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "size"
+        ],
+        "description": "A file to upload, or a folder to make.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name, or its path below the upload's folder, `/` between the parts: `photos/a.jpg`.",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "In bytes; 0 for a folder."
+          },
+          "modified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last changed."
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "description": "`file` when left out."
+          }
+        }
+      },
+      "TransferList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "description": "A session's transfers.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transfer"
+            },
+            "description": "Newest first, each with an empty `files`."
+          }
+        }
+      },
+      "Transfer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "direction",
+          "way",
+          "name",
+          "path",
+          "state",
+          "count",
+          "size",
+          "bytes",
+          "part_bytes",
+          "started_at",
+          "files",
+          "url",
+          "error"
+        ],
+        "description": "A transfer.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id."
+          },
+          "direction": {
+            "enum": [
+              "upload",
+              "download"
+            ],
+            "description": "To the target, or from it."
+          },
+          "way": {
+            "enum": [
+              "folder",
+              "clipboard",
+              "drive",
+              "link"
+            ],
+            "description": "How the files go: `folder`, the target's folders; `clipboard`, the remote desktop's clipboard; `drive`, the drive named Salsa it sees; `link`, a one-time address the remote computer opens."
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call it: the file's name, the ZIP's, or the first file's of several."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder an upload goes to; null in the other ways and for a download."
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "going",
+              "paused",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "description": "`waiting`: nothing of it has moved yet. `going`. `paused`: nothing has moved for a while; it goes on when its parts or its reader come back, and is cancelled after an hour. `done`, `failed` and `cancelled` are ends; a transfer of several files is `failed` when any of them failed, and the others are where they went."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many files it has; for a folder's download, how many have gone so far."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "All its bytes; null when that isn't known beforehand."
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The bytes moved so far."
+          },
+          "part_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The largest part its upload takes."
+          },
+          "started_at": {
+            "type": "string",
+            "description": "When it was made.",
+            "format": "date-time"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferFile"
+            },
+            "description": "Its files, by `index`; empty in a list."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A download's address, to load once it is wanted: a path on this server, or for a file grant's caller a whole URL that carries the transfer's own secret. Null for an upload."
+          },
+          "error": {
+            "description": "Why it failed; null unless it did.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TransferError"
+              }
+            ]
+          }
+        }
+      },
+      "TransferFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "name",
+          "path",
+          "state",
+          "size",
+          "offset",
+          "until",
+          "sha256",
+          "error"
+        ],
+        "description": "A file of a transfer.",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Its number in the transfer."
+          },
+          "name": {
+            "type": "string",
+            "description": "As it was given."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is on the target, once that is known."
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "going",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "description": "Where it stands."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "In bytes, when known."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The next byte wanted, or the bytes that have gone."
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How far an upload's parts may go now: its size, or how far the remote has asked."
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of its bytes, once they have gone whole and in order."
+          },
+          "error": {
+            "description": "Why it failed; null unless it did.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TransferError"
+              }
+            ]
+          }
+        }
+      },
+      "TransferError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "detail"
+        ],
+        "description": "Why a transfer or a file failed.",
+        "properties": {
+          "code": {
+            "enum": [
+              "exists",
+              "permission_denied",
+              "not_found",
+              "name_refused",
+              "too_large",
+              "policy_refused",
+              "source_gone",
+              "changed",
+              "target_unavailable",
+              "unsupported",
+              "ended",
+              "shutdown",
+              "failed"
+            ],
+            "description": "`source_gone`: the page, or the copy on the target, went away. `changed`: the file changed while it was read. `ended`: the session did. `failed`: anything else, as `detail` says."
+          },
+          "detail": {
+            "type": "string",
+            "description": "In words, with the target's own when it gave any."
+          }
+        }
+      },
+      "PartTaken": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offset",
+          "until",
+          "state"
+        ],
+        "description": "What a file wants next.",
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The next byte wanted."
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Send up to here."
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "going",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "description": "The file's state: `done` once its last byte is in place."
           }
         }
       }

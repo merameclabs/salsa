@@ -31,7 +31,9 @@
 //! began on an address is denied once the target is a client's, and the other way round. An ssh
 //! target reached through a client target's client reads as a client row too
 //! (a row of `client_shells`), whose host names that client target: the dialer asks the edge for
-//! a stream to its computer's sshd on that target's link, and pins the name as a host.
+//! a stream to its computer's sshd on that target's link, and pins the name as a host. For a
+//! client target's files the adapter asks `Files`, and the dialer asks the edge for a stream to
+//! that client's own file server, under the same pin; any other target has none.
 //!
 //! An rdp target's adapter may also ask `Kdc`: the dialer reads the target's
 //! `rdp_kdc` from the inventory the same way, and dials its host and port under the same policy,
@@ -51,6 +53,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use salsa_ipc::clients::{ClientReply, ClientRequest};
 use salsa_ipc::dial::{DialError, DialReply, DialRequest, FromDialer, ToDialer};
 use salsa_ipc::{Channel, IpcSocket};
 
@@ -933,6 +936,52 @@ impl Binding {
         }
     }
 
+    /// Pins a client's row: its empty host and port 0, or an ssh target's computer and port 0. A
+    /// session that began on an address isn't carried to a client, nor one that began on a client
+    /// to an address or another computer.
+    fn pin_client(&mut self, host: &str, port: u16) -> Result<(), Failure> {
+        match &self.pinned {
+            Some(pinned) if pinned.host != host || pinned.port != port => {
+                Err(changed(&self.target, Dest::Target))
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.pinned = Some(Pinned {
+                    host: host.to_owned(),
+                    port,
+                    addrs: Vec::new(),
+                });
+                Ok(())
+            }
+        }
+    }
+
+    /// A stream to the file server of the Salsa client of the binding's target: denied for a
+    /// target that isn't a client's own, an ssh target through one too.
+    async fn dial_files(
+        &mut self,
+        dialer: &Dialer,
+        session: &str,
+    ) -> Result<(OwnedFd, SocketAddr), Failure> {
+        let (host, port, _, client) = self.row(dialer, Dest::Target).await?;
+        if !client || !host.is_empty() {
+            return Err(Failure {
+                code: DialError::Denied,
+                message: format!(
+                    "{} isn't a Salsa client's: it has no file server",
+                    self.target
+                ),
+                denied: None,
+            });
+        }
+        self.pin_client(&host, port)?;
+        let request = ClientRequest::OpenFiles {
+            target: self.target.clone(),
+            session: session.to_owned(),
+        };
+        dial_client(dialer, &self.target, request).await
+    }
+
     /// Dials the binding's target, its KDC or its session host: the connected socket and its
     /// peer.
     async fn dial(
@@ -943,24 +992,18 @@ impl Binding {
     ) -> Result<(OwnedFd, SocketAddr), Failure> {
         let (host, port, sandbox, client) = self.row(dialer, dest).await?;
         if client {
-            // Pinned as its row's empty host and port 0, or an ssh target's computer and port 0:
-            // a session that began on an address isn't carried to a client,
-            // nor one that began on a client to an address or another computer.
-            match &self.pinned {
-                Some(pinned) if pinned.host != host || pinned.port != port => {
-                    return Err(changed(&self.target, dest));
+            self.pin_client(&host, port)?;
+            let (target, session) = (self.target.clone(), session.to_owned());
+            let request = if host.is_empty() {
+                ClientRequest::Open { target, session }
+            } else {
+                ClientRequest::OpenShell {
+                    computer: host,
+                    target,
+                    session,
                 }
-                Some(_) => {}
-                None => {
-                    self.pinned = Some(Pinned {
-                        host: host.clone(),
-                        port,
-                        addrs: Vec::new(),
-                    });
-                }
-            }
-            let computer = (!host.is_empty()).then_some(host.as_str());
-            return dial_client(dialer, &self.target, computer, session).await;
+            };
+            return dial_client(dialer, &self.target, request).await;
         }
         let addrs = self
             .addresses_of(dialer, dest, &host, port, sandbox)
@@ -991,17 +1034,13 @@ impl Binding {
 /// client's stream, and a margin.
 pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Dials a client target: asks the edge, on the client streams' channel, for a
-/// stream to the Salsa client of `target`, with a socket of the request's own for the answer. With
-/// `computer`, `target` is an ssh target reached through the client of that client target, and
-/// the stream is to its computer's sshd.
+/// Dials a Salsa client for `target`'s session: asks the edge, on the client streams' channel, for
+/// the stream `request` says, with a socket of the request's own for the answer.
 async fn dial_client(
     dialer: &Dialer,
     target: &str,
-    computer: Option<&str>,
-    session: &str,
+    request: ClientRequest,
 ) -> Result<(OwnedFd, SocketAddr), Failure> {
-    use salsa_ipc::clients::{ClientReply, ClientRequest};
     let failed = |message: String| Failure {
         code: DialError::Unreachable,
         message,
@@ -1019,17 +1058,6 @@ async fn dial_client(
         })?;
     let (ours, theirs) =
         salsa_ipc::raw_pair().map_err(|e| failed(format!("{target}: a socket: {e}")))?;
-    let request = match computer {
-        None => ClientRequest::Open {
-            target: target.to_owned(),
-            session: session.to_owned(),
-        },
-        Some(computer) => ClientRequest::OpenShell {
-            computer: computer.to_owned(),
-            target: target.to_owned(),
-            session: session.to_owned(),
-        },
-    };
     channel
         .send_fds(&request, &[theirs.as_fd()])
         .await
@@ -1103,12 +1131,18 @@ async fn binding(
         return;
     }
     loop {
+        // Whether the client's file server is asked for, rather than its desktop.
+        let mut files = false;
         let dest = match socket.recv::<DialRequest>().await {
             Ok(Some(DialRequest::Dial)) => Dest::Target,
             Ok(Some(DialRequest::Kdc)) => Dest::Kdc,
             Ok(Some(DialRequest::SessionHost { host })) => {
                 binding.session_host = Some(host);
                 Dest::SessionHost
+            }
+            Ok(Some(DialRequest::Files)) => {
+                files = true;
+                Dest::Target
             }
             Ok(None) => return,
             Err(e) => {
@@ -1118,7 +1152,12 @@ async fn binding(
         };
         let started = Instant::now();
         let kdc = dest == Dest::Kdc;
-        let sent = match binding.dial(&dialer, dest, &session).await {
+        let dialed = if files {
+            binding.dial_files(&dialer, &session).await
+        } else {
+            binding.dial(&dialer, dest, &session).await
+        };
+        let sent = match dialed {
             Ok((tcp, peer)) => {
                 // `kdc=true` on a KDC's dial only: a `None` field isn't recorded.
                 tracing::info!(
@@ -1130,6 +1169,7 @@ async fn binding(
                     session_host = (dest == Dest::SessionHost)
                         .then(|| binding.session_host.clone())
                         .flatten(),
+                    files = files.then_some(true),
                     "dialed"
                 );
                 let sent = socket
@@ -1275,6 +1315,7 @@ mod tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),
@@ -1309,7 +1350,6 @@ mod tests {
     /// with an address is never asked about.
     #[tokio::test]
     async fn a_client_target_is_dialed_through_the_edge() {
-        use salsa_ipc::clients::{ClientReply, ClientRequest};
         use salsa_ipc::egress::{EgressReply, EgressRequest};
         use std::io::{Read, Write};
         let dir = store_with("127.0.0.1");
@@ -1324,6 +1364,7 @@ mod tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: Vec::new(),
@@ -1513,20 +1554,51 @@ mod tests {
                 .send_fds(&ClientReply::Opened { peer }, &[b.as_fd()])
                 .await
                 .unwrap();
-            a
+            (a, edge)
         });
         let (fd, got) = Binding::new("box-sh")
             .dial(&d, Dest::Target, "s2")
             .await
             .unwrap();
         assert_eq!(got, peer);
-        let mut edge_end = fake.await.unwrap();
+        let (mut edge_end, edge) = fake.await.unwrap();
         std::os::unix::net::UnixStream::from(fd)
             .write_all(b"SSH-2.0")
             .unwrap();
         let mut got = [0u8; 7];
         edge_end.read_exact(&mut got).unwrap();
         assert_eq!(&got, b"SSH-2.0");
+        // Its files: asked of box's own link. The ssh target through it, and a target with an
+        // address, have no file server, and the edge isn't asked.
+        let fake = tokio::spawn(async move {
+            let (request, fds) = edge.recv_fds::<ClientRequest>().await.unwrap().unwrap();
+            assert_eq!(
+                request,
+                ClientRequest::OpenFiles {
+                    target: "box".into(),
+                    session: "s3".into()
+                }
+            );
+            let reply = IpcSocket::from_owned(fds.into_iter().next().unwrap()).unwrap();
+            let message = "the computer's screen is locked".to_owned();
+            reply.send(&ClientReply::Refused { message }).await.unwrap();
+            edge
+        });
+        for other in ["box-sh", "t"] {
+            let e = Binding::new(other).dial_files(&d, "s3").await.unwrap_err();
+            assert_eq!(e.code, DialError::Denied, "{other}: {}", e.message);
+        }
+        let mut files = Binding::new("box");
+        let e = files.dial_files(&d, "s3").await.unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            (DialError::Unreachable, "the computer's screen is locked")
+        );
+        let edge = fake.await.unwrap();
+        // A session that began on an address isn't carried to the client's files.
+        let e = on_address.dial_files(&d, "s").await.unwrap_err();
+        assert!(e.message.contains("changed since"), "{}", e.message);
+        drop(edge);
         shell.client_of = Some("t".into());
         let e = Store::open(dir.path())
             .unwrap()
@@ -2239,6 +2311,7 @@ mod tests {
             clipboard_formats: None,
             clipboard_max_image_bytes: None,
             files: None,
+            files_via: None,
             class: None,
             audio: None,
             session_hosts: session_hosts.to_vec(),

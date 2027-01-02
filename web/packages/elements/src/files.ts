@@ -6,12 +6,11 @@
 //   its bytes moved and in all), then ends: `done` (a download with its file as a `Blob`; an
 //   upload with the target's absolute path), `failed` (with Salsa's `code` and its reason) or
 //   `cancelled` (its `cancel()`, or the element's removal).
-// - **An upload over `MAX_FILE_BYTES`** fails at once, unsent, `too_large`: the server would refuse
-//   it.
 
 import type { ErrorDetail, FileSource } from '@salsa/client';
 
-/** The largest file one transfer moves, either way: the server's `MAX_FILE_BYTES`. */
+/** @deprecated A file has no largest size. What was the most one transfer moved, for a host that still
+ * reads it. */
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 /** The most transfers going at once in a session: the server's `MAX_TRANSFERS`. */
 export const MAX_TRANSFERS = 4;
@@ -57,10 +56,6 @@ export function errorOf(e: unknown): ErrorDetail {
   return { code, message };
 }
 
-function isAbort(e: unknown): boolean {
-  return e instanceof DOMException && e.name === 'AbortError';
-}
-
 /** One transfer's work, given a signal and a way to say its bytes: where the file is, and a
  * download's bytes. */
 type Work = (signal: AbortSignal, progress: (done: number, total: number) => void) => Promise<{ path: string; file: Blob | null }>;
@@ -68,9 +63,8 @@ type Work = (signal: AbortSignal, progress: (done: number, total: number) => voi
 /** A terminal element's transfers: at most `MAX_TRANSFERS` going, the rest waiting in order. */
 export class Transfers {
   #next = 1;
-  #going = 0;
-  readonly #waiting: (() => void)[] = [];
-  readonly #cancels = new Map<number, () => void>();
+  /** Those that haven't ended, in order: `start` is null once it goes. */
+  readonly #live = new Map<number, { start: (() => void) | null; readonly cancel: () => void }>();
   readonly #tell: (detail: TransferDetail) => void;
 
   /** `tell` hears each transfer at every change. */
@@ -81,21 +75,6 @@ export class Transfers {
   /** Uploads `file` to `path` of `session`'s target, through `source`. */
   upload(source: FileSource, session: string, file: Blob, path: string): FileTransfer {
     const size = file.size;
-    if (size > MAX_FILE_BYTES) {
-      const detail: TransferDetail = {
-        id: this.#next++,
-        direction: 'upload',
-        session,
-        path,
-        state: 'failed',
-        done: 0,
-        total: size,
-        error: { code: 'too_large', message: 'the file is over 1 GiB, the most one transfer moves' },
-        file: null,
-      };
-      this.#tell(detail);
-      return { id: detail.id, ended: Promise.resolve(detail), cancel: () => {} };
-    }
     return this.#add('upload', session, path, size, async (signal, progress) => {
       const put = await source.upload({ session, path, file, progress }, signal);
       return { path: put.path, file: null };
@@ -124,9 +103,9 @@ export class Transfers {
     });
   }
 
-  /** Cancels every transfer that hasn't ended: the element's removal. */
+  /** Cancels every transfer that hasn't ended, the waiting ones first: the element's removal. */
   cancelAll(): void {
-    for (const cancel of [...this.#cancels.values()]) cancel();
+    for (const { cancel } of [...this.#live.values()].toReversed()) cancel();
   }
 
   #add(direction: TransferDetail['direction'], session: string, path: string, total: number, work: Work): FileTransfer {
@@ -141,57 +120,41 @@ export class Transfers {
       end = resolve;
     });
     const abort = new AbortController();
-    let started = false;
-    let over = false;
     const finish = (change: Partial<TransferDetail>) => {
-      if (over) return;
-      over = true;
-      this.#cancels.delete(id);
+      if (!this.#live.delete(id)) return;
       set(change);
       end(detail);
-      if (started) this.#ended();
+      this.#fill();
     };
-    const go = () => {
-      started = true;
+    const start = () => {
       set({ state: 'going' });
       const progress = (done: number, all: number) => {
-        if (!over && !abort.signal.aborted) set({ done, total: all });
+        if (this.#live.has(id)) set({ done, total: all });
       };
       work(abort.signal, progress).then(
         (got) => finish({ state: 'done', path: got.path, file: got.file, done: got.file?.size ?? detail.total }),
-        (e: unknown) => finish(abort.signal.aborted || isAbort(e) ? { state: 'cancelled' } : { state: 'failed', error: errorOf(e) }),
+        (e: unknown) => finish(e instanceof DOMException && e.name === 'AbortError' ? { state: 'cancelled' } : { state: 'failed', error: errorOf(e) }),
       );
     };
+    // The source may not end at once: the transfer is cancelled as soon as it is asked to be.
     const cancel = () => {
-      if (over) return;
-      if (!started) {
-        const at = this.#waiting.indexOf(go);
-        if (at >= 0) this.#waiting.splice(at, 1);
-        finish({ state: 'cancelled' });
-        return;
-      }
       abort.abort();
-      // The source may not end at once: the transfer is cancelled as soon as it is asked to be.
       finish({ state: 'cancelled' });
     };
-    this.#cancels.set(id, cancel);
+    this.#live.set(id, { start, cancel });
     this.#tell(detail);
-    if (this.#going < MAX_TRANSFERS) {
-      this.#going++;
-      go();
-    } else {
-      this.#waiting.push(go);
-    }
+    this.#fill();
     return { id, ended, cancel };
   }
 
-  /** A going transfer has ended: the first waiting one starts. */
-  #ended(): void {
-    const next = this.#waiting.shift();
-    if (next === undefined) {
-      this.#going = Math.max(0, this.#going - 1);
-      return;
+  /** Starts the first waiting ones, while there is room. */
+  #fill(): void {
+    let going = 0;
+    for (const each of this.#live.values()) {
+      if (going++ >= MAX_TRANSFERS) return;
+      const { start } = each;
+      each.start = null;
+      start?.();
     }
-    next();
   }
 }

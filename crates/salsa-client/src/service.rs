@@ -51,6 +51,88 @@ pub const DESCRIPTION: &str = "Lets a Salsa server reach this computer's screen,
 pub const SAS_LINE: &str =
     "salsa-client: Ctrl+Alt+Del: the service sends the secure attention sequence";
 
+/// How each pipe of the service's parts begins; 32 lowercase hex digits of chance follow.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const PIPE_PREFIX: &str = r"\\.\pipe\SalsaClient-";
+
+/// The pipe `link` asks the service for file servers on, from the name of the one it reads the
+/// console's screen over.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn asks_pipe(screen: &str) -> String {
+    format!("{screen}-files")
+}
+
+/// The object the service holds for the file server on the pipe `pipe` while it knows of no lock of
+/// that one's screen: as long as it is there the service's word is "open".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn open_sign(pipe: &str) -> Option<String> {
+    let chance = pipe.strip_prefix(PIPE_PREFIX)?;
+    Some(format!(r"Global\SalsaClient-{chance}-open"))
+}
+
+/// What Windows tells the service of a session's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Heard {
+    Locked,
+    /// Unlocked, or a session that has just begun or ended: no lock is known of.
+    Open,
+}
+
+/// The sessions whose screens are locked, as far as the service has heard.
+#[derive(Debug, Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct LockedSessions(std::collections::HashSet<u32>);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl LockedSessions {
+    pub fn heard(&mut self, session: u32, what: Heard) {
+        match what {
+            Heard::Locked => self.0.insert(session),
+            Heard::Open => self.0.remove(&session),
+        };
+    }
+    pub fn locked(&self, session: u32) -> bool {
+        self.0.contains(&session)
+    }
+}
+
+/// `link`'s one request of the service, in a line: a file server, run as the person signed in, on
+/// the pipe `pipe`. It reads what the network sends and is given no more leave than this: it
+/// names a pipe, never a program, a person or a path.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn files_ask(pipe: &str) -> String {
+    format!("files {pipe}\n")
+}
+
+/// The pipe a line of [`files_ask`] names, if it is that and the name one of ours.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn asked_files(line: &str) -> Option<&str> {
+    let pipe = line.strip_prefix("files ")?;
+    let chance = pipe.strip_prefix(PIPE_PREFIX)?;
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    (chance.len() == 32 && chance.bytes().all(hex)).then_some(pipe)
+}
+
+/// The service's answer, in a line: the process it started, or why there is none, in words for the
+/// person who asked.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn files_answer(started: &Result<u32, String>) -> String {
+    match started {
+        Ok(pid) => format!("started {pid}\n"),
+        Err(why) => format!("no {}\n", why.replace(['\r', '\n'], " ")),
+    }
+}
+
+/// What a line of [`files_answer`] says; `None` for any other.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn files_answered(line: &str) -> Option<Result<u32, String>> {
+    match line.strip_prefix("started ") {
+        Some(pid) => pid.parse().ok().map(Ok),
+        None => line.strip_prefix("no ").map(|why| Err(why.to_owned())),
+    }
+}
+
 /// `SendSAS(FALSE)` (sas.dll), as a service calls it, through PowerShell's P/Invoke.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const SAS_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
@@ -241,6 +323,52 @@ pub fn utc(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The part that reads the network can name a pipe of ours to the service, and nothing else.
+    #[test]
+    fn link_may_ask_for_a_file_server_on_a_pipe_of_ours_alone() {
+        let pipe = format!("{PIPE_PREFIX}{}", "0123456789abcdef".repeat(2));
+        let ask = files_ask(&pipe);
+        assert_eq!(asked_files(ask.trim_end()), Some(pipe.as_str()));
+        for other in [
+            "",
+            "files ",
+            "files C:\\Windows\\notepad.exe",
+            "session x",
+            &format!("files {pipe}0"),
+            &format!("files {pipe} --config x"),
+            &format!("files {}", asks_pipe(&pipe)),
+            &format!("files {}", pipe.to_uppercase()),
+            &format!("files {}", &pipe[..pipe.len() - 1]),
+        ] {
+            assert_eq!(asked_files(other), None, "{other}");
+        }
+        for answer in [Ok(4711), Err("nobody is signed in".to_owned())] {
+            let line = files_answer(&answer);
+            assert_eq!(files_answered(line.trim_end()), Some(answer));
+        }
+        // Words of two lines stay one answer.
+        assert_eq!(files_answer(&Err("a\r\nb".into())), "no a  b\n");
+        assert_eq!(files_answered("started x"), None);
+        assert_eq!(files_answered("maybe"), None);
+    }
+
+    #[test]
+    fn a_session_is_known_as_locked_from_its_lock_to_its_unlock() {
+        let mut sessions = LockedSessions::default();
+        assert!(!sessions.locked(1));
+        sessions.heard(1, Heard::Locked);
+        sessions.heard(2, Heard::Open);
+        assert!(sessions.locked(1) && !sessions.locked(2));
+        sessions.heard(2, Heard::Locked);
+        sessions.heard(1, Heard::Open);
+        assert!(!sessions.locked(1) && sessions.locked(2));
+        // Each file server's word has a name of its own.
+        let pipe = format!("{PIPE_PREFIX}{}", "ab".repeat(16));
+        let sign = format!(r"Global\SalsaClient-{}-open", "ab".repeat(16));
+        assert_eq!(open_sign(&pipe), Some(sign));
+        assert_eq!(open_sign("else"), None);
+    }
 
     #[test]
     fn the_helper_follows_the_console_s_session() {

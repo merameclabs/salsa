@@ -85,14 +85,15 @@ use salsa_ipc::frame::{
 use salsa_ipc::layout::KeyboardLayout;
 use salsa_ipc::{
     Appearance, ClipDirection, ClipReason, ClipText, ClipboardPolicy, DisplayOut, FailCode,
-    FileAnswer, FileStep, FromAdapter, GfxProfile, HistoryAnswer, JobError, Modes, NamedSecret,
-    Probe, Query, RdpTarget, RichClip, SshTarget, TerminalPolicy, ToAdapter,
-    VIEWER_BACKPRESSURE_BYTES, VncTarget,
+    FileAnswer, FromAdapter, GfxProfile, HistoryAnswer, JobError, Modes, NamedSecret, Probe, Query,
+    RdpTarget, RichClip, SshTarget, TerminalPolicy, ToAdapter, VIEWER_BACKPRESSURE_BYTES,
+    VncTarget,
 };
 use salsa_proto::channel::{CURSOR, DISPLAY, INPUT, Message, TERMINAL, VIDEO, decode_message};
 use salsa_proto::clipboard::{encode_rich, encode_text};
 use salsa_proto::control::{CloseReason, Closed, Egress, Role};
 use salsa_proto::display::DisplayMessage;
+use salsa_proto::files::FilesMessage;
 use salsa_proto::input::InputMessage;
 use salsa_proto::terminal::{self, Diff, NoticeAction, TerminalMessage};
 use salsa_proto::video::{VideoCodec, VideoCodecs, VideoConfig, VideoFrame, VideoMessage};
@@ -101,6 +102,7 @@ use tokio::time::{Instant, sleep_until};
 use tracing::Instrument;
 
 use crate::clipboard::{Gate, Verdict};
+use crate::files::session::{Kind, SessionFiles, Whose};
 use crate::primary::{Primary, QUEUED_MIN, Visibility};
 use crate::session::{Event, Session};
 
@@ -111,6 +113,8 @@ const _: () = assert!(MAX_CHECKPOINT_PART == salsa_rec::MAX_RECORD as usize);
 
 /// Commands queued to a hub before a connection stops reading its WebSocket.
 pub(crate) const HUB_QUEUE: usize = 256;
+/// How long a session whose linger is over, kept by its files alone, goes on before it looks again.
+const LINGER_AGAIN: Duration = Duration::from_secs(5);
 
 /// Running sessions, by id.
 pub(crate) type Registry = Arc<Mutex<HashMap<String, Hub>>>;
@@ -206,9 +210,9 @@ pub(crate) struct Hub {
     pub(crate) follow: Arc<AtomicBool>,
     /// What the live sessions' list says of it (Live sessions and the audit log).
     pub(crate) info: Arc<Info>,
-    /// A terminal session's file transfers: a person's own, an embed's
-    /// (embed-terminal-files); `None` for every other session, which moves no files.
-    pub(crate) files: Option<Arc<crate::files::Transfers>>,
+    /// A person's session's files, an embed's too; `None` for an agent's hub and a watch
+    /// session's, which move none.
+    pub(crate) files: Option<Arc<SessionFiles>>,
     /// Whether its owner shared it: another user who may use its target may
     /// then join it, as a viewer. Set once, and gone with the session.
     shared: Arc<AtomicBool>,
@@ -513,6 +517,8 @@ pub(crate) enum ConnEvent {
     /// The agent's marks over a watched desktop: the connection sends
     /// `Marks`.
     Marks(Box<salsa_proto::control::Marks>),
+    /// About the session's files, for its person's page.
+    Files(Box<FilesMessage>),
     /// The session ended for this viewer.
     Closed(Closed),
     /// Another connection resumed this viewer's slot.
@@ -669,13 +675,6 @@ pub(crate) enum Cmd {
         message: Box<ToAdapter>,
         reply: Option<oneshot::Sender<HistoryAnswer>>,
     },
-    /// A step of a person's file transfer, with where its answer goes; a
-    /// `Cancel` has none.
-    File {
-        transfer: u64,
-        step: FileStep,
-        reply: Option<oneshot::Sender<FileReply>>,
-    },
     /// An agent's observation: `salsa frame`'s answer, under an id of the hub's;
     /// nothing if the session ends first.
     Observe {
@@ -787,20 +786,18 @@ impl Hub {
         rx
     }
 
-    /// As [`Hub::register_live`], an embed terminal of `user` on `target`, which moves files
-    /// (embed-terminal-files).
-    pub(crate) fn register_embed_terminal(
+    /// As [`Hub::register_live`], an embed session of `user` on `target`, a desktop or a terminal.
+    pub(crate) fn register_embed_session(
         registry: &Registry,
         id: &str,
         owner: &str,
         user: &str,
-        target: &str,
+        (target, desktop): (&str, bool),
     ) -> mpsc::Receiver<Cmd> {
-        let rx = Self::register_info(registry, id, owner, target, false, 1_000, Vec::new());
+        let rx = Self::register_info(registry, id, owner, target, desktop, 1_000, Vec::new());
         let mut hubs = registry.lock().unwrap_or_else(|e| e.into_inner());
         let hub = hubs.get_mut(id).expect("just registered");
         hub.embed_user = Some(Arc::from(user));
-        hub.files = Some(Arc::default());
         rx
     }
 }
@@ -962,25 +959,17 @@ impl Hub {
         rx.await.ok().flatten()
     }
 
-    /// A step of a person's file transfer: the adapter's answer, `None` if
-    /// the session ends first.
-    pub(crate) async fn file_step(&self, transfer: u64, step: FileStep) -> Option<FileReply> {
-        let (reply, rx) = oneshot::channel();
-        self.send(Cmd::File {
-            transfer,
-            step,
-            reply: Some(reply),
-        })
-        .await;
-        rx.await.ok()
-    }
-
-    /// Stops a person's file transfer, wherever it is, and waits until the
-    /// target has (its file closed, an upload's temporary file removed), at most
-    /// [`crate::files::CANCEL_WAIT`].
-    pub(crate) async fn file_cancel(&self, transfer: u64) {
-        let stopped = self.file_step(transfer, FileStep::Cancel);
-        let _ = tokio::time::timeout(crate::files::CANCEL_WAIT, stopped).await;
+    /// Starts the files of a person's session: what it says to their page comes back.
+    fn start_files(
+        &mut self,
+        session: &mut Session,
+        setup: crate::files::session::Setup,
+        whose: Whose,
+        adopted: bool,
+    ) -> Option<mpsc::UnboundedReceiver<FilesMessage>> {
+        let (files, messages) = SessionFiles::start(setup, whose, session.take_files()?, adopted);
+        self.files = Some(files);
+        Some(messages)
     }
 
     pub(crate) async fn probe(&self, probe: Probe) -> Option<String> {
@@ -1428,6 +1417,8 @@ pub(crate) enum Opening {
         audio: bool,
         /// AAC passthrough: the opener plays AAC-LC (`Open.audio` `aac`): [`Opening::with_audio`].
         audio_aac: bool,
+        /// Which ways files go: the target's `files`.
+        files: salsa_ipc::FilesPolicy,
     },
 }
 
@@ -1533,6 +1524,10 @@ pub(crate) fn desktop_opening(
                 keyboard,
                 scale,
                 audio_aac: false,
+                files: salsa_ipc::FilesPolicy {
+                    upload: target.files.uploads(),
+                    download: target.files.downloads(),
+                },
             })
         }
         TargetKind::Vnc => Ok(Opening::Desktop {
@@ -1633,6 +1628,8 @@ pub(crate) struct Spawn {
     pub(crate) recording: crate::recording::Plan,
     /// Where its opening and its end are audited.
     pub(crate) audit: Arc<crate::audit::Audit>,
+    /// What its files are given.
+    pub(crate) files: crate::files::session::Setup,
     /// A desktop's place in the frame budget; `None` for a terminal or a
     /// lean session.
     pub(crate) budget: Option<crate::budget::Place>,
@@ -1711,7 +1708,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
         spawn.broker.is_some(),
     )
     .await;
-    let session = match spawned {
+    let mut session = match spawned {
         Ok(session) => session,
         Err(e) => {
             tracing::error!(target = %target_name, error = %e, "couldn't start an adapter");
@@ -1732,11 +1729,14 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     // A joiner promotes a lean session whose host makes `Epoch`s.
     handle.promotable = lean && spawn.epochs.makes_epochs();
     handle.frame_draws = spawn.frame_draws;
-    // A terminal moves files: a person's own, and an embed's, with a file
-    // grant (embed-terminal-files).
-    if !desktop {
-        handle.files = Some(Arc::default());
-    }
+    let whose = Whose {
+        actor: handle.owner.to_string(),
+        session: session_id.clone(),
+        user: spawn.embed_user.clone(),
+        target: audited.target.clone(),
+        kind: Kind::of(desktop, rdp),
+    };
+    let files = handle.start_files(&mut session, spawn.files, whose, false);
     handle.embed_user = spawn.embed_user.map(Arc::from);
     handle.info = Arc::new(Info {
         target: audited.target.clone(),
@@ -1772,6 +1772,7 @@ pub(crate) async fn open(spawn: Spawn, link: Link) -> Option<(String, Hub, Attac
     hub.promote.ledger = spawn.ledger;
     hub.promote.for_room = lean && spawn.lean_for_room;
     hub.keepable = keepable;
+    hub.file_messages = files;
     let attach = Attach {
         viewer_id: controller.clone(),
         role: Role::Controller,
@@ -2086,6 +2087,7 @@ pub(crate) fn open_message(
             session_hosts,
             audio,
             audio_aac,
+            files,
         } => ToAdapter::OpenRdp {
             target,
             viewer_id: controller,
@@ -2108,6 +2110,12 @@ pub(crate) fn open_message(
             lean: false,
             // Set by the hub's open, from the session's `Epoch`s ([`reconnect_by_arc`]).
             reconnect: false,
+            // An agent's session moves no files.
+            files: if agent {
+                salsa_ipc::FilesPolicy::default()
+            } else {
+                files
+            },
         },
     }
 }
@@ -2410,6 +2418,16 @@ struct Video {
     late: video::Late,
 }
 
+/// The next thing a session's files say to their page; never, for a session that moves none.
+async fn files_say(messages: &mut Option<mpsc::UnboundedReceiver<FilesMessage>>) -> FilesMessage {
+    if let Some(rx) = messages
+        && let Some(message) = rx.recv().await
+    {
+        return message;
+    }
+    std::future::pending().await
+}
+
 /// A session's main channel: 16 for a desktop, 3 for a terminal.
 fn main_channel(desktop: bool) -> u64 {
     if desktop { DISPLAY } else { TERMINAL }
@@ -2437,8 +2455,8 @@ struct HubTask {
     next_query: u64,
     /// History pieces waiting for the adapter's answer, by request id.
     histories: HashMap<u64, oneshot::Sender<HistoryAnswer>>,
-    /// File transfers' steps waiting for the adapter's answer, by a query id.
-    file_steps: HashMap<u64, oneshot::Sender<FileReply>>,
+    /// What a person's session's files say to their page.
+    file_messages: Option<mpsc::UnboundedReceiver<FilesMessage>>,
     /// The latest `Modes` the adapter sent.
     modes: Modes,
     audited: Audited,
@@ -2732,7 +2750,7 @@ impl HubTask {
             queries: HashMap::new(),
             next_query: 0,
             histories: HashMap::new(),
-            file_steps: HashMap::new(),
+            file_messages: None,
             modes: Modes::default(),
             audited,
             desktop,
@@ -2853,6 +2871,9 @@ impl HubTask {
                     }
                 }
                 Some(taken) = self.taken_rx.recv() => self.on_taken(taken).await,
+                message = files_say(&mut self.file_messages) => {
+                    self.notify(&controller, ConnEvent::Files(Box::new(message))).await;
+                }
                 // The DLP webhook's decision: then what waited behind it.
                 decision = dlp_hub::answered(&mut self.dlp_pending), if self.dlp_pending.is_some() => {
                     self.dlp_decided(decision, &controller).await;
@@ -2864,6 +2885,11 @@ impl HubTask {
                 _ = sleep_until(self.linger_deadline.unwrap_or_else(Instant::now)),
                     if self.linger_deadline.is_some() =>
                 {
+                    // Files that move go on without their page, and wait for it a while.
+                    if self.hub.files.as_ref().is_some_and(|f| f.holds_session()) {
+                        self.linger_deadline = Some(Instant::now() + LINGER_AGAIN);
+                        continue;
+                    }
                     tracing::info!("no viewer for {:?}; ending the session", self.linger);
                     self.stop_session();
                     break None;
@@ -3029,10 +3055,18 @@ impl HubTask {
                 tracing::warn!("ignoring a window's title from a session's adapter");
                 return None;
             }
-            Event::Message(FromAdapter::File { id, answer }) => {
-                if let Some(reply) = self.file_steps.remove(&id) {
-                    let _ = reply.send(answer);
-                }
+            // A played session's: a real one's go past the hub ([`crate::session::FileEnds`]).
+            Event::Message(
+                message @ (FromAdapter::File { .. }
+                | FromAdapter::FilesReady { .. }
+                | FromAdapter::FileWanted { .. }
+                | FromAdapter::FileUnwanted { .. }
+                | FromAdapter::FilesCopied { .. }
+                | FromAdapter::FilesGone { .. }
+                | FromAdapter::FileNotice { .. }
+                | FromAdapter::OfferLeft { .. }),
+            ) => {
+                self.session.file_message(message);
                 return None;
             }
             Event::Message(FromAdapter::Audio(frame)) => {
@@ -4042,23 +4076,6 @@ impl HubTask {
                 }
                 self.session.send(*message).await;
             }
-            Cmd::File {
-                transfer,
-                step,
-                reply,
-            } => {
-                let id = match reply {
-                    Some(reply) => {
-                        self.next_query += 1;
-                        self.file_steps.insert(self.next_query, reply);
-                        self.next_query
-                    }
-                    None => 0,
-                };
-                self.session
-                    .send(ToAdapter::File { id, transfer, step })
-                    .await;
-            }
         }
         None
     }
@@ -4764,6 +4781,10 @@ impl HubTask {
             return;
         }
         let connected = self.slots.values().any(|s| s.conn.is_some());
+        if let Some(files) = &self.hub.files {
+            let page = |s: &Slot| s.conn.is_some() && s.role == Role::Controller;
+            files.page(self.slots.values().any(page));
+        }
         match (connected, self.linger_deadline) {
             (true, _) => self.linger_deadline = None,
             (false, None) => {

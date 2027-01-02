@@ -455,11 +455,13 @@ impl LoginReport {
 }
 
 /// The connector, with its static channels: DRDYNVC always, the clipboard's only when the
-/// session has one, and RDPSND's only in a person's session,
-/// which then clears `INFO_NOAUDIOPLAYBACK`: the host plays its sound to the client.
+/// session has one, and RDPSND's in a person's session,
+/// which then clears `INFO_NOAUDIOPLAYBACK`: the host plays its sound to the client. A session
+/// with a drive and no sound offers RDPSND and plays nothing ([`super::drive::NoSound`]).
 ///
-/// RDPSND comes with RDPDR, with the crate's no-op backend and no device announced: no drive,
-/// printer, port or smart card is redirected. Windows starts its sound for the client only once
+/// RDPDR announces the session's drive alone ([`super::drive`]), in a session that has one: no
+/// printer, port or smart card is redirected. RDPSND comes with RDPDR too, without a drive with
+/// the crate's no-op backend and no device announced. Windows starts its sound for the client only once
 /// device redirection's handshake has run (MS-RDPEFS Appendix A<1>; FreeRDP loads RDPDR with
 /// sound for this). Seen on Windows Server 2025: without RDPDR the host never
 /// opened a sound channel; with it, the host opened `AUDIO_PLAYBACK_DVC` ([`super::sound`]).
@@ -469,6 +471,7 @@ pub fn connector(
     drdynvc: ironrdp_dvc::DrdynvcClient,
     cliprdr: Option<ironrdp_cliprdr::CliprdrClient>,
     rdpsnd: Option<super::sound::Sound>,
+    drive: Option<super::drive::DriveChannel>,
 ) -> ClientConnector {
     config.enable_audio_playback = rdpsnd.is_some();
     let client_name = config.client_name.clone();
@@ -476,25 +479,33 @@ pub fn connector(
     if let Some(cliprdr) = cliprdr {
         connector = connector.with_static_channel(cliprdr);
     }
+    let sound = rdpsnd.is_some();
     if let Some(rdpsnd) = rdpsnd {
-        connector =
-            connector
-                .with_static_channel(rdpsnd)
-                .with_static_channel(ironrdp_rdpdr::Rdpdr::new(
-                    Box::new(ironrdp_rdpdr::NoopRdpdrBackend),
-                    client_name,
-                ));
+        connector = connector.with_static_channel(rdpsnd);
+    }
+    if let Some(drive) = drive {
+        if !sound {
+            connector = connector.with_static_channel(super::drive::NoSound);
+        }
+        connector = connector.with_static_channel(drive);
+    } else if sound {
+        connector = connector.with_static_channel(ironrdp_rdpdr::Rdpdr::new(
+            Box::new(ironrdp_rdpdr::NoopRdpdrBackend),
+            client_name,
+        ));
     }
     connector
 }
 
 /// The static channels a connection attaches: DRDYNVC with the graphics relay registered;
 /// the clipboard's, only when the target's policy allows a direction;
-/// RDPSND's, in a person's session alone.
+/// RDPSND's, in a person's session alone; the drive's, only when the target's files setting
+/// allows a direction.
 pub struct Channels {
     pub drdynvc: ironrdp_dvc::DrdynvcClient,
     pub cliprdr: Option<ironrdp_cliprdr::CliprdrClient>,
     pub rdpsnd: Option<super::sound::Sound>,
+    pub drive: Option<super::drive::DriveChannel>,
 }
 
 /// The certificate an RDP server presents, as DER: the X.224 exchange a session
@@ -574,6 +585,7 @@ where
         drdynvc,
         cliprdr,
         rdpsnd,
+        drive,
     } = channels;
     // xrdp hosts: a tls target asks for TLS alone, and every other for NLA alone.
     let tls_only = login.auth == RdpAuth::Tls;
@@ -586,7 +598,7 @@ where
     config.enable_tls = tls_only;
     config.enable_credssp = !tls_only;
     let mut framed = TokioFramed::new(stream);
-    let mut connector = connector(config, client_addr, drdynvc, cliprdr, rdpsnd);
+    let mut connector = connector(config, client_addr, drdynvc, cliprdr, rdpsnd, drive);
     // A broker target says it follows redirects; the session host's
     // connection names the session the broker chose, with its routing token and cookie.
     if let Some(cluster) = redirection.cluster() {

@@ -5,6 +5,7 @@
 // `session_file_upload` and `session_file_download`, from an origin `[embed] origins` lists (CORS).
 // Salsa's own app has a source of its own, which calls the two operations with its sign-in.
 
+import type { FilesAccess } from './file-transfers.ts';
 import { failure, keptGrants } from './grants.ts';
 
 /** An upload: `file` to `path` on the target of the terminal session `session`. */
@@ -55,6 +56,21 @@ export interface FileGrant {
 /** The host's grant source: asks its backend for a file grant for `session`, which asks Salsa's
  * `embed_files`. A refusal rejects, best with an error whose `code` is Salsa's. */
 export type FileGrantSource = (request: { readonly session: string }, signal: AbortSignal) => Promise<FileGrant>;
+
+/** An embedder's page's access to its sessions' files (`FileMoves`), with a file grant from
+ * `grants`, asked for again near its end. */
+export function fileGrantAccess(grants: FileGrantSource): FilesAccess {
+  const grant = grantsOf(grants);
+  return async (session, signal, fresh) => {
+    const g = await grant(session, signal, fresh);
+    return { url: g.url.replace(/\/file$/, ''), authorization: `Files ${g.grant}` };
+  };
+}
+
+function grantsOf(grants: FileGrantSource) {
+  if (typeof grants !== 'function') throw new TypeError('fileGrantSource takes a function that asks for a grant');
+  return keptGrants((session, signal) => grants({ session }, signal), isGrant, 'a file grant {grant, session, url, expires_at}');
+}
 
 function isGrant(value: unknown): value is FileGrant {
   const g = value as FileGrant | null;
@@ -123,8 +139,7 @@ function send(url: string, auth: string, file: Blob, progress: (sent: number, to
  * the message.
  */
 export function fileGrantSource(grants: FileGrantSource): FileSource {
-  if (typeof grants !== 'function') throw new TypeError('fileGrantSource takes a function that asks for a grant');
-  const grant = keptGrants((session, signal) => grants({ session }, signal), isGrant, 'a file grant {grant, session, url, expires_at}');
+  const grant = grantsOf(grants);
   const at = (g: FileGrant, path: string) => `${g.url}?path=${encodeURIComponent(path)}`;
   return {
     async upload(request, signal) {

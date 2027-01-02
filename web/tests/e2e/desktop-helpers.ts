@@ -149,7 +149,7 @@ export function xEnv(display: string): NodeJS.ProcessEnv {
 }
 
 /** Runs an X tool on the testenv's display: its stdout. */
-export function x11(v: Vnc, program: string, args: string[], allowFailure = false): Buffer {
+export function x11(v: Pick<Vnc, 'display'>, program: string, args: string[], allowFailure = false): Buffer {
   const r = spawnSync(program, args, { env: xEnv(v.display), maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0 && !allowFailure) {
     throw new Error(`${program} ${args.join(' ')} failed (${r.status}): ${r.stderr?.toString()}`);
@@ -279,7 +279,7 @@ export function removeTarget(state: string, name: string): void {
 
 /** Adds rdp target `name` for testenv `rdp` to the inventory in `state`, with its password in the
  * vault as `NAME-pw`, bound to it, and `flags` (such as `--class lean`). */
-export function addRdpTarget(state: string, name: string, rdp: Rdp, flags: string[] = []): void {
+export function addRdpTarget(state: string, name: string, rdp: Pick<Rdp, 'port' | 'user' | 'password' | 'cert_sha256'>, flags: string[] = []): void {
   const ref = `${name}-pw`;
   const added = salsaCli(
     [
@@ -465,6 +465,38 @@ export async function rdpDesktopFor(state: string, args: string[] = [], setup: R
       removeTarget(state, target);
       salsaCli(['secret', 'remove', `${target}-pw`], state);
       await stopVnc(rdp);
+    },
+  };
+}
+
+/** A running `salsa-dev testenv xrdp`: an X desktop behind a real xrdp, whose clipboard takes and
+ * gives files and which mounts the client's drives. */
+export interface Xrdp {
+  port: number;
+  display: string;
+  width: number;
+  height: number;
+  cert_sha256: string;
+  /** The desktop's home. */
+  home: string;
+  /** Where the host sees the client's side: `.clipboard` is what it has copied, and each other
+   * folder one of its drives. */
+  mount: string;
+  child: ChildProcess;
+}
+
+/** An xrdp testenv and its target (added with `flags`), for one test. */
+export async function xrdpDesktopFor(state: string, flags: string[] = []): Promise<{ host: Xrdp; target: string; done(): Promise<void> }> {
+  const host = await startTestenv<Omit<Xrdp, 'child'>>('xrdp', []);
+  const target = uniqueName('xrdp');
+  addRdpTarget(state, target, { ...host, user: 'alice', password: randomBytes(18).toString('base64url') }, ['--auth', 'tls', ...flags]);
+  return {
+    host,
+    target,
+    done: async () => {
+      removeTarget(state, target);
+      salsaCli(['secret', 'remove', `${target}-pw`], state);
+      await stopVnc(host);
     },
   };
 }

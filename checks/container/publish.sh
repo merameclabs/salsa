@@ -32,7 +32,8 @@ for step in version preflight arch tags release; do
 done
 grep -qE 'docker (push|tag)|imagetools' "$WORKFLOW" && fail "image.yml pushes or tags other than with tools/container/publish"
 
-crane registry serve --address 127.0.0.1:0 2>"$T/registry.log" &
+: >"$T/registry.log"  # there before the background shell makes it: the loop below reads it at once
+crane registry serve --address 127.0.0.1:0 2>>"$T/registry.log" &
 REGISTRY=$!
 trap 'kill $REGISTRY 2>/dev/null || true' EXIT
 for _ in $(seq 100); do

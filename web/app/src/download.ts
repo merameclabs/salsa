@@ -1,5 +1,5 @@
 // A file the app gives a person to keep, through the browser's download: an agent's key and its
-// agent file, the audit's export, a recording's cast, a file downloaded from a terminal.
+// agent file, the audit's export, a recording's cast.
 
 /** Saves `blob` as a download named `name`: a link to it, clicked. Its URL lasts a minute, for a
  * browser that reads it late. */

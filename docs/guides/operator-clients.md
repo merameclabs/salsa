@@ -145,7 +145,8 @@ instead, as LocalSystem, from each start of the computer:
   read, beside the service's log (`client.log`).
 
 Run again with a new code, the command replaces the enrolment and the program; a refused code
-leaves the service running as it was.
+leaves the service running as it was. To change what it offers and keep the enrolment, use `run
+--service` ([its files](#its-files)).
 
 ### Its terminal
 
@@ -162,6 +163,40 @@ Salsa logs in as to any SSH target, with certificates from its user CA for the p
 `NAME/USER`, so the computer's sshd trusts that CA as any target's does ([Terminals: SSH
 targets](operator.md#terminals-ssh-targets)). The host key is trusted by its pin alone, which
 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints on the computer.
+
+### Its files
+
+The client also serves the computer's files to the sessions of its desktop, over the same link,
+with nothing to install and nothing listening on a port: files go up and down in the session's
+**Files** as on any other connection, under the connection's own file settings and the same audit.
+
+- **Whose files:** those of the person signed in at the computer, with that person's rights and no
+  more. The Windows service, and a client run as root on Linux, start a file server as that person,
+  never as the system.
+- **Nobody signed in, or the screen locked:** refused, and the session says which. Unlock the
+  computer first. A file that is going up or down as the screen locks goes on to its end, and
+  nothing new begins: no listing, and no next file of a folder. On Linux the screen is locked when
+  the desktop tells systemd so (`LockedHint` in `loginctl show-session`), as GNOME and KDE do; a
+  locker that doesn't tell it isn't seen. A client run as root also stops beginning anything once
+  the person signs out, or another is at the screen.
+  One that a person runs, and keeps running after they sign out, goes on serving their files: stop
+  it, or run it as root.
+- **Refused as locked though it isn't,** on Windows: lock the computer and unlock it once. The
+  service missed the unlock; signing out, or restarting the service, sets it right too.
+- **Where uploads go** unless another folder is picked: that person's Downloads, wherever it was
+  moved to. On Windows the drives are the top folders, and a name Windows can't hold (`aux`, or one
+  with a `:`) is refused, saying why.
+- **A new enrolment offers them,** and says so as it enrols. To offer none, give `enrol` `--files
+  off`, or `salsa-client run --files off` on an enrolled computer, which the client keeps.
+- **A computer enrolled before this** offers none when its client is updated: nobody there agreed
+  to it. `salsa-client run --files on`, on that computer, offers them from then on.
+- **Where the client is a service,** change it with `salsa-client run --service --files off` (or
+  `on`), run as who installed it: root for a service of the computer's on Linux, an administrator
+  on Windows, where the service's own program is
+  `& "$env:ProgramFiles\Salsa\salsa-client.exe" run --service --files off` in PowerShell. It
+  restarts the service, which drops the client's link for a moment.
+- **A client from before files** offers none, and the session says that it needs an update:
+  [update the fleet's clients](#updating-a-fleets-clients).
 
 ### Removing a computer, or enrolling another
 

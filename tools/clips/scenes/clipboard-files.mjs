@@ -69,8 +69,7 @@ export default async function (clip) {
   download.catch(() => {});
   await clip.click(term.getByTestId('app-session-menu-download'));
   await clip.pause(300);
-  await clip.type('shipments-today.csv', { delay: 50 });
-  await clip.click(page.getByTestId('app-files-submit').locator('visible=true'));
+  await clip.click(term.getByTestId('app-files-entry').filter({ hasText: 'shipments-today.csv' }).getByRole('button'));
   await download;
   await clip.pause(1600);
 }

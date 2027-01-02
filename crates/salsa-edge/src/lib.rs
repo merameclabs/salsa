@@ -65,6 +65,7 @@ mod embed_tests;
 mod ephemeral_tests;
 pub(crate) mod field_templates;
 pub(crate) mod files;
+pub(crate) mod files_via;
 pub(crate) mod first_run;
 #[cfg(test)]
 mod grace_tests;
@@ -394,6 +395,8 @@ pub(crate) struct AppState {
     /// The connections not yet authenticated, by address, and what was refused (pre-auth
     /// hardening).
     pub(crate) pre_auth: Arc<pre_auth::PreAuth>,
+    /// The wrong file link codes lately.
+    pub(crate) link_guesses: Arc<files::link::Guesses>,
     /// The frame budget: desktops' places and their rungs.
     pub(crate) budget: Arc<budget::Ledger>,
     /// The certificate QUIC serves, whose hash ticket responses offer; `None` when
@@ -674,6 +677,17 @@ impl AppState {
         if self.plain_http() { "http" } else { "https" }
     }
 
+    /// What each session's files are given.
+    pub(crate) fn files_setup(&self) -> files::session::Setup {
+        files::session::Setup {
+            audit: self.audit.clone(),
+            db: self.db.clone(),
+            shutdown: self.shutdown.clone(),
+            tracker: self.tracker.clone(),
+            limits: self.config.targets.files,
+        }
+    }
+
     /// The scheme of the WebSocket URLs browsers are given: `ws` on plain HTTP, else `wss`.
     pub(crate) fn ws_scheme(&self) -> &'static str {
         if self.plain_http() { "ws" } else { "wss" }
@@ -863,6 +877,7 @@ impl AppState {
             node: Arc::default(),
             limits,
             pre_auth,
+            link_guesses: Arc::default(),
             budget,
             webtransport,
             public: Arc::default(),
@@ -1079,6 +1094,7 @@ async fn adopt_kept(state: &AppState) -> Vec<String> {
         linger: state.config.session_linger,
         registry: state.sessions.clone(),
         audit: state.audit.clone(),
+        files: state.files_setup(),
         cert_ttl_s: state.config.targets.cert_ttl_s,
         index: Some(recording::index_of(state)),
         agents: state.agents.clone(),
@@ -1390,6 +1406,16 @@ const H2_STREAMS: u32 = 1024;
 /// How often an HTTP/2 connection with nothing to say is pinged, and how long its answer may take
 /// before the connection ends: what `HEADER_READ_TIMEOUT` is to an idle HTTP/1.1 connection.
 const H2_PING: Duration = Duration::from_secs(20);
+/// How much of one request's body may be on its way or unread: 30 MiB/s at a round trip of
+/// 200 ms.
+const H2_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
+/// The same for all of a connection's requests together, which is also the most memory one
+/// connection's unread bodies take; a body waits unread only in a handler that holds it: a
+/// signed-in person's, or the holder's of a file address (`/f/CODE`). Far above one request's: a
+/// file's parts sent side by side share it, and the four that may wait for the one before them
+/// would otherwise fill it and keep that one's bytes from coming. So both are fixed: hyper's
+/// adaptive window makes them one size.
+const H2_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
 impl Http {
     fn new() -> Self {
@@ -1405,7 +1431,8 @@ impl Http {
             .max_concurrent_streams(H2_STREAMS)
             .keep_alive_interval(H2_PING)
             .keep_alive_timeout(H2_PING)
-            .adaptive_window(true);
+            .initial_stream_window_size(H2_STREAM_WINDOW)
+            .initial_connection_window_size(H2_CONNECTION_WINDOW);
         Self { one, two }
     }
 }

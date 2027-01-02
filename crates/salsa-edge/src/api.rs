@@ -3673,6 +3673,7 @@ mod tests {
                     embed_user: None,
                     index: None,
                 },
+                files: state.files_setup(),
                 audit: state.audit.clone(),
                 budget: None,
                 ledger: None,
@@ -4099,7 +4100,8 @@ mod tests {
         // three on two. A client target's enrolment code,
         // one on one. The events stream an embedder follows,
         // one on one. A person's own terminal session's files,
-        // two on one. A playback grant, one on one.
+        // two on one, and its files, folders, transfers and file address, twelve on
+        // ten. A playback grant, one on one.
         // A file grant (embed-terminal-files), one on one.
         // The mail server and its test mail, four on two.
         // The instance's nodes, one on one, and a node's drain and undrain,
@@ -4120,7 +4122,7 @@ mod tests {
         // A skill's earlier versions, one on one.
         // What a service principal still needs for a target, one on one.
         // A run's action that nobody confirmed in time, asked for again, one on one.
-        assert_eq!(paths.len(), 125, "{:?}", paths.keys());
+        assert_eq!(paths.len(), 135, "{:?}", paths.keys());
         let mut documented = 0;
         for (template, item) in paths {
             let path = format!(
@@ -4132,6 +4134,8 @@ mod tests {
                     .replace("{path}", "sbx-none")
                     .replace("{id}", "u-000000000000000000000000")
                     .replace("{chat}", "slack")
+                    .replace("{transfer}", "t-none")
+                    .replace("{file}", "0")
                     .replace("{template}", "login-otp")
             );
             for method in methods {
@@ -4169,7 +4173,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(documented, 159, "the hundred and fifty-nine operations");
+        assert_eq!(documented, 171, "the hundred and seventy-one operations");
         // The document itself, byte for byte, as JSON.
         let response = send(&app, "GET", "/api/v1/openapi.json", Auth::Agent(&agent), "").await;
         assert_eq!(response.status(), StatusCode::OK);

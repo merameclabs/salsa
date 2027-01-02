@@ -70,6 +70,7 @@ import {
   DisplayMsgType,
   VideoMsgType,
   type VisibilityState,
+  type FilesMessage,
   type VideoCodec,
   type KeyboardLayoutId,
   type Act,
@@ -247,6 +248,8 @@ export interface ConnectionEvents {
   diff(diff: Diff, held: HeldAck[]): void;
   modes(modes: ModesState): void;
   notice(notice: NoticeState): void;
+  /** What the session's files have to say, to the person in control. */
+  files(message: FilesMessage): void;
   /** Text the remote program copied: only the controller gets it. */
   clipboard(text: string): void;
   /** What was copied on a desktop's target (channel 6): only the controller gets it. */
@@ -1723,6 +1726,15 @@ export class SwpConnection {
         this.#updateSession({ watchers: { ...watchers, withAttachment: this.#quiet } });
         break;
       }
+      // The session's files: for the page, whatever the state (a transfer ends with the session).
+      case 'FilesCopied':
+      case 'FilesGone':
+      case 'FilesWanted':
+      case 'TransferChanged':
+      case 'FilesChanged':
+      case 'FileNotice':
+        this.#events.files(message);
+        break;
       // A watched desktop's agent's marks.
       case 'Marks':
         if (this.#session === null || this.#session.status !== 'open') {

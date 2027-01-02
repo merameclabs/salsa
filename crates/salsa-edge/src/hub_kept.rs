@@ -50,6 +50,7 @@ use tracing::Instrument;
 use super::{Audited, HUB_QUEUE, Hub, HubTask, Info, Link, Registry, Slot};
 use crate::clipboard::Gate;
 use crate::epochs::RdpEpochs;
+use crate::files::session::{Kind, Whose};
 use crate::session::Session;
 use crate::supervisor::{Adoption, Supervisor};
 
@@ -225,6 +226,7 @@ pub(crate) struct Adopting {
     pub(crate) linger: Duration,
     pub(crate) registry: Registry,
     pub(crate) audit: Arc<crate::audit::Audit>,
+    pub(crate) files: crate::files::session::Setup,
     /// `[ssh] cert_ttl_s`.
     pub(crate) cert_ttl_s: u32,
     /// The recordings' index, which an adopted session's recording's row is written to as it
@@ -268,7 +270,7 @@ pub(crate) async fn adopt(adopting: &Adopting, adoption: Adoption) -> Result<Str
         principal: record.owner.clone(),
         ttl_s: adopting.cert_ttl_s,
     };
-    let session = Session::adopt(&adopting.supervisor, adoption, plan, adopting.index.clone())?;
+    let mut session = Session::adopt(&adopting.supervisor, adoption, plan, adopting.index.clone())?;
     let id = session.id.clone();
     let desktop = record.desktop.clone();
     // Its end is audited here, as if it had opened here.
@@ -294,15 +296,21 @@ pub(crate) async fn adopt(adopting: &Adopting, adoption: Adoption) -> Result<Str
     };
     let rdp = desktop.as_ref().is_some_and(|d| d.rdp);
     let mut handle = Hub::new(tx, record.owner.clone(), rdp, false);
+    let mut files = None;
     if record.watch.is_some() {
         // Joined by its job's watch id, and in no registry by its own ([`super::open_watch`]).
         handle.recording = Some(Arc::from(id.as_str()));
     } else {
         handle.opener =
             crate::access::opener_of(&record.owner, record.embed_user.is_some()).map(Arc::new);
-        if desktop.is_none() {
-            handle.files = Some(Arc::default());
-        }
+        let whose = Whose {
+            actor: record.owner.clone(),
+            session: id.clone(),
+            user: record.embed_user.clone(),
+            target: record.target.clone(),
+            kind: Kind::of(desktop.is_some(), rdp),
+        };
+        files = handle.start_files(&mut session, adopting.files.clone(), whose, true);
         handle.embed_user = record.embed_user.clone().map(Arc::from);
         handle.info = Arc::new(Info {
             target: record.target.clone(),
@@ -324,6 +332,7 @@ pub(crate) async fn adopt(adopting: &Adopting, adoption: Adoption) -> Result<Str
         gate,
     );
     hub.keepable = true;
+    hub.file_messages = files;
     if let Some(d) = &desktop {
         hub.epochs_mode = d.epochs;
         hub.epochs = crate::epochs::Epochs::new(Instant::now(), d.epochs);

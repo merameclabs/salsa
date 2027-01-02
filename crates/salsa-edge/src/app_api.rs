@@ -17,9 +17,9 @@
 //!     mode: its code is the credential.
 //!   - `Authorization: Playback GRANT` is a playback grant's, which `recording_records`,
 //!     `recording_checkpoint` and `recording_cast` alone take, for its recording; `Authorization:
-//!     Files GRANT` (embed-terminal-files) a file grant's, which `session_file_download` and
-//!     `session_file_upload` alone take, for its session. A request from an origin `[embed]`
-//!     lists (which `api::handle` lets through to those five) takes nothing else.
+//!     Files GRANT` (embed-terminal-files) a file grant's, which the operations on a session's
+//!     files alone take, for its session. A request from an origin `[embed]` lists (which
+//!     `api::handle` lets through to those) takes nothing else.
 //!   - `Authorization: Guacamole SESSION` is a sign-in by
 //!     Guacamole's encrypted JSON, from the iframe page at `/guacamole/`, which holds its session
 //!     where a browser holds the cookie: `launch_create` alone takes it.
@@ -90,6 +90,9 @@ pub(crate) enum Op {
     /// the path's `{id}`, still percent-encoded. The session scheme alone.
     SessionFileDownload(String),
     SessionFileUpload(String),
+    /// A session's files, folders and transfers, for the person who opened it: the session scheme
+    /// or a file grant.
+    Files(crate::files::api::FilesOp),
     /// The caller's own running session, shared to watch: the path's `{id}`,
     /// still percent-encoded. The session scheme alone.
     LiveSessionShare(String),
@@ -184,6 +187,12 @@ impl Op {
                 _ => None,
             };
         }
+        if let Some(files) = rest
+            .strip_prefix("live-sessions/")
+            .and_then(|r| crate::files::api::FilesOp::find(method, r))
+        {
+            return Some(Self::Files(files));
+        }
         if let Some(id) = rest
             .strip_prefix("live-sessions/")
             .and_then(|r| r.strip_suffix("/file"))
@@ -233,6 +242,7 @@ impl Op {
             Self::LiveSessionThumbnail(_) => "live_session_thumbnail",
             Self::SessionFileDownload(_) => "session_file_download",
             Self::SessionFileUpload(_) => "session_file_upload",
+            Self::Files(op) => op.id(),
             Self::LiveSessionShare(_) => "live_session_share",
             Self::LiveSessionAskGet(_) => "live_session_ask_get",
             Self::LiveSessionAsk(_) => "live_session_ask",
@@ -371,17 +381,27 @@ async fn authenticate(
             Err(refusal) => Err(Box::new(problem(refusal))),
         };
     }
+    // A download's own address, for a page with no cookie here: its key reads it, and nothing else.
+    if let Op::Files(files) = op
+        && let Some(key) = crate::files::api::key_of(files, uri)
+    {
+        return crate::files::api::by_key(state, files, &key)
+            .await
+            .map(Caller::Grant)
+            .map_err(|refusal| Box::new(problem(refusal)));
+    }
     // A file grant (embed-terminal-files) moves its embed session's files, and nothing else; from
     // an origin `[embed]` lists, it is the only credential those two operations take.
     if let Some(secret) = crate::embed::files::sent(headers) {
         let Some(raw) = (match op {
             Op::SessionFileDownload(raw) | Op::SessionFileUpload(raw) => Some(raw),
+            Op::Files(op) if op.is_lent() => Some(&op.session),
             _ => None,
         }) else {
             return Err(Box::new(problem(ApiError::new(
                 Code::Unauthenticated,
                 format!(
-                    "{} takes no file grant: only session_file_download and session_file_upload do",
+                    "{} takes no file grant: only the operations on a session's files do",
                     op.id()
                 ),
             ))));
@@ -540,6 +560,11 @@ async fn serve(
         }
         Op::SessionFileUpload(raw) => {
             return crate::files::upload(state, &principal()?, raw, uri, headers, body).await;
+        }
+        Op::Files(op) => {
+            let embed = matches!(caller, Caller::Grant(_));
+            return crate::files::api::serve(state, op, &principal()?, embed, uri, headers, body)
+                .await;
         }
         Op::LiveSessionShare(raw) => {
             return crate::live_api::share(state, &principal()?, raw, uri).await;
@@ -1185,12 +1210,8 @@ async fn target_get(state: &AppState, principal: Principal, raw: &str) -> Result
         .await
         .map_err(ApiError::store_failed)?
         .ok_or_else(|| not_found(&name))?;
-    // Its file transfers: the app offers only what it allows. A desktop moves
-    // no files.
-    let files = match target.kind {
-        TargetKind::Ssh => target.files.mode(),
-        _ => salsa_control::inventory::Files::Off.mode(),
-    };
+    // Its file transfers: the app offers only what it allows.
+    let files = target.files.mode();
     Ok(json!({"name": target.name, "kind": target.kind.as_str(), "files": files}))
 }
 

@@ -658,6 +658,25 @@ check client.e2e --timeout 300 -- bash "$C/client.sh"
 # Windows would be sent them; removing the target stops the client.
 check client.own --timeout 120 -- bash "$C/client-own.sh"
 
+# The files of a computer through its Salsa client, black-box: the client linked to one node and the
+# person's desktop on another, with nothing set up on the computer. Files of 0 bytes, 1 byte, a byte
+# more than a part and an odd name go up and down with the same SHA-256; an upload broken off and a
+# download cut go on; a cancelled upload leaves nothing; a big file grows no process by 64 MB; the
+# link's node drained under a download cuts nothing; `--files off` is said and kept to.
+check client.files --timeout 180 -- python3 -I "$C/client_files.py"
+
+# The same with a file of 4.5 GB, past what 32 bits count and what any process could hold.
+check client.files.large --timeout 900 -- python3 -I "$C/client_files.py" --mb 4500
+
+# A desktop's files over the SSH target it names (`files_via`), black-box: nothing named is
+# `needs_setup`; files go up and down with the same SHA-256 by that target's own login; a big one
+# grows no process by 64 MB; taken off by an admin, the connection ends by itself; a wrong host key
+# and an sshd with no SFTP are said, and the desktop goes on.
+check files.via --timeout 180 -- python3 -I "$C/files_via.py"
+
+# The same with a file of 4.5 GB.
+check files.via.large --timeout 600 -- python3 -I "$C/files_via.py" --mb 4500
+
 # A shell through the Salsa client, black-box: an ssh target reached through a client target's Salsa
 # client, which relays the computer's sshd (the test sshd) over the link that carries its desktop:
 # one enrolment; a person's terminal, an agent's shell_run and the desktop through it; a computer

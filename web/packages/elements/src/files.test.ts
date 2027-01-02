@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import type { FileDownloadRequest, FileSource, FileUploadRequest } from '@salsa/client';
 
-import { MAX_FILE_BYTES, MAX_TRANSFERS, type TransferDetail, Transfers, errorOf } from './files.ts';
+import { MAX_TRANSFERS, type TransferDetail, Transfers, errorOf } from './files.ts';
 
 const S = 's-000000000000000000000001';
 
@@ -88,7 +88,7 @@ test('a download says its progress and ends with its bytes; an upload with where
   assert.ok(told.some((d) => d.id === up.id && d.state === 'going' && d.done === 2 && d.total === 5));
 });
 
-test('a going transfer cancelled is aborted at its source; one over the limit fails unsent', async () => {
+test('a going transfer cancelled is aborted at its source; one over 1 GiB goes', async () => {
   const { asked, source } = held();
   const { transfers, states } = heard();
   const up = transfers.upload(source, S, new Blob(['x']), 'x');
@@ -97,11 +97,12 @@ test('a going transfer cancelled is aborted at its source; one over the limit fa
   assert.equal((await up.ended).state, 'cancelled');
   assert.deepEqual(states(up.id), ['waiting', 'going', 'cancelled']);
 
-  const big = { size: MAX_FILE_BYTES + 1 } as Blob;
-  const refused = transfers.upload(source, S, big, 'big');
-  const ended = await refused.ended;
-  assert.deepEqual([ended.state, ended.error?.code], ['failed', 'too_large']);
-  assert.equal(asked.length, 1, 'nothing was sent');
+  // A file has no largest size: one over the 1 GiB that used to be the most goes too.
+  const big = { size: 1024 * 1024 * 1024 + 1 } as Blob;
+  const large = transfers.upload(source, S, big, 'big');
+  assert.equal(asked.length, 2);
+  asked[1]!.settle(true, { path: '/home/u/big' });
+  assert.equal((await large.ended).state, 'done');
 
   // The element's removal cancels what hasn't ended.
   const a = transfers.download(source, S, 'a');

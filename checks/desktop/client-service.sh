@@ -7,6 +7,8 @@
 #   tells of lingering and never turns it on.
 # - Stopped and started (a logout and a login), it links again.
 # - `run --service` makes a service of an enrolment kept, with no new code.
+# - `run --service --files off` closes the computer's files: the client links again, offering none;
+#   `--files on` offers them again.
 # - Removed in Salsa, the client stops and its service is gone, so that nothing starts it again.
 set -euo pipefail
 source "$REPO_ROOT/checks/24-vnc-desktop/lib.sh"
@@ -74,6 +76,21 @@ sc disable salsa-client.service
 rm "$UNIT"
 client again run --service || fail "run --service: $(cat "$W/again")"
 wait_for 15 linked || fail "run --service: it isn't linked"
+
+# The computer's files, offered by a new enrolment: turned off where the service runs, and on again.
+files() { # What the client said of its files as it made the link it has now.
+  python3 -I - "$SALSA_STATE/salsa.db" <<'PY'
+import sqlite3, sys
+row = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True).execute(
+    "SELECT f.files FROM client_links l JOIN client_link_files f USING (target, link)").fetchone()
+print(row[0] if row else "")
+PY
+}
+[[ $(files) == on ]] || fail "a new enrolment's files: $(files)"
+for turn in off on; do
+  client turned run --service --files $turn || fail "--files $turn: $(cat "$W/turned")"
+  wait_for 15 eval '[[ $(files) == $turn ]]' || fail "after --files $turn the service says: $(files)"
+done
 
 "$SALSA_BIN" target remove box --state-dir "$SALSA_STATE" >/dev/null
 wait_for 15 eval '[[ $(main_pid) == 0 ]]' || fail "removed in Salsa, the client still runs"
